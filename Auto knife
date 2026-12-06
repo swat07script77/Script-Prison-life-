@@ -1,5 +1,5 @@
 -- ==========================================================
--- SCRIPT COMPLETO v10 — trava na posição + volta instantânea
+-- SCRIPT COMPLETO v11 — coordenada 790/98.2/2388.5 + Crude Knife
 -- ==========================================================
 local LocalPlayer = game.Players.LocalPlayer
 
@@ -12,16 +12,15 @@ local posicaoOriginal = hrp.CFrame
 print("[1] Posição original salva:", posicaoOriginal.Position)
 
 -- 2) TELEPORTA PARA O ALVO
-local posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9)
+local posicaoAlvo = CFrame.new(790.0, 98.2, 2388.5)
 hrp.CFrame = posicaoAlvo
-print("[2] Teleportado para o alvo")
+print("[2] Teleportado para o alvo:", posicaoAlvo.Position)
 
--- 3) TRAVA O JOGADOR NA POSIÇÃO (não consegue se mexer)
+-- 3) TRAVA O JOGADOR NA POSIÇÃO
 hum.WalkSpeed = 0
 hum.JumpPower = 0
 hum.JumpHeight = 0
 
--- Loop de trava: força o HRP a ficar na posição alvo
 local travado = true
 local function loopTrava()
     while travado do
@@ -40,14 +39,14 @@ print("[3] Jogador TRAVADO na posição")
 task.wait(0.2)
 print("[4] Passaram 0.2s")
 
--- 5) DISPARA O EVENTO 5x
-local hammer = workspace:FindFirstChild("Hammer")
-if not hammer then
-    print("[5] Hammer não existe ainda, esperando até 10s...")
-    hammer = workspace:WaitForChild("Hammer", 10)
+-- 5) DISPARA O EVENTO 5x com "Crude Knife"
+local knife = game:GetService("ReplicatedStorage"):FindFirstChild("Crude Knife")
+if not knife then
+    print("[5] 'Crude Knife' não existe ainda, esperando até 10s...")
+    knife = game:GetService("ReplicatedStorage"):WaitForChild("Crude Knife", 10)
 end
 
-if hammer then
+if knife then
     local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
     if not remotes then
         remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes", 5)
@@ -58,8 +57,8 @@ if hammer then
             remote = remotes:WaitForChild("GiverPressed", 5)
         end
         if remote then
-            local args = { hammer }
-            print("[5] Disparando evento 5x...")
+            local args = { knife }
+            print("[5] Disparando evento 5x com Crude Knife...")
             for i = 1, 5 do
                 local ok, err = pcall(function()
                     remote:FireServer(unpack(args))
@@ -75,10 +74,10 @@ if hammer then
         warn("[5] ERRO: Remotes não encontrado")
     end
 else
-    warn("[5] ERRO: Hammer não encontrado no Workspace")
+    warn("[5] ERRO: 'Crude Knife' não encontrado no ReplicatedStorage")
 end
 
--- 6) DESTRAVA E VOLTA PARA A POSIÇÃO ORIGINAL (instantâneo)
+-- 6) DESTRAVA E VOLTA PARA A POSIÇÃO ORIGINAL
 travado = false
 task.wait(0.05)
 
