@@ -1,0 +1,244 @@
+-- ==========================================================
+-- SCRIPT COMPLETO v20 — detecta item e para tudo imediatamente
+-- ==========================================================
+local LocalPlayer = game.Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- ==========================================================
+-- PHYSICS REP ROOT REF
+-- ==========================================================
+local sethiddenproperty = sethiddenproperty or (getgenv and getgenv().sethiddenproperty)
+local InstanceHandle = InstanceHandle or (getgenv and getgenv().InstanceHandle)
+
+local function attach(Part, TargetPart)
+    if sethiddenproperty and InstanceHandle then
+        pcall(function()
+            sethiddenproperty(Part, "PhysicsRepRootRef", InstanceHandle.new(TargetPart or Part))
+        end)
+    end
+end
+
+local function detach(Part)
+    if sethiddenproperty then
+        pcall(function()
+            sethiddenproperty(Part, "PhysicsRepRootRef", nil)
+        end)
+    end
+end
+
+-- ==========================================================
+-- REMOTE
+-- ==========================================================
+local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+local remote = remotes and remotes:FindFirstChild("GiverPressed")
+if not remote then return end
+
+-- ==========================================================
+-- ANTI-SIT
+-- ==========================================================
+local function antiSit(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    hum.Seated:Connect(function()
+        pcall(function()
+            hum.Sit = false
+            hum.Jump = true
+        end)
+    end)
+end
+
+-- ==========================================================
+-- CONFIGURAÇÃO DOS EVENTOS
+-- ==========================================================
+local eventos = {
+    {
+        nome = "Hammer",
+        posicao = CFrame.new(808.9, 98.2, 2524.9),
+        obterItem = function()
+            return workspace:FindFirstChild("Hammer")
+        end,
+    },
+    {
+        nome = "Crude Knife",
+        posicao = CFrame.new(793.6, 98.2, 2391.8),
+        obterItem = function()
+            return workspace:FindFirstChild("Crude Knife")
+                or ReplicatedStorage:FindFirstChild("Crude Knife")
+        end,
+    },
+}
+
+-- ==========================================================
+-- ESTADO GLOBAL
+-- ==========================================================
+local pararTudo = false
+local hrp, hum
+local conexoes = {}
+
+local function limparConexoes()
+    for _, c in ipairs(conexoes) do
+        pcall(function() c:Disconnect() end)
+    end
+    conexoes = {}
+end
+
+local function finalizar()
+    if pararTudo then return end
+    pararTudo = true
+
+    if hrp then
+        detach(hrp)
+        pcall(function()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    if hum and hum.Parent then
+        pcall(function()
+            hum.WalkSpeed = 16
+            hum.JumpPower = 50
+            hum.JumpHeight = 7.2
+            hum.Sit = false
+        end)
+    end
+    limparConexoes()
+end
+
+-- ==========================================================
+-- PERSONAGEM
+-- ==========================================================
+local function configurarPersonagem(char)
+    hrp = char:FindFirstChild("HumanoidRootPart")
+    hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    antiSit(char)
+
+    table.insert(conexoes, hum.Died:Connect(finalizar))
+    table.insert(conexoes, char.AncestryChanged:Connect(function(_, parent)
+        if not parent then finalizar() end
+    end))
+end
+
+configurarPersonagem(LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait())
+table.insert(conexoes, LocalPlayer.CharacterAdded:Connect(finalizar))
+
+-- ==========================================================
+-- DETECÇÃO DE ITEM (verifica Backpack + Character)
+-- ==========================================================
+local function inventarioTemItem()
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    local char = LocalPlayer.Character
+    for _, nome in ipairs({"Hammer", "Crude Knife"}) do
+        if backpack and backpack:FindFirstChild(nome) then return true end
+        if char and char:FindFirstChild(nome) then return true end
+    end
+    return false
+end
+
+-- ==========================================================
+-- LOOP PRINCIPAL
+-- ==========================================================
+local indiceAtual = 1
+local TEMPO_MINIMO_NO_EVENTO = 0.15  -- tempo mínimo travado pra detectar item
+local INTERVALO_TP = 0.1
+
+while not pararTudo do
+    if not hrp or not hrp.Parent then
+        local c = LocalPlayer.Character
+        if c then
+            hrp = c:FindFirstChild("HumanoidRootPart")
+            hum = c:FindFirstChildOfClass("Humanoid")
+        end
+        if not hrp or not hum then
+            finalizar()
+            break
+        end
+    end
+
+    -- Verifica item ANTES de qualquer coisa (se já pegou, para)
+    if inventarioTemItem() then
+        finalizar()
+        break
+    end
+
+    local evento = eventos[indiceAtual]
+
+    -- Teleporta
+    pcall(function()
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        hrp.CFrame = evento.posicao
+    end)
+    attach(hrp, hrp)
+
+    -- Trava + anti-sit
+    pcall(function()
+        hum.WalkSpeed = 0
+        hum.JumpPower = 0
+        hum.JumpHeight = 0
+        hum.Sit = false
+    end)
+
+    -- Obtém item
+    local item = evento.obterItem()
+    if not item then
+        local esperaInicio = tick()
+        while not item and tick() - esperaInicio < 0.3 and not pararTudo do
+            task.wait(0.03)
+            item = evento.obterItem()
+        end
+    end
+
+    -- Dispara
+    if item then
+        pcall(function()
+            remote:FireServer(item)
+        end)
+    end
+
+    -- Tempo mínimo travado (permite item ser dado + detectado)
+    local tempoInicio = tick()
+    while tick() - tempoInicio < TEMPO_MINIMO_NO_EVENTO and not pararTudo do
+        if hrp and hrp.Parent then
+            pcall(function()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+                hrp.CFrame = evento.posicao
+                hum.Sit = false
+            end)
+        end
+        -- Verifica item a cada frame
+        if inventarioTemItem() then
+            finalizar()
+            break
+        end
+        task.wait()
+    end
+
+    detach(hrp)
+
+    -- Restaura velocidade
+    pcall(function()
+        hum.WalkSpeed = 16
+        hum.JumpPower = 50
+        hum.JumpHeight = 7.2
+    end)
+
+    -- Última verificação antes de alternar (caso item tenha chegado agora)
+    if inventarioTemItem() then
+        finalizar()
+        break
+    end
+
+    if not pararTudo then
+        task.wait(INTERVALO_TP)
+    end
+
+    if not pararTudo then
+        indiceAtual = indiceAtual + 1
+        if indiceAtual > #eventos then indiceAtual = 1 end
+    end
+end
+
+finalizar()
