@@ -1,0 +1,98 @@
+-- ==========================================================
+-- SCRIPT COMPLETO v10 — trava na posição + volta instantânea
+-- ==========================================================
+local LocalPlayer = game.Players.LocalPlayer
+
+local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local hrp = char:WaitForChild("HumanoidRootPart")
+local hum = char:WaitForChild("Humanoid")
+
+-- 1) SALVA POSIÇÃO ORIGINAL
+local posicaoOriginal = hrp.CFrame
+print("[1] Posição original salva:", posicaoOriginal.Position)
+
+-- 2) TELEPORTA PARA O ALVO
+local posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9)
+hrp.CFrame = posicaoAlvo
+print("[2] Teleportado para o alvo")
+
+-- 3) TRAVA O JOGADOR NA POSIÇÃO (não consegue se mexer)
+hum.WalkSpeed = 0
+hum.JumpPower = 0
+hum.JumpHeight = 0
+
+-- Loop de trava: força o HRP a ficar na posição alvo
+local travado = true
+local function loopTrava()
+    while travado do
+        if hrp and hrp.Parent then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = posicaoAlvo
+        end
+        task.wait()
+    end
+end
+task.spawn(loopTrava)
+print("[3] Jogador TRAVADO na posição")
+
+-- 4) ESPERA 0.2 SEGUNDOS
+task.wait(0.2)
+print("[4] Passaram 0.2s")
+
+-- 5) DISPARA O EVENTO 5x
+local hammer = workspace:FindFirstChild("Hammer")
+if not hammer then
+    print("[5] Hammer não existe ainda, esperando até 10s...")
+    hammer = workspace:WaitForChild("Hammer", 10)
+end
+
+if hammer then
+    local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+    if not remotes then
+        remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes", 5)
+    end
+    if remotes then
+        local remote = remotes:FindFirstChild("GiverPressed")
+        if not remote then
+            remote = remotes:WaitForChild("GiverPressed", 5)
+        end
+        if remote then
+            local args = { hammer }
+            print("[5] Disparando evento 5x...")
+            for i = 1, 5 do
+                local ok, err = pcall(function()
+                    remote:FireServer(unpack(args))
+                end)
+                print("    Disparo", i, ok and "OK" or ("FALHOU: " .. tostring(err)))
+                task.wait(0.2)
+            end
+            print("[6] Disparos concluídos")
+        else
+            warn("[5] ERRO: GiverPressed não encontrado")
+        end
+    else
+        warn("[5] ERRO: Remotes não encontrado")
+    end
+else
+    warn("[5] ERRO: Hammer não encontrado no Workspace")
+end
+
+-- 6) DESTRAVA E VOLTA PARA A POSIÇÃO ORIGINAL (instantâneo)
+travado = false
+task.wait(0.05)
+
+local charFinal = LocalPlayer.Character
+local hrpFinal = charFinal and charFinal:FindFirstChild("HumanoidRootPart")
+local humFinal = charFinal and charFinal:FindFirstChildOfClass("Humanoid")
+if hrpFinal and humFinal then
+    humFinal.WalkSpeed = 16
+    humFinal.JumpPower = 50
+    humFinal.JumpHeight = 7.2
+    hrpFinal.AssemblyLinearVelocity = Vector3.zero
+    hrpFinal.AssemblyAngularVelocity = Vector3.zero
+    hrpFinal.CFrame = posicaoOriginal
+    print("[7] Voltou para posição original:", hrpFinal.CFrame.Position)
+else
+    warn("[7] HRP/Humanoid final não encontrado!")
+end
