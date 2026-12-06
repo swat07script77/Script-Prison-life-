@@ -12,7 +12,7 @@ local posicaoOriginal = hrp.CFrame
 print("[1] Posição original salva:", posicaoOriginal.Position)
 
 -- 2) TELEPORTA PARA O ALVO
-local posicaoAlvo = CFrame.new(790.0, 98.2, 2388.5)
+local posicaoAlvo = CFrame.new(793.6, 98.2, 2391.8)
 hrp.CFrame = posicaoAlvo
 print("[2] Teleportado para o alvo:", posicaoAlvo.Position)
 
