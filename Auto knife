@@ -1,97 +1,75 @@
--- ==========================================================
--- SCRIPT COMPLETO v11 — coordenada 790/98.2/2388.5 + Crude Knife
--- ==========================================================
-local LocalPlayer = game.Players.LocalPlayer
+local player = game.Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local root = char:WaitForChild("HumanoidRootPart")
+local humanoid = char:WaitForChild("Humanoid")
+local RS = game:GetService("ReplicatedStorage")
 
-local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-local hrp = char:WaitForChild("HumanoidRootPart")
-local hum = char:WaitForChild("Humanoid")
+-- ANTI-SIT
+humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
 
--- 1) SALVA POSIÇÃO ORIGINAL
-local posicaoOriginal = hrp.CFrame
-print("[1] Posição original salva:", posicaoOriginal.Position)
-
--- 2) TELEPORTA PARA O ALVO
-local posicaoAlvo = CFrame.new(793.6, 98.2, 2391.8)
-hrp.CFrame = posicaoAlvo
-print("[2] Teleportado para o alvo:", posicaoAlvo.Position)
-
--- 3) TRAVA O JOGADOR NA POSIÇÃO
-hum.WalkSpeed = 0
-hum.JumpPower = 0
-hum.JumpHeight = 0
-
-local travado = true
-local function loopTrava()
-    while travado do
-        if hrp and hrp.Parent then
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = posicaoAlvo
-        end
-        task.wait()
+-- 0. VERIFICA SE É POLICIAL
+if player.Team then
+    local teamName = string.lower(player.Team.Name)
+    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
+        return
     end
 end
-task.spawn(loopTrava)
-print("[3] Jogador TRAVADO na posição")
 
--- 4) ESPERA 0.2 SEGUNDOS
-task.wait(0.2)
-print("[4] Passaram 0.2s")
-
--- 5) DISPARA O EVENTO 5x com "Crude Knife"
-local knife = game:GetService("ReplicatedStorage"):FindFirstChild("Crude Knife")
-if not knife then
-    print("[5] 'Crude Knife' não existe ainda, esperando até 10s...")
-    knife = game:GetService("ReplicatedStorage"):WaitForChild("Crude Knife", 10)
-end
-
-if knife then
-    local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-    if not remotes then
-        remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes", 5)
-    end
-    if remotes then
-        local remote = remotes:FindFirstChild("GiverPressed")
-        if not remote then
-            remote = remotes:WaitForChild("GiverPressed", 5)
+-- 1. VERIFICA SE JÁ TEM A FACA
+local function temFaca()
+    local backpack = player:FindFirstChild("Backpack")
+    if backpack then
+        for _, item in pairs(backpack:GetChildren()) do
+            if item.Name:find("Crude Knife") then return true end
         end
-        if remote then
-            local args = { knife }
-            print("[5] Disparando evento 5x com Crude Knife...")
-            for i = 1, 5 do
-                local ok, err = pcall(function()
-                    remote:FireServer(unpack(args))
-                end)
-                print("    Disparo", i, ok and "OK" or ("FALHOU: " .. tostring(err)))
-                task.wait(0.2)
-            end
-            print("[6] Disparos concluídos")
-        else
-            warn("[5] ERRO: GiverPressed não encontrado")
-        end
-    else
-        warn("[5] ERRO: Remotes não encontrado")
     end
-else
-    warn("[5] ERRO: 'Crude Knife' não encontrado no ReplicatedStorage")
+    for _, item in pairs(char:GetChildren()) do
+        if item.Name:find("Crude Knife") then return true end
+    end
+    return false
 end
 
--- 6) DESTRAVA E VOLTA PARA A POSIÇÃO ORIGINAL
-travado = false
-task.wait(0.05)
-
-local charFinal = LocalPlayer.Character
-local hrpFinal = charFinal and charFinal:FindFirstChild("HumanoidRootPart")
-local humFinal = charFinal and charFinal:FindFirstChildOfClass("Humanoid")
-if hrpFinal and humFinal then
-    humFinal.WalkSpeed = 16
-    humFinal.JumpPower = 50
-    humFinal.JumpHeight = 7.2
-    hrpFinal.AssemblyLinearVelocity = Vector3.zero
-    hrpFinal.AssemblyAngularVelocity = Vector3.zero
-    hrpFinal.CFrame = posicaoOriginal
-    print("[7] Voltou para posição original:", hrpFinal.CFrame.Position)
-else
-    warn("[7] HRP/Humanoid final não encontrado!")
+if temFaca() then
+    return
 end
+
+-- 2. PREPARA O TELEPORTE E O ITEM
+local posicaoOriginal = root.CFrame
+local posicoes = {
+    CFrame.new(792.9, 98.2, 2390.8),
+    CFrame.new(705.4, 98.0, 2501.4)
+}
+
+local itemNoMapa = RS:FindFirstChild("Crude Knife")
+for _, obj in pairs(workspace:GetDescendants()) do
+    if obj.Name == "Crude Knife" then
+        itemNoMapa = obj
+        break
+    end
+end
+
+-- 3. HOOK DE BYPASS
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+    local method = getnamecallmethod()
+    if self.Name == "GiverPressed" and method == "FireServer" then
+        setnamecallmethod(method)
+        return oldNamecall(self, itemNoMapa)
+    end
+    return oldNamecall(self, ...)
+end)
+
+-- 4. TELEPORTE E EXECUÇÃO
+for i, pos in ipairs(posicoes) do
+    root.CFrame = pos
+    task.wait(0.3)
+    RS.Remotes.GiverPressed:FireServer(itemNoMapa)
+    task.wait(0.3)
+end
+
+-- 5. VOLTA
+root.CFrame = posicaoOriginal
+task.wait(0.4)
+
+-- LIBERA O SIT
+humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
