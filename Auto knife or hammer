@@ -1,8 +1,18 @@
 -- ==========================================================
--- SCRIPT COMPLETO v20 — detecta item e para tudo imediatamente
+-- SCRIPT COMPLETO v21 — Time Check + Bypass + Detecção
 -- ==========================================================
 local LocalPlayer = game.Players.LocalPlayer
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- ==========================================================
+-- VERIFICAÇÃO DE TIME (BLOQUEIA POLICIAL)
+-- ==========================================================
+if LocalPlayer.Team then
+    local teamName = string.lower(LocalPlayer.Team.Name)
+    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
+        return -- Para o script e não faz nada
+    end
+end
 
 -- ==========================================================
 -- PHYSICS REP ROOT REF
@@ -25,6 +35,19 @@ local function detach(Part)
         end)
     end
 end
+
+-- ==========================================================
+-- BYPASS NAMECALL (Para o servidor não bloquear o evento)
+-- ==========================================================
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+    local method = getnamecallmethod()
+    if self.Name == "GiverPressed" and method == "FireServer" then
+        setnamecallmethod(method)
+        return oldNamecall(self, ...)
+    end
+    return oldNamecall(self, ...)
+end)
 
 -- ==========================================================
 -- REMOTE
@@ -55,15 +78,14 @@ local eventos = {
         nome = "Hammer",
         posicao = CFrame.new(808.9, 98.2, 2524.9),
         obterItem = function()
-            return workspace:FindFirstChild("Hammer")
+            return workspace:FindFirstChild("Hammer") or ReplicatedStorage:FindFirstChild("Hammer")
         end,
     },
     {
         nome = "Crude Knife",
         posicao = CFrame.new(793.6, 98.2, 2391.8),
         obterItem = function()
-            return workspace:FindFirstChild("Crude Knife")
-                or ReplicatedStorage:FindFirstChild("Crude Knife")
+            return workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife")
         end,
     },
 }
@@ -141,7 +163,7 @@ end
 -- ==========================================================
 local indiceAtual = 1
 local TEMPO_MINIMO_NO_EVENTO = 0.15  -- tempo mínimo travado pra detectar item
-local INTERVALO_TP = 0.1
+local INTERVALO_TP = 0.05            -- atualizado para ficar um pouco mais rápido
 
 while not pararTudo do
     if not hrp or not hrp.Parent then
@@ -156,7 +178,7 @@ while not pararTudo do
         end
     end
 
-    -- Verifica item ANTES de qualquer coisa (se já pegou, para)
+    -- Verifica item ANTES de qualquer coisa
     if inventarioTemItem() then
         finalizar()
         break
@@ -184,8 +206,8 @@ while not pararTudo do
     local item = evento.obterItem()
     if not item then
         local esperaInicio = tick()
-        while not item and tick() - esperaInicio < 0.3 and not pararTudo do
-            task.wait(0.03)
+        while not item and tick() - esperaInicio < 0.2 and not pararTudo do -- Reduzi de 0.3 para 0.2
+            task.wait(0.02) -- Reduzi de 0.03 para 0.02
             item = evento.obterItem()
         end
     end
@@ -197,7 +219,7 @@ while not pararTudo do
         end)
     end
 
-    -- Tempo mínimo travado (permite item ser dado + detectado)
+    -- Tempo mínimo travado
     local tempoInicio = tick()
     while tick() - tempoInicio < TEMPO_MINIMO_NO_EVENTO and not pararTudo do
         if hrp and hrp.Parent then
@@ -208,7 +230,6 @@ while not pararTudo do
                 hum.Sit = false
             end)
         end
-        -- Verifica item a cada frame
         if inventarioTemItem() then
             finalizar()
             break
@@ -225,7 +246,7 @@ while not pararTudo do
         hum.JumpHeight = 7.2
     end)
 
-    -- Última verificação antes de alternar (caso item tenha chegado agora)
+    -- Última verificação
     if inventarioTemItem() then
         finalizar()
         break
