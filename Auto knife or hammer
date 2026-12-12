@@ -10,7 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 if LocalPlayer.Team then
     local teamName = string.lower(LocalPlayer.Team.Name)
     if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
-        return -- Para o script e não faz nada
+        return
     end
 end
 
@@ -37,7 +37,7 @@ local function detach(Part)
 end
 
 -- ==========================================================
--- BYPASS NAMECALL (Para o servidor não bloquear o evento)
+-- BYPASS NAMECALL
 -- ==========================================================
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
@@ -71,21 +71,28 @@ local function antiSit(char)
 end
 
 -- ==========================================================
--- CONFIGURAÇÃO DOS EVENTOS
+-- CONFIGURAÇÃO DOS EVENTOS (FACA COM DOIS TPs)
 -- ==========================================================
 local eventos = {
     {
-        nome = "Hammer",
-        posicao = CFrame.new(808.9, 98.2, 2524.9),
+        nome = "Crude Knife",
+        posicao = CFrame.new(792.9, 98.2, 2390.8), -- Posição 1 da Faca
         obterItem = function()
-            return workspace:FindFirstChild("Hammer") or ReplicatedStorage:FindFirstChild("Hammer")
+            return workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife")
         end,
     },
     {
         nome = "Crude Knife",
-        posicao = CFrame.new(793.6, 98.2, 2391.8),
+        posicao = CFrame.new(705.4, 98.0, 2501.4), -- Posição 2 da Faca
         obterItem = function()
             return workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife")
+        end,
+    },
+    {
+        nome = "Hammer",
+        posicao = CFrame.new(808.9, 98.2, 2524.9), -- Posição da Marreta
+        obterItem = function()
+            return workspace:FindFirstChild("Hammer") or ReplicatedStorage:FindFirstChild("Hammer")
         end,
     },
 }
@@ -162,8 +169,8 @@ end
 -- LOOP PRINCIPAL
 -- ==========================================================
 local indiceAtual = 1
-local TEMPO_MINIMO_NO_EVENTO = 0.15  -- tempo mínimo travado pra detectar item
-local INTERVALO_TP = 0.05            -- atualizado para ficar um pouco mais rápido
+local TEMPO_MINIMO_NO_EVENTO = 0.15
+local INTERVALO_TP = 0.05
 
 while not pararTudo do
     if not hrp or not hrp.Parent then
@@ -178,13 +185,21 @@ while not pararTudo do
         end
     end
 
-    -- Verifica item ANTES de qualquer coisa
     if inventarioTemItem() then
         finalizar()
         break
     end
 
     local evento = eventos[indiceAtual]
+
+    -- Lógica para pular a marreta se a faca estiver no mapa
+    if evento.nome == "Hammer" then
+        if workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife") then
+            -- Se a faca está no mapa, ignora a marreta e volta o índice para a posição 1 (faca)
+            indiceAtual = 1
+            evento = eventos[indiceAtual]
+        end
+    end
 
     -- Teleporta
     pcall(function()
@@ -206,8 +221,8 @@ while not pararTudo do
     local item = evento.obterItem()
     if not item then
         local esperaInicio = tick()
-        while not item and tick() - esperaInicio < 0.2 and not pararTudo do -- Reduzi de 0.3 para 0.2
-            task.wait(0.02) -- Reduzi de 0.03 para 0.02
+        while not item and tick() - esperaInicio < 0.2 and not pararTudo do
+            task.wait(0.02)
             item = evento.obterItem()
         end
     end
@@ -246,7 +261,6 @@ while not pararTudo do
         hum.JumpHeight = 7.2
     end)
 
-    -- Última verificação
     if inventarioTemItem() then
         finalizar()
         break
