@@ -1,110 +1,63 @@
--- ==========================================================
--- SCRIPT: PEGAR MARTELO (HOOK AUTO-DESTRUTIVO)
--- ==========================================================
+-- SCRIPT: PEGAR APENAS HAMMER (SISTEMA DE FLAG)
 local player = game.Players.LocalPlayer
 local char = player.Character or player.CharacterAdded:Wait()
 local root = char:WaitForChild("HumanoidRootPart")
 local humanoid = char:WaitForChild("Humanoid")
 local RS = game:GetService("ReplicatedStorage")
 
--- ANTI-SIT
 humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
 
--- 0. VERIFICA SE É POLICIAL
 if player.Team then
     local teamName = string.lower(player.Team.Name)
-    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
-        return
-    end
+    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then return end
 end
 
--- 1. VERIFICA SE JÁ TEM O MARTELO
-local function temItem(nomeAlvo)
-    local backpack = player:FindFirstChild("Backpack")
-    if backpack then
-        for _, item in pairs(backpack:GetChildren()) do
-            if item.Name:find(nomeAlvo) then return true end
-        end
-    end
-    for _, item in pairs(char:GetChildren()) do
-        if item.Name:find(nomeAlvo) then return true end
-    end
+local function temItem(nome)
+    local bp = player:FindFirstChild("Backpack")
+    if bp and bp:FindFirstChild(nome) then return true end
+    if char:FindFirstChild(nome) then return true end
     return false
 end
 
-if temItem("Hammer") then
-    print("[Farm] Você já tem o Martelo. Script encerrado.")
-    return
-end
+if temItem("Hammer") then return end
 
--- 2. PROCURA O MARTELO NO MAPA
-local function acharNoMapa(nomeAlvo)
-    local item = RS:FindFirstChild(nomeAlvo)
-    for _, obj in pairs(workspace:GetDescendants()) do
-        if obj.Name == nomeAlvo then
-            item = obj
-            break
-        end
-    end
-    return item
-end
+local itemNoMapa = RS:FindFirstChild("Hammer") or workspace:FindFirstChild("Hammer")
+if not itemNoMapa then return end
 
-local marteloNoMapa = acharNoMapa("Hammer")
-if not marteloNoMapa then
-    print("[Farm] Martelo não está no mapa. Script encerrado.")
-    return
-end
-
--- 3. EXECUÇÃO (Pega o martelo e destrói o hook)
-print("[Farm] Tentando pegar o Martelo...")
-
+-- Hook com Flag
+local ativarBypass = true
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
-    if self.Name == "GiverPressed" and method == "FireServer" then
-        return oldNamecall(self, marteloNoMapa) -- Força o envio do Martelo
+    if ativarBypass and self.Name == "GiverPressed" and method == "FireServer" then
+        return oldNamecall(self, itemNoMapa)
     end
     return oldNamecall(self, ...)
 end)
 
-local posicaoOriginal = root.CFrame
-local posMartelo = {
-    CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
-}
+local posOriginal = root.CFrame
+local posMartelo = CFrame.new(808.9, 98.2, 2524.9)
 
-for i, pos in ipairs(posMartelo) do
+for i = 1, 2 do
     pcall(function()
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-        root.CFrame = pos
+        root.CFrame = posMartelo
         humanoid.WalkSpeed = 0
         humanoid.JumpPower = 0
     end)
-    
     task.wait(0.3)
-    
-    pcall(function()
-        RS.Remotes.GiverPressed:FireServer(marteloNoMapa)
-    end)
-    
+    pcall(function() RS.Remotes.GiverPressed:FireServer(itemNoMapa) end)
     task.wait(0.5)
 end
 
--- Volta para a posição original
 pcall(function()
-    root.CFrame = posicaoOriginal
+    root.CFrame = posOriginal
     humanoid.WalkSpeed = 16
     humanoid.JumpPower = 50
 end)
 task.wait(0.5)
 
--- DESTRÓI O HOOK (Para a faca não bugar depois)
-pcall(function()
-    if hookfunction and oldNamecall then
-        hookfunction(getnamecallmethod(), oldNamecall)
-    end
-end)
+-- DESLIGA A FLAG
+ativarBypass = false
+itemNoMapa = nil
 
--- LIBERA O SIT E FINALIZA
 humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-print("[Farm] Martelo processado! Script finalizado e Hook removido.")
