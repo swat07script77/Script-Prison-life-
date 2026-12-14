@@ -1,113 +1,110 @@
 -- ==========================================================
--- SCRIPT COMPLETO v11 — Teleporte + Hook + Pega Martelo
+-- SCRIPT: PEGAR MARTELO (HOOK AUTO-DESTRUTIVO)
 -- ==========================================================
-local LocalPlayer = game.Players.LocalPlayer
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = game.Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local root = char:WaitForChild("HumanoidRootPart")
+local humanoid = char:WaitForChild("Humanoid")
+local RS = game:GetService("ReplicatedStorage")
 
-local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-local hrp = char:WaitForChild("HumanoidRootPart")
-local hum = char:WaitForChild("Humanoid")
+-- ANTI-SIT
+humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
 
--- 1) SALVA POSIÇÃO ORIGINAL
-local posicaoOriginal = hrp.CFrame
-print("[1] Posição original salva:", posicaoOriginal.Position)
-
--- 2) TELEPORTA PARA O ALVO
-local posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9)
-hrp.CFrame = posicaoAlvo
-print("[2] Teleportado para o alvo")
-
--- 3) TRAVA O JOGADOR NA POSIÇÃO
-hum.WalkSpeed = 0
-hum.JumpPower = 0
-hum.JumpHeight = 0
-
-local travado = true
-local function loopTrava()
-    while travado do
-        if hrp and hrp.Parent then
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = posicaoAlvo
-        end
-        task.wait()
+-- 0. VERIFICA SE É POLICIAL
+if player.Team then
+    local teamName = string.lower(player.Team.Name)
+    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
+        return
     end
 end
-task.spawn(loopTrava)
-print("[3] Jogador TRAVADO na posição")
 
--- 4) ESPERA 0.2s
-task.wait(0.2)
-print("[4] Passaram 0.2s")
-
--- 5) ACHA O HAMMER NO MAPA
-local hammer = workspace:FindFirstChild("Hammer")
-if not hammer then
-    print("[5] Hammer não encontrado, procurando por 10s...")
-    hammer = workspace:WaitForChild("Hammer", 10)
+-- 1. VERIFICA SE JÁ TEM O MARTELO
+local function temItem(nomeAlvo)
+    local backpack = player:FindFirstChild("Backpack")
+    if backpack then
+        for _, item in pairs(backpack:GetChildren()) do
+            if item.Name:find(nomeAlvo) then return true end
+        end
+    end
+    for _, item in pairs(char:GetChildren()) do
+        if item.Name:find(nomeAlvo) then return true end
+    end
+    return false
 end
 
-if not hammer then
-    warn("[5] ERRO: Hammer não encontrado no Workspace")
-    travado = false
+if temItem("Hammer") then
+    print("[Farm] Você já tem o Martelo. Script encerrado.")
     return
 end
 
--- AQUI ESTÁ A VARIÁVEL QUE FALTAVA (itemNoMapa)
-local itemNoMapa = hammer
-print("[5] Hammer encontrado:", itemNoMapa:GetFullName())
-
--- 6) MONTA O HOOK (para enganar o servidor)
-if not hookmetamethod then
-    warn("Seu executor não suporta hookmetamethod. Tentando método direto...")
-else
-    local oldNamecall
-    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-        local method = getnamecallmethod()
-        if method == "FireServer" and self.Name == "GiverPressed" then
-            -- Substitui o argumento pelo item do mapa
-            return oldNamecall(self, itemNoMapa)
+-- 2. PROCURA O MARTELO NO MAPA
+local function acharNoMapa(nomeAlvo)
+    local item = RS:FindFirstChild(nomeAlvo)
+    for _, obj in pairs(workspace:GetDescendants()) do
+        if obj.Name == nomeAlvo then
+            item = obj
+            break
         end
-        return oldNamecall(self, ...)
-    end)
-    print("[6] Hook instalado no GiverPressed")
-end
-
--- 7) DISPARA O EVENTO 5x
-local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-if not remotes then remotes = ReplicatedStorage:WaitForChild("Remotes", 5) end
-
-local remote = remotes and remotes:FindFirstChild("GiverPressed")
-if not remote then remote = remotes and remotes:WaitForChild("GiverPressed", 5) end
-
-if remote then
-    print("[7] Disparando GiverPressed 5x...")
-    for i = 1, 5 do
-        local ok, err = pcall(function()
-            remote:FireServer(itemNoMapa)
-        end)
-        print("    Disparo", i, ok and "OK" or ("FALHOU: " .. tostring(err)))
-        task.wait(0.2)
     end
-else
-    warn("[7] ERRO: GiverPressed não encontrado")
+    return item
 end
 
--- 8) DESTRAVA E VOLTA
-travado = false
-task.wait(0.05)
-
-local charFinal = LocalPlayer.Character
-local hrpFinal = charFinal and charFinal:FindFirstChild("HumanoidRootPart")
-local humFinal = charFinal and charFinal:FindFirstChildOfClass("Humanoid")
-if hrpFinal and humFinal then
-    humFinal.WalkSpeed = 16
-    humFinal.JumpPower = 50
-    humFinal.JumpHeight = 7.2
-    hrpFinal.AssemblyLinearVelocity = Vector3.zero
-    hrpFinal.AssemblyAngularVelocity = Vector3.zero
-    hrpFinal.CFrame = posicaoOriginal
-    print("[8] Voltou para posição original:", hrpFinal.CFrame.Position)
-else
-    warn("[8] HRP/Humanoid final não encontrado!")
+local marteloNoMapa = acharNoMapa("Hammer")
+if not marteloNoMapa then
+    print("[Farm] Martelo não está no mapa. Script encerrado.")
+    return
 end
+
+-- 3. EXECUÇÃO (Pega o martelo e destrói o hook)
+print("[Farm] Tentando pegar o Martelo...")
+
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+    local method = getnamecallmethod()
+    if self.Name == "GiverPressed" and method == "FireServer" then
+        return oldNamecall(self, marteloNoMapa) -- Força o envio do Martelo
+    end
+    return oldNamecall(self, ...)
+end)
+
+local posicaoOriginal = root.CFrame
+local posMartelo = {
+    CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
+}
+
+for i, pos in ipairs(posMartelo) do
+    pcall(function()
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = pos
+        humanoid.WalkSpeed = 0
+        humanoid.JumpPower = 0
+    end)
+    
+    task.wait(0.3)
+    
+    pcall(function()
+        RS.Remotes.GiverPressed:FireServer(marteloNoMapa)
+    end)
+    
+    task.wait(0.5)
+end
+
+-- Volta para a posição original
+pcall(function()
+    root.CFrame = posicaoOriginal
+    humanoid.WalkSpeed = 16
+    humanoid.JumpPower = 50
+end)
+task.wait(0.5)
+
+-- DESTRÓI O HOOK (Para a faca não bugar depois)
+pcall(function()
+    if hookfunction and oldNamecall then
+        hookfunction(getnamecallmethod(), oldNamecall)
+    end
+end)
+
+-- LIBERA O SIT E FINALIZA
+humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+print("[Farm] Martelo processado! Script finalizado e Hook removido.")
