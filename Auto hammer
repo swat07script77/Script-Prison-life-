@@ -1,7 +1,8 @@
 -- ==========================================================
--- SCRIPT COMPLETO v10 — trava na posição + volta instantânea
+-- SCRIPT COMPLETO v11 — Teleporte + Hook + Pega Martelo
 -- ==========================================================
 local LocalPlayer = game.Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
 local hrp = char:WaitForChild("HumanoidRootPart")
@@ -16,12 +17,11 @@ local posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9)
 hrp.CFrame = posicaoAlvo
 print("[2] Teleportado para o alvo")
 
--- 3) TRAVA O JOGADOR NA POSIÇÃO (não consegue se mexer)
+-- 3) TRAVA O JOGADOR NA POSIÇÃO
 hum.WalkSpeed = 0
 hum.JumpPower = 0
 hum.JumpHeight = 0
 
--- Loop de trava: força o HRP a ficar na posição alvo
 local travado = true
 local function loopTrava()
     while travado do
@@ -36,49 +36,64 @@ end
 task.spawn(loopTrava)
 print("[3] Jogador TRAVADO na posição")
 
--- 4) ESPERA 0.2 SEGUNDOS
+-- 4) ESPERA 0.2s
 task.wait(0.2)
 print("[4] Passaram 0.2s")
 
--- 5) DISPARA O EVENTO 5x
+-- 5) ACHA O HAMMER NO MAPA
 local hammer = workspace:FindFirstChild("Hammer")
 if not hammer then
-    print("[5] Hammer não existe ainda, esperando até 10s...")
+    print("[5] Hammer não encontrado, procurando por 10s...")
     hammer = workspace:WaitForChild("Hammer", 10)
 end
 
-if hammer then
-    local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-    if not remotes then
-        remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes", 5)
-    end
-    if remotes then
-        local remote = remotes:FindFirstChild("GiverPressed")
-        if not remote then
-            remote = remotes:WaitForChild("GiverPressed", 5)
-        end
-        if remote then
-            local args = { hammer }
-            print("[5] Disparando evento 5x...")
-            for i = 1, 5 do
-                local ok, err = pcall(function()
-                    remote:FireServer(unpack(args))
-                end)
-                print("    Disparo", i, ok and "OK" or ("FALHOU: " .. tostring(err)))
-                task.wait(0.2)
-            end
-            print("[6] Disparos concluídos")
-        else
-            warn("[5] ERRO: GiverPressed não encontrado")
-        end
-    else
-        warn("[5] ERRO: Remotes não encontrado")
-    end
-else
+if not hammer then
     warn("[5] ERRO: Hammer não encontrado no Workspace")
+    travado = false
+    return
 end
 
--- 6) DESTRAVA E VOLTA PARA A POSIÇÃO ORIGINAL (instantâneo)
+-- AQUI ESTÁ A VARIÁVEL QUE FALTAVA (itemNoMapa)
+local itemNoMapa = hammer
+print("[5] Hammer encontrado:", itemNoMapa:GetFullName())
+
+-- 6) MONTA O HOOK (para enganar o servidor)
+if not hookmetamethod then
+    warn("Seu executor não suporta hookmetamethod. Tentando método direto...")
+else
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        if method == "FireServer" and self.Name == "GiverPressed" then
+            -- Substitui o argumento pelo item do mapa
+            return oldNamecall(self, itemNoMapa)
+        end
+        return oldNamecall(self, ...)
+    end)
+    print("[6] Hook instalado no GiverPressed")
+end
+
+-- 7) DISPARA O EVENTO 5x
+local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+if not remotes then remotes = ReplicatedStorage:WaitForChild("Remotes", 5) end
+
+local remote = remotes and remotes:FindFirstChild("GiverPressed")
+if not remote then remote = remotes and remotes:WaitForChild("GiverPressed", 5) end
+
+if remote then
+    print("[7] Disparando GiverPressed 5x...")
+    for i = 1, 5 do
+        local ok, err = pcall(function()
+            remote:FireServer(itemNoMapa)
+        end)
+        print("    Disparo", i, ok and "OK" or ("FALHOU: " .. tostring(err)))
+        task.wait(0.2)
+    end
+else
+    warn("[7] ERRO: GiverPressed não encontrado")
+end
+
+-- 8) DESTRAVA E VOLTA
 travado = false
 task.wait(0.05)
 
@@ -92,7 +107,7 @@ if hrpFinal and humFinal then
     hrpFinal.AssemblyLinearVelocity = Vector3.zero
     hrpFinal.AssemblyAngularVelocity = Vector3.zero
     hrpFinal.CFrame = posicaoOriginal
-    print("[7] Voltou para posição original:", hrpFinal.CFrame.Position)
+    print("[8] Voltou para posição original:", hrpFinal.CFrame.Position)
 else
-    warn("[7] HRP/Humanoid final não encontrado!")
+    warn("[8] HRP/Humanoid final não encontrado!")
 end
