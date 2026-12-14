@@ -1,209 +1,118 @@
 -- ==========================================================
--- SCRIPT COMPLETO v24 — Pega Faca (2 posições) e Martelo + Hook
+-- SCRIPT: PEGAR FACA E/OU MARTELO (SISTEMA DE FLAG)
 -- ==========================================================
-local LocalPlayer = game.Players.LocalPlayer
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = game.Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local root = char:WaitForChild("HumanoidRootPart")
+local humanoid = char:WaitForChild("Humanoid")
+local RS = game:GetService("ReplicatedStorage")
 
--- Bloqueia Policial
-if LocalPlayer.Team then
-    local teamName = string.lower(LocalPlayer.Team.Name)
-    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
-        return
-    end
+humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+
+-- 0. BLOQUEIA POLICIAL
+if player.Team then
+    local teamName = string.lower(player.Team.Name)
+    if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then return end
 end
 
--- Bypass de física
-local sethiddenproperty = sethiddenproperty or (getgenv and getgenv().sethiddenproperty)
-local InstanceHandle = InstanceHandle or (getgenv and getgenv().InstanceHandle)
-
-local function attach(Part, TargetPart)
-    if sethiddenproperty and InstanceHandle then
-        pcall(function()
-            sethiddenproperty(Part, "PhysicsRepRootRef", InstanceHandle.new(TargetPart or Part))
-        end)
-    end
-end
-
-local function detach(Part)
-    if sethiddenproperty then
-        pcall(function()
-            sethiddenproperty(Part, "PhysicsRepRootRef", nil)
-        end)
-    end
-end
-
--- ==========================================================
--- HOOK NAMECALL
--- ==========================================================
-local ItemAtualHook = nil
-
-local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-    local method = getnamecallmethod()
-    if self.Name == "GiverPressed" and method == "FireServer" then
-        if ItemAtualHook then
-            return oldNamecall(self, ItemAtualHook)
-        end
-    end
-    return oldNamecall(self, ...)
-end)
-
--- ==========================================================
--- REMOTE
--- ==========================================================
-local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-local remote = remotes and remotes:FindFirstChild("GiverPressed")
-if not remote then return end
-
--- ==========================================================
--- ANTI-SIT E CONFIG
--- ==========================================================
-local function antiSit(char)
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum then return end
-    hum.Seated:Connect(function()
-        pcall(function() hum.Sit = false; hum.Jump = true end)
-    end)
-end
-
-local function acharItemNoMapa(nome)
-    return workspace:FindFirstChild(nome) or ReplicatedStorage:FindFirstChild(nome)
-end
-
-local function jaTemItem(nome)
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    local char = LocalPlayer.Character
-    if backpack and backpack:FindFirstChild(nome) then return true end
-    if char and char:FindFirstChild(nome) then return true end
+-- 1. FUNÇÕES AUXILIARES
+local function temItem(nome)
+    local bp = player:FindFirstChild("Backpack")
+    if bp and bp:FindFirstChild(nome) then return true end
+    if char:FindFirstChild(nome) then return true end
     return false
 end
 
--- ==========================================================
--- ESTADO GLOBAL
--- ==========================================================
-local pararTudo = false
-local hrp, hum
-local conexoes = {}
-
--- Variável para controlar qual posição da faca ele está tentando
-local tentativaFaca = 1 
-
-local function limparConexoes()
-    for _, c in ipairs(conexoes) do pcall(function() c:Disconnect() end) end
-    conexoes = {}
+local function acharNoMapa(nome)
+    return RS:FindFirstChild(nome) or workspace:FindFirstChild(nome)
 end
 
-local function finalizar()
-    if pararTudo then return end
-    pararTudo = true
-    ItemAtualHook = nil
-    if hrp then
-        detach(hrp)
-        pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero end)
-    end
-    if hum and hum.Parent then
-        pcall(function() hum.WalkSpeed = 16; hum.JumpPower = 50; hum.JumpHeight = 7.2; hum.Sit = false end)
-    end
-    limparConexoes()
-end
+-- 2. FUNÇÃO DE PEGAR ITEM (HOOK COM FLAG - NÃO BUGA EVENTOS)
+local function pegarItem(itemNoMapa, posicoes)
+    if not itemNoMapa then return false end
 
-local function configurarPersonagem(char)
-    hrp = char:FindFirstChild("HumanoidRootPart")
-    hum = char:FindFirstChildOfClass("Humanoid")
-    if not hrp or not hum then return end
-    antiSit(char)
-    table.insert(conexoes, hum.Died:Connect(finalizar))
-    table.insert(conexoes, char.AncestryChanged:Connect(function(_, parent)
-        if not parent then finalizar() end
-    end))
-end
-
-configurarPersonagem(LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait())
-table.insert(conexoes, LocalPlayer.CharacterAdded:Connect(finalizar))
-
--- ==========================================================
--- LOOP PRINCIPAL (Inteligente - Faca 2 posições e Martelo)
--- ==========================================================
-while not pararTudo do
-    if not hrp or not hrp.Parent then
-        local c = LocalPlayer.Character
-        if c then 
-            hrp = c:FindFirstChild("HumanoidRootPart")
-            hum = c:FindFirstChildOfClass("Humanoid") 
+    local ativarBypass = true
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        -- Só age se a flag estiver ativa
+        if ativarBypass and self.Name == "GiverPressed" and method == "FireServer" then
+            return oldNamecall(self, itemNoMapa)
         end
-        if not hrp or not hum then finalizar(); break end
-    end
+        return oldNamecall(self, ...)
+    end)
 
-    -- Se já tem os dois, finaliza
-    if jaTemItem("Crude Knife") and jaTemItem("Hammer") then
-        print("[!] Você já tem a Faca e o Martelo! Parando...")
-        finalizar()
-        break
-    end
-
-    local itemParaPegar = nil
-    local posicaoAlvo = nil
-
-    if not jaTemItem("Crude Knife") and acharItemNoMapa("Crude Knife") then
-        -- Lógica das duas posições da Faca
-        itemParaPegar = acharItemNoMapa("Crude Knife")
-        if tentativaFaca == 1 then
-            posicaoAlvo = CFrame.new(792.9, 98.2, 2390.8) -- Posição 1
-            tentativaFaca = 2
-        else
-            posicaoAlvo = CFrame.new(705.4, 98.0, 2501.4) -- Posição 2
-            tentativaFaca = 1 -- Volta para a 1 se falhar de novo
-        end
-    elseif not jaTemItem("Hammer") and acharItemNoMapa("Hammer") then
-        itemParaPegar = acharItemNoMapa("Hammer")
-        posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
-    end
-
-    if not itemParaPegar or not posicaoAlvo then
+    local posOriginal = root.CFrame
+    
+    for _, pos in ipairs(posicoes) do
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = pos
+            humanoid.WalkSpeed = 0
+            humanoid.JumpPower = 0
+        end)
+        task.wait(0.3)
+        
+        pcall(function() 
+            RS.Remotes.GiverPressed:FireServer(itemNoMapa) 
+        end)
+        
         task.wait(0.5)
-        continue
     end
 
-    ItemAtualHook = itemParaPegar
-
     pcall(function()
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-        hrp.CFrame = posicaoAlvo
+        root.CFrame = posOriginal
+        humanoid.WalkSpeed = 16
+        humanoid.JumpPower = 50
     end)
-    attach(hrp, hrp)
+    task.wait(0.5)
 
-    pcall(function()
-        hum.WalkSpeed = 0
-        hum.JumpPower = 0
-        hum.Sit = false
-    end)
-
-    pcall(function()
-        remote:FireServer(itemParaPegar)
-    end)
-
-    local tempoInicio = tick()
-    while tick() - tempoInicio < 0.2 and not pararTudo do
-        if hrp and hrp.Parent then
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-                hrp.CFrame = posicaoAlvo
-                hum.Sit = false
-            end)
-        end
-        task.wait()
-    end
-
-    detach(hrp)
-
-    pcall(function()
-        hum.WalkSpeed = 16
-        hum.JumpPower = 50
-    end)
-
-    task.wait(1.0) -- Delay importante entre os itens
+    -- DESLIGA A FLAG (O hook continua lá, mas fica "mudo" e não buga o evento do martelo/faca depois)
+    ativarBypass = false
+    itemNoMapa = nil
+    return true
 end
 
-finalizar()
+-- ==========================================================
+-- 3. EXECUÇÃO PRINCIPAL (Tenta Faca, depois Martelo)
+-- ==========================================================
+print("[Farm] Procurando itens no mapa...")
+
+-- --- TENTA PEGAR A FACA ---
+if not temItem("Crude Knife") then
+    local facaNoMapa = acharNoMapa("Crude Knife")
+    if facaNoMapa then
+        print("[Farm] Faca encontrada! Tentando pegar...")
+        local posFaca = {
+            CFrame.new(792.9, 98.2, 2390.8), -- Posição 1
+            CFrame.new(705.4, 98.0, 2501.4)  -- Posição 2
+        }
+        pegarItem(facaNoMapa, posFaca)
+    else
+        print("[Farm] Faca não está no mapa.")
+    end
+end
+
+-- --- ESPERA UM POUCO ANTES DO MARTELO ---
+task.wait(1.5)
+
+-- --- TENTA PEGAR O MARTELO ---
+if not temItem("Hammer") then
+    local marteloNoMapa = acharNoMapa("Hammer")
+    if marteloNoMapa then
+        print("[Farm] Martelo encontrado! Tentando pegar...")
+        local posMartelo = {
+            CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
+        }
+        pegarItem(marteloNoMapa, posMartelo)
+    else
+        print("[Farm] Martelo não está no mapa.")
+    end
+end
+
+-- ==========================================================
+-- 4. FINALIZAÇÃO
+-- ==========================================================
+humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+print("[Farm] Script finalizado com sucesso. Eventos de itens estão liberados.")
