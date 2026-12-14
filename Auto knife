@@ -52,15 +52,21 @@ if not facaNoMapa then
     return
 end
 
--- 3. EXECUÇÃO (Pega a faca e destrói o hook)
+-- 3. EXECUÇÃO
 print("[Farm] Tentando pegar a Faca...")
+
+-- CRIA A FLAG E O HOOK (O hook fica ligado pra sempre, mas fica "mudo" se a flag for false)
+local ativarBypass = true
+local itemAtualHook = facaNoMapa
 
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
-    if self.Name == "GiverPressed" and method == "FireServer" then
-        return oldNamecall(self, facaNoMapa) -- Força o envio da Faca
+    -- Só age se a flag estiver ativa E for o evento certo
+    if ativarBypass and self.Name == "GiverPressed" and method == "FireServer" then
+        return oldNamecall(self, itemAtualHook) -- Envia o item da vez
     end
+    -- Se a flag for false, deixa passar o original (conserta o bug do martelo)
     return oldNamecall(self, ...)
 end)
 
@@ -96,13 +102,10 @@ pcall(function()
 end)
 task.wait(0.5)
 
--- DESTRÓI O HOOK (Para o martelo não bugar depois)
-pcall(function()
-    if hookfunction and oldNamecall then
-        hookfunction(getnamecallmethod(), oldNamecall)
-    end
-end)
+-- DESLIGA A FLAG (O Hook continua vivo mas fica mudo)
+ativarBypass = false
+itemAtualHook = nil
 
 -- LIBERA O SIT E FINALIZA
 humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-print("[Farm] Faca processada! Script finalizado e Hook removido.")
+print("[Farm] Faca processada! Script finalizado e Bypass desligado.")
