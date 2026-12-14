@@ -1,5 +1,5 @@
 -- ==========================================================
--- SCRIPT COMPLETO v22 — Foco na Faca, fallback Martelo + Hook
+-- SCRIPT COMPLETO v24 — Pega Faca (2 posições) e Martelo + Hook
 -- ==========================================================
 local LocalPlayer = game.Players.LocalPlayer
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,15 +33,14 @@ local function detach(Part)
 end
 
 -- ==========================================================
--- HOOK NAMECALL (O Segredo para o Servidor aceitar)
+-- HOOK NAMECALL
 -- ==========================================================
-local ItemAtualHook = nil -- Variável que o hook vai ler
+local ItemAtualHook = nil
 
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
     if self.Name == "GiverPressed" and method == "FireServer" then
-        -- Se a variável ItemAtualHook estiver setada, engana o servidor mandando ela
         if ItemAtualHook then
             return oldNamecall(self, ItemAtualHook)
         end
@@ -71,14 +70,11 @@ local function acharItemNoMapa(nome)
     return workspace:FindFirstChild(nome) or ReplicatedStorage:FindFirstChild(nome)
 end
 
--- Verifica se o jogador já tem o item
-local function inventarioTemItem()
+local function jaTemItem(nome)
     local backpack = LocalPlayer:FindFirstChild("Backpack")
     local char = LocalPlayer.Character
-    for _, nome in ipairs({"Hammer", "Crude Knife"}) do
-        if backpack and backpack:FindFirstChild(nome) then return true end
-        if char and char:FindFirstChild(nome) then return true end
-    end
+    if backpack and backpack:FindFirstChild(nome) then return true end
+    if char and char:FindFirstChild(nome) then return true end
     return false
 end
 
@@ -88,6 +84,9 @@ end
 local pararTudo = false
 local hrp, hum
 local conexoes = {}
+
+-- Variável para controlar qual posição da faca ele está tentando
+local tentativaFaca = 1 
 
 local function limparConexoes()
     for _, c in ipairs(conexoes) do pcall(function() c:Disconnect() end) end
@@ -123,45 +122,50 @@ configurarPersonagem(LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait())
 table.insert(conexoes, LocalPlayer.CharacterAdded:Connect(finalizar))
 
 -- ==========================================================
--- LOOP PRINCIPAL (Inteligente)
+-- LOOP PRINCIPAL (Inteligente - Faca 2 posições e Martelo)
 -- ==========================================================
 while not pararTudo do
     if not hrp or not hrp.Parent then
         local c = LocalPlayer.Character
-        if c then hrp = c:FindFirstChild("HumanoidRootPart"); hum = c:FindFirstChildOfClass("Humanoid") end
+        if c then 
+            hrp = c:FindFirstChild("HumanoidRootPart")
+            hum = c:FindFirstChildOfClass("Humanoid") 
+        end
         if not hrp or not hum then finalizar(); break end
     end
 
-    if inventarioTemItem() then
-        print("[!] Item já está no inventário! Parando...")
+    -- Se já tem os dois, finaliza
+    if jaTemItem("Crude Knife") and jaTemItem("Hammer") then
+        print("[!] Você já tem a Faca e o Martelo! Parando...")
         finalizar()
         break
     end
 
-    -- LÓGICA DE PRIORIDADE: Tenta Faca primeiro, se não tiver, vai no Martelo
-    local itemParaPegar = acharItemNoMapa("Crude Knife")
-    local posicaoAlvo = CFrame.new(792.9, 98.2, 2390.8) -- Posição 1 da Faca
+    local itemParaPegar = nil
+    local posicaoAlvo = nil
 
-    if not itemParaPegar then
-        -- Se a faca não existe, tenta a posição 2 da faca
-        posicaoAlvo = CFrame.new(705.4, 98.0, 2501.4)
-        -- Se ainda assim não tiver faca, vai para o martelo
-        if not acharItemNoMapa("Crude Knife") then
-            itemParaPegar = acharItemNoMapa("Hammer")
-            posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
+    if not jaTemItem("Crude Knife") and acharItemNoMapa("Crude Knife") then
+        -- Lógica das duas posições da Faca
+        itemParaPegar = acharItemNoMapa("Crude Knife")
+        if tentativaFaca == 1 then
+            posicaoAlvo = CFrame.new(792.9, 98.2, 2390.8) -- Posição 1
+            tentativaFaca = 2
+        else
+            posicaoAlvo = CFrame.new(705.4, 98.0, 2501.4) -- Posição 2
+            tentativaFaca = 1 -- Volta para a 1 se falhar de novo
         end
+    elseif not jaTemItem("Hammer") and acharItemNoMapa("Hammer") then
+        itemParaPegar = acharItemNoMapa("Hammer")
+        posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
     end
 
-    -- Se não achou nem faca nem martelo, espera um pouco e tenta de novo
-    if not itemParaPegar then
+    if not itemParaPegar or not posicaoAlvo then
         task.wait(0.5)
         continue
     end
 
-    -- Seta a variável do Hook
     ItemAtualHook = itemParaPegar
 
-    -- Teleporta
     pcall(function()
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
@@ -169,19 +173,16 @@ while not pararTudo do
     end)
     attach(hrp, hrp)
 
-    -- Trava
     pcall(function()
         hum.WalkSpeed = 0
         hum.JumpPower = 0
         hum.Sit = false
     end)
 
-    -- Dispara o evento (o Hook vai trocar o argumento pelo item correto)
     pcall(function()
         remote:FireServer(itemParaPegar)
     end)
 
-    -- Fica travado por 0.2s para o servidor processar
     local tempoInicio = tick()
     while tick() - tempoInicio < 0.2 and not pararTudo do
         if hrp and hrp.Parent then
@@ -192,25 +193,17 @@ while not pararTudo do
                 hum.Sit = false
             end)
         end
-        if inventarioTemItem() then finalizar(); break end
         task.wait()
     end
 
     detach(hrp)
 
-    -- Restaura velocidade
     pcall(function()
         hum.WalkSpeed = 16
         hum.JumpPower = 50
     end)
 
-    if inventarioTemItem() then
-        print("[!] SUCESSO! Item pego.")
-        finalizar()
-        break
-    end
-
-    task.wait(0.1) -- Intervalo entre os disparos
+    task.wait(1.0) -- Delay importante entre os itens
 end
 
 finalizar()
