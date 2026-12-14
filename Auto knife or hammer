@@ -1,12 +1,10 @@
 -- ==========================================================
--- SCRIPT COMPLETO v21 — Time Check + Bypass + Detecção
+-- SCRIPT COMPLETO v22 — Foco na Faca, fallback Martelo + Hook
 -- ==========================================================
 local LocalPlayer = game.Players.LocalPlayer
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- ==========================================================
--- VERIFICAÇÃO DE TIME (BLOQUEIA POLICIAL)
--- ==========================================================
+-- Bloqueia Policial
 if LocalPlayer.Team then
     local teamName = string.lower(LocalPlayer.Team.Name)
     if teamName:find("polic") or teamName:find("cop") or teamName:find("guard") then
@@ -14,9 +12,7 @@ if LocalPlayer.Team then
     end
 end
 
--- ==========================================================
--- PHYSICS REP ROOT REF
--- ==========================================================
+-- Bypass de física
 local sethiddenproperty = sethiddenproperty or (getgenv and getgenv().sethiddenproperty)
 local InstanceHandle = InstanceHandle or (getgenv and getgenv().InstanceHandle)
 
@@ -37,14 +33,18 @@ local function detach(Part)
 end
 
 -- ==========================================================
--- BYPASS NAMECALL
+-- HOOK NAMECALL (O Segredo para o Servidor aceitar)
 -- ==========================================================
+local ItemAtualHook = nil -- Variável que o hook vai ler
+
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
     if self.Name == "GiverPressed" and method == "FireServer" then
-        setnamecallmethod(method)
-        return oldNamecall(self, ...)
+        -- Se a variável ItemAtualHook estiver setada, engana o servidor mandando ela
+        if ItemAtualHook then
+            return oldNamecall(self, ItemAtualHook)
+        end
     end
     return oldNamecall(self, ...)
 end)
@@ -57,104 +57,21 @@ local remote = remotes and remotes:FindFirstChild("GiverPressed")
 if not remote then return end
 
 -- ==========================================================
--- ANTI-SIT
+-- ANTI-SIT E CONFIG
 -- ==========================================================
 local function antiSit(char)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hum then return end
     hum.Seated:Connect(function()
-        pcall(function()
-            hum.Sit = false
-            hum.Jump = true
-        end)
+        pcall(function() hum.Sit = false; hum.Jump = true end)
     end)
 end
 
--- ==========================================================
--- CONFIGURAÇÃO DOS EVENTOS (FACA COM DOIS TPs)
--- ==========================================================
-local eventos = {
-    {
-        nome = "Crude Knife",
-        posicao = CFrame.new(792.9, 98.2, 2390.8), -- Posição 1 da Faca
-        obterItem = function()
-            return workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife")
-        end,
-    },
-    {
-        nome = "Crude Knife",
-        posicao = CFrame.new(705.4, 98.0, 2501.4), -- Posição 2 da Faca
-        obterItem = function()
-            return workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife")
-        end,
-    },
-    {
-        nome = "Hammer",
-        posicao = CFrame.new(808.9, 98.2, 2524.9), -- Posição da Marreta
-        obterItem = function()
-            return workspace:FindFirstChild("Hammer") or ReplicatedStorage:FindFirstChild("Hammer")
-        end,
-    },
-}
-
--- ==========================================================
--- ESTADO GLOBAL
--- ==========================================================
-local pararTudo = false
-local hrp, hum
-local conexoes = {}
-
-local function limparConexoes()
-    for _, c in ipairs(conexoes) do
-        pcall(function() c:Disconnect() end)
-    end
-    conexoes = {}
+local function acharItemNoMapa(nome)
+    return workspace:FindFirstChild(nome) or ReplicatedStorage:FindFirstChild(nome)
 end
 
-local function finalizar()
-    if pararTudo then return end
-    pararTudo = true
-
-    if hrp then
-        detach(hrp)
-        pcall(function()
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-        end)
-    end
-    if hum and hum.Parent then
-        pcall(function()
-            hum.WalkSpeed = 16
-            hum.JumpPower = 50
-            hum.JumpHeight = 7.2
-            hum.Sit = false
-        end)
-    end
-    limparConexoes()
-end
-
--- ==========================================================
--- PERSONAGEM
--- ==========================================================
-local function configurarPersonagem(char)
-    hrp = char:FindFirstChild("HumanoidRootPart")
-    hum = char:FindFirstChildOfClass("Humanoid")
-    if not hrp or not hum then return end
-
-    antiSit(char)
-
-    table.insert(conexoes, hum.Died:Connect(finalizar))
-    table.insert(conexoes, char.AncestryChanged:Connect(function(_, parent)
-        if not parent then finalizar() end
-    end))
-end
-
-configurarPersonagem(LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait())
-table.insert(conexoes, LocalPlayer.CharacterAdded:Connect(finalizar))
-
--- ==========================================================
--- DETECÇÃO DE ITEM (verifica Backpack + Character)
--- ==========================================================
+-- Verifica se o jogador já tem o item
 local function inventarioTemItem()
     local backpack = LocalPlayer:FindFirstChild("Backpack")
     local char = LocalPlayer.Character
@@ -166,89 +83,116 @@ local function inventarioTemItem()
 end
 
 -- ==========================================================
--- LOOP PRINCIPAL
+-- ESTADO GLOBAL
 -- ==========================================================
-local indiceAtual = 1
-local TEMPO_MINIMO_NO_EVENTO = 0.15
-local INTERVALO_TP = 0.05
+local pararTudo = false
+local hrp, hum
+local conexoes = {}
 
+local function limparConexoes()
+    for _, c in ipairs(conexoes) do pcall(function() c:Disconnect() end) end
+    conexoes = {}
+end
+
+local function finalizar()
+    if pararTudo then return end
+    pararTudo = true
+    ItemAtualHook = nil
+    if hrp then
+        detach(hrp)
+        pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero; hrp.AssemblyAngularVelocity = Vector3.zero end)
+    end
+    if hum and hum.Parent then
+        pcall(function() hum.WalkSpeed = 16; hum.JumpPower = 50; hum.JumpHeight = 7.2; hum.Sit = false end)
+    end
+    limparConexoes()
+end
+
+local function configurarPersonagem(char)
+    hrp = char:FindFirstChild("HumanoidRootPart")
+    hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+    antiSit(char)
+    table.insert(conexoes, hum.Died:Connect(finalizar))
+    table.insert(conexoes, char.AncestryChanged:Connect(function(_, parent)
+        if not parent then finalizar() end
+    end))
+end
+
+configurarPersonagem(LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait())
+table.insert(conexoes, LocalPlayer.CharacterAdded:Connect(finalizar))
+
+-- ==========================================================
+-- LOOP PRINCIPAL (Inteligente)
+-- ==========================================================
 while not pararTudo do
     if not hrp or not hrp.Parent then
         local c = LocalPlayer.Character
-        if c then
-            hrp = c:FindFirstChild("HumanoidRootPart")
-            hum = c:FindFirstChildOfClass("Humanoid")
-        end
-        if not hrp or not hum then
-            finalizar()
-            break
-        end
+        if c then hrp = c:FindFirstChild("HumanoidRootPart"); hum = c:FindFirstChildOfClass("Humanoid") end
+        if not hrp or not hum then finalizar(); break end
     end
 
     if inventarioTemItem() then
+        print("[!] Item já está no inventário! Parando...")
         finalizar()
         break
     end
 
-    local evento = eventos[indiceAtual]
+    -- LÓGICA DE PRIORIDADE: Tenta Faca primeiro, se não tiver, vai no Martelo
+    local itemParaPegar = acharItemNoMapa("Crude Knife")
+    local posicaoAlvo = CFrame.new(792.9, 98.2, 2390.8) -- Posição 1 da Faca
 
-    -- Lógica para pular a marreta se a faca estiver no mapa
-    if evento.nome == "Hammer" then
-        if workspace:FindFirstChild("Crude Knife") or ReplicatedStorage:FindFirstChild("Crude Knife") then
-            -- Se a faca está no mapa, ignora a marreta e volta o índice para a posição 1 (faca)
-            indiceAtual = 1
-            evento = eventos[indiceAtual]
+    if not itemParaPegar then
+        -- Se a faca não existe, tenta a posição 2 da faca
+        posicaoAlvo = CFrame.new(705.4, 98.0, 2501.4)
+        -- Se ainda assim não tiver faca, vai para o martelo
+        if not acharItemNoMapa("Crude Knife") then
+            itemParaPegar = acharItemNoMapa("Hammer")
+            posicaoAlvo = CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
         end
     end
+
+    -- Se não achou nem faca nem martelo, espera um pouco e tenta de novo
+    if not itemParaPegar then
+        task.wait(0.5)
+        continue
+    end
+
+    -- Seta a variável do Hook
+    ItemAtualHook = itemParaPegar
 
     -- Teleporta
     pcall(function()
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
-        hrp.CFrame = evento.posicao
+        hrp.CFrame = posicaoAlvo
     end)
     attach(hrp, hrp)
 
-    -- Trava + anti-sit
+    -- Trava
     pcall(function()
         hum.WalkSpeed = 0
         hum.JumpPower = 0
-        hum.JumpHeight = 0
         hum.Sit = false
     end)
 
-    -- Obtém item
-    local item = evento.obterItem()
-    if not item then
-        local esperaInicio = tick()
-        while not item and tick() - esperaInicio < 0.2 and not pararTudo do
-            task.wait(0.02)
-            item = evento.obterItem()
-        end
-    end
+    -- Dispara o evento (o Hook vai trocar o argumento pelo item correto)
+    pcall(function()
+        remote:FireServer(itemParaPegar)
+    end)
 
-    -- Dispara
-    if item then
-        pcall(function()
-            remote:FireServer(item)
-        end)
-    end
-
-    -- Tempo mínimo travado
+    -- Fica travado por 0.2s para o servidor processar
     local tempoInicio = tick()
-    while tick() - tempoInicio < TEMPO_MINIMO_NO_EVENTO and not pararTudo do
+    while tick() - tempoInicio < 0.2 and not pararTudo do
         if hrp and hrp.Parent then
             pcall(function()
                 hrp.AssemblyLinearVelocity = Vector3.zero
                 hrp.AssemblyAngularVelocity = Vector3.zero
-                hrp.CFrame = evento.posicao
+                hrp.CFrame = posicaoAlvo
                 hum.Sit = false
             end)
         end
-        if inventarioTemItem() then
-            finalizar()
-            break
-        end
+        if inventarioTemItem() then finalizar(); break end
         task.wait()
     end
 
@@ -258,22 +202,15 @@ while not pararTudo do
     pcall(function()
         hum.WalkSpeed = 16
         hum.JumpPower = 50
-        hum.JumpHeight = 7.2
     end)
 
     if inventarioTemItem() then
+        print("[!] SUCESSO! Item pego.")
         finalizar()
         break
     end
 
-    if not pararTudo then
-        task.wait(INTERVALO_TP)
-    end
-
-    if not pararTudo then
-        indiceAtual = indiceAtual + 1
-        if indiceAtual > #eventos then indiceAtual = 1 end
-    end
+    task.wait(0.1) -- Intervalo entre os disparos
 end
 
 finalizar()
