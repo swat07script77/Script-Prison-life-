@@ -16,60 +16,93 @@ if player.Team then
 end
 
 -- 1. VERIFICA SE JÁ TEM A FACA
-local function temFaca()
+local function temItem(nomeAlvo)
     local backpack = player:FindFirstChild("Backpack")
     if backpack then
         for _, item in pairs(backpack:GetChildren()) do
-            if item.Name:find("Crude Knife") then return true end
+            if item.Name:find(nomeAlvo) then return true end
         end
     end
     for _, item in pairs(char:GetChildren()) do
-        if item.Name:find("Crude Knife") then return true end
+        if item.Name:find(nomeAlvo) then return true end
     end
     return false
 end
 
-if temFaca() then
+if temItem("Crude Knife") then
+    print("[Farm] Você já tem a Faca. Script encerrado.")
     return
 end
 
--- 2. PREPARA O TELEPORTE E O ITEM
-local posicaoOriginal = root.CFrame
-local posicoes = {
-    CFrame.new(792.9, 98.2, 2390.8),
-    CFrame.new(705.4, 98.0, 2501.4)
-}
-
-local itemNoMapa = RS:FindFirstChild("Crude Knife")
-for _, obj in pairs(workspace:GetDescendants()) do
-    if obj.Name == "Crude Knife" then
-        itemNoMapa = obj
-        break
+-- 2. PROCURA A FACA NO MAPA
+local function acharNoMapa(nomeAlvo)
+    local item = RS:FindFirstChild(nomeAlvo)
+    for _, obj in pairs(workspace:GetDescendants()) do
+        if obj.Name == nomeAlvo then
+            item = obj
+            break
+        end
     end
+    return item
 end
 
--- 3. HOOK DE BYPASS
+local facaNoMapa = acharNoMapa("Crude Knife")
+if not facaNoMapa then
+    print("[Farm] Faca não está no mapa. Script encerrado.")
+    return
+end
+
+-- 3. EXECUÇÃO (Pega a faca e destrói o hook)
+print("[Farm] Tentando pegar a Faca...")
+
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
     if self.Name == "GiverPressed" and method == "FireServer" then
-        setnamecallmethod(method)
-        return oldNamecall(self, itemNoMapa)
+        return oldNamecall(self, facaNoMapa) -- Força o envio da Faca
     end
     return oldNamecall(self, ...)
 end)
 
--- 4. TELEPORTE E EXECUÇÃO
-for i, pos in ipairs(posicoes) do
-    root.CFrame = pos
+local posicaoOriginal = root.CFrame
+local posFaca = {
+    CFrame.new(792.9, 98.2, 2390.8), -- Posição 1
+    CFrame.new(705.4, 98.0, 2501.4)  -- Posição 2
+}
+
+for i, pos in ipairs(posFaca) do
+    pcall(function()
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = pos
+        humanoid.WalkSpeed = 0
+        humanoid.JumpPower = 0
+    end)
+    
     task.wait(0.3)
-    RS.Remotes.GiverPressed:FireServer(itemNoMapa)
-    task.wait(0.3)
+    
+    pcall(function()
+        RS.Remotes.GiverPressed:FireServer(facaNoMapa)
+    end)
+    
+    task.wait(0.5)
 end
 
--- 5. VOLTA
-root.CFrame = posicaoOriginal
-task.wait(0.4)
+-- Volta para a posição original
+pcall(function()
+    root.CFrame = posicaoOriginal
+    humanoid.WalkSpeed = 16
+    humanoid.JumpPower = 50
+end)
+task.wait(0.5)
 
--- LIBERA O SIT
+-- DESTRÓI O HOOK (Para o martelo não bugar depois)
+pcall(function()
+    if hookfunction and oldNamecall then
+        hookfunction(getnamecallmethod(), oldNamecall)
+    end
+end)
+
+-- LIBERA O SIT E FINALIZA
 humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+print("[Farm] Faca processada! Script finalizado e Hook removido.")
