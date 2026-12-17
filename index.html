@@ -1,621 +1,806 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Swat V1 Hub | Prison Life Script</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScriptVault</title>
 <style>
-:root{
-  --bg:#0c0f14;
-  --panel:#131720;
-  --panel-2:#191e29;
-  --line:#252c3a;
-  --accent:#94a3b8;
-  --accent-2:#a8a29e;
-  --ok:#34d399;
-  --bad:#fb7185;
-  --text:#e2e8f0;
-  --muted:#8b95a5;
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
-body{
-  background:var(--bg);
-  color:var(--text);
-  font-family:'Space Grotesk',system-ui,sans-serif;
-  line-height:1.6;
-}
-h1,h2,h3{font-family:'Chakra Petch',sans-serif;line-height:1.08;letter-spacing:.4px}
-.wrap{max-width:1000px;margin:0 auto;padding:0 1.15rem}
-a{color:inherit}
-:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-svg.ic{width:16px;height:16px;flex:none;display:block}
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0d1117; color: #c9d1d9;
+    min-height: 100vh;
+  }
+  .hidden { display:none !important; }
 
-/* HERO */
-.hero{
-  position:relative;
-  min-height:380px;
-  display:flex;
-  align-items:flex-end;
-  overflow:hidden;
-  border-bottom:1px solid var(--line);
-  background:
-    linear-gradient(180deg, rgba(12,15,20,.25) 0%, rgba(12,15,20,.78) 68%, var(--bg) 100%),
-    var(--game-img, none),
-    #131720;
-  background-size:cover;
-  background-position:center;
-}
-.hero .wrap{position:relative;z-index:2;padding:4.2rem 1.15rem 2.6rem;width:100%}
-.eyebrow{
-  display:inline-flex;align-items:center;gap:.45rem;
-  font-family:'JetBrains Mono',monospace;font-size:.76rem;color:var(--muted);
-  background:rgba(19,23,32,.85);border:1px solid var(--line);
-  padding:.25rem .7rem;border-radius:5px;margin-bottom:.85rem;
-}
-.hero h1{
-  font-size:clamp(2.8rem,8.5vw,5rem);font-weight:700;text-transform:uppercase;
-}
-.hero h1 span{color:#cbd5e1}
-.hero p.by{color:var(--muted);margin-top:.5rem;font-weight:500;font-size:1rem}
-.tags{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
-.tag{
-  font-family:'JetBrains Mono',monospace;font-size:.78rem;padding:.3rem .75rem;
-  border-radius:5px;background:rgba(19,23,32,.88);border:1px solid var(--line);color:var(--text);
-}
-.tag.ok{border-color:#2d4a3e;color:#a7f3d0;background:rgba(16,42,33,.75)}
+  header {
+    background:#161b22; border-bottom:1px solid #30363d;
+    padding:14px 24px; display:flex; justify-content:space-between; align-items:center;
+    position:sticky; top:0; z-index:100;
+  }
+  header h1 { font-size:20px; color:#58a6ff; }
+  header h1 span { color:#f78166; }
 
-/* STATS */
-.stats{
-  display:grid;
-  grid-template-columns:repeat(4,1fr);
-  gap:.9rem;
-  margin-top:-1.4rem;
-  position:relative;
-  z-index:3;
-}
-.stat{
-  position:relative;overflow:hidden;
-  background:var(--panel);
-  border:1px solid var(--line);border-radius:10px;
-  padding:1.05rem 1.15rem;display:flex;align-items:center;gap:.9rem;
-  transition:border-color .15s ease;
-}
-.stat.copy{--c:#94a3b8}
-.stat.view{--c:#94a3b8}
-.stat.like{--c:#34d399}
-.stat.dislike{--c:#fb7185}
-.stat:hover{border-color:#3b465b}
-.stat .ico{
-  width:44px;height:44px;border-radius:8px;display:grid;place-items:center;flex:none;
-  background:var(--panel-2);
-  color:var(--c);
-  border:1px solid var(--line);
-}
-.stat b{display:block;font:700 1.9rem/1 'Chakra Petch',sans-serif;font-variant-numeric:tabular-nums}
-.stat span{color:var(--muted);font-size:.84rem}
-.pulse-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:.35rem;animation:blink 1.6s infinite}
-@keyframes blink{50%{opacity:.25}}
+  .btn {
+    background:#238636; color:#fff; border:none; padding:8px 16px;
+    border-radius:6px; cursor:pointer; font-size:14px; font-weight:600;
+    transition:.15s;
+  }
+  .btn:hover { background:#2ea043; }
+  .btn-secondary { background:#21262d; border:1px solid #30363d; }
+  .btn-secondary:hover { background:#30363d; }
+  .btn-danger { background:#da3633; }
+  .btn-danger:hover { background:#f85149; }
+  .btn-sm { padding:5px 10px; font-size:12px; }
+  .btn-api { background:#8957e5; }
+  .btn-api:hover { background:#a371f7; }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
 
-/* SECTIONS */
-section{margin-top:2.4rem}
-h2{
-  font-size:1.65rem;font-weight:700;text-transform:uppercase;
-  margin-bottom:.95rem;display:flex;align-items:center;gap:.65rem;
-}
-h2::before{content:"";width:4px;height:1.4rem;border-radius:2px;background:#64748b}
-.panel{
-  background:var(--panel);
-  border:1px solid var(--line);border-radius:10px;padding:1.3rem;
-}
+  #loginView {
+    display:flex; align-items:center; justify-content:center;
+    min-height:100vh; padding:20px;
+  }
+  .login-box {
+    background:#161b22; border:1px solid #30363d; border-radius:12px;
+    padding:36px; width:100%; max-width:380px;
+    box-shadow:0 8px 30px rgba(0,0,0,.5);
+  }
+  .login-box h2 { text-align:center; margin-bottom:24px; color:#58a6ff; }
+  .field { margin-bottom:16px; }
+  .field label { display:block; font-size:13px; margin-bottom:6px; color:#8b949e; }
+  .field input, .field textarea, .field select {
+    width:100%; background:#0d1117; border:1px solid #30363d;
+    border-radius:6px; padding:10px; color:#c9d1d9; font-size:14px;
+    outline:none; font-family:inherit;
+  }
+  .field input:focus, .field textarea:focus { border-color:#58a6ff; }
+  .error { color:#f85149; font-size:13px; text-align:center; margin-top:10px; }
 
-/* PRISON LIFE IMAGE ABOVE SCRIPT CODE */
-.game-preview{
-  position:relative;
-  height:250px;
-  border-radius:8px;
-  overflow:hidden;
-  border:1px solid var(--line);
-  margin-bottom:1.05rem;
-  display:flex;
-  align-items:flex-end;
-  background:
-    linear-gradient(180deg, rgba(12,15,20,.08) 0%, rgba(12,15,20,.82) 100%),
-    var(--game-img, none),
-    var(--panel-2);
-  background-size:cover;
-  background-position:center;
-}
-.game-preview-bar{
-  position:relative;z-index:1;width:100%;padding:.75rem .95rem;
-  display:flex;justify-content:space-between;align-items:center;gap:.5rem;
-  font-family:'JetBrains Mono',monospace;font-size:.78rem;color:var(--text);
-}
-.game-preview-bar a{
-  color:var(--text);text-decoration:none;border:1px solid var(--line);
-  background:rgba(19,23,32,.9);padding:.28rem .7rem;border-radius:6px;
-  display:inline-flex;align-items:center;gap:.4rem;transition:border-color .15s;
-}
-.game-preview-bar a:hover{border-color:#64748b}
+  #appView { padding-bottom:220px; }
+  .container { max-width:1200px; margin:0 auto; padding:24px; }
+  .toolbar { display:flex; gap:10px; margin-bottom:20px; flex-wrap:wrap; align-items:center; }
+  .search {
+    flex:1; min-width:200px; background:#161b22; border:1px solid #30363d;
+    border-radius:6px; padding:8px 12px; color:#c9d1d9; outline:none;
+  }
+  .search:focus { border-color:#58a6ff; }
 
-.code{
-  background:#090b0f;border:1px solid var(--line);border-left:3px solid #64748b;
-  border-radius:8px;padding:.5rem 1.05rem .95rem;overflow-x:auto;
-}
-.code-head{
-  display:flex;justify-content:space-between;
-  font-family:'JetBrains Mono',monospace;font-size:.7rem;color:var(--muted);
-  padding:.2rem 0 .55rem;
-}
-.code code{font:.92rem 'JetBrains Mono',Consolas,monospace;color:#cbd5e1;white-space:nowrap}
-.code-status{
-  margin-top:.55rem;font-family:'JetBrains Mono',monospace;font-size:.76rem;color:var(--muted);
-  min-height:1.15rem;
-}
+  .folders { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+  .folder-chip {
+    background:#21262d; border:1px solid #30363d; border-radius:20px;
+    padding:5px 14px; font-size:13px; cursor:pointer; transition:.15s;
+    color:#c9d1d9; user-select:none;
+  }
+  .folder-chip:hover { background:#30363d; }
+  .folder-chip.active { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  .folder-chip.new { background:transparent; border-style:dashed; color:#8b949e; }
 
-/* LIKE / DISLIKE PROMPT — only appears when the Copy button is pressed */
-.feedback-prompt{
-  display:none;
-  margin-top:.9rem;
-  padding:.85rem 1rem;
-  background:var(--panel-2);
-  border:1px solid var(--line);
-  border-radius:8px;
-  align-items:center;
-  justify-content:space-between;
-  flex-wrap:wrap;
-  gap:.7rem;
-}
-.feedback-prompt.show{display:flex}
-.feedback-prompt strong{font-size:.92rem;display:flex;align-items:center;gap:.45rem;font-weight:600}
-.feedback-actions{display:flex;gap:.55rem;flex-wrap:wrap;align-items:center}
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(360px,1fr)); gap:16px; }
+  .card {
+    background:#161b22; border:1px solid #30363d; border-radius:10px;
+    padding:16px; display:flex; flex-direction:column; gap:10px;
+  }
+  .card h3 { font-size:16px; color:#58a6ff; word-break:break-word; }
+  .card .meta { font-size:12px; color:#8b949e; word-break:break-all; line-height:1.6; }
+  .card .meta code { color:#79c0ff; }
+  .card .folder-tag {
+    display:inline-block; background:#1f6feb; color:#fff;
+    font-size:11px; padding:2px 8px; border-radius:10px;
+  }
+  .card pre {
+    background:#0d1117; border:1px solid #21262d; border-radius:6px;
+    padding:10px; font-size:12px; color:#c9d1d9; overflow:hidden;
+    max-height:120px; white-space:pre-wrap; word-break:break-all;
+    font-family: 'Consolas', monospace;
+  }
+  .card .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; }
 
-.row{display:flex;gap:.65rem;flex-wrap:wrap;margin-top:1.05rem}
-.btn{
-  cursor:pointer;border:1px solid transparent;border-radius:8px;padding:.7rem 1.15rem;
-  font:600 .88rem 'Space Grotesk',sans-serif;text-decoration:none;
-  display:inline-flex;align-items:center;gap:.45rem;
-  transition:background-color .15s ease, border-color .15s ease;
-}
-.btn:active{transform:scale(.98)}
-.btn.main{
-  background:#334155;
-  color:#f8fafc;
-  border-color:#475569;
-}
-.btn.main:hover{background:#475569}
-.btn.dl{
-  background:#292524;
-  color:#e7e5e4;
-  border-color:#44403c;
-}
-.btn.dl:hover{background:#3a3533}
-.btn.ghost{
-  background:var(--panel-2);border-color:var(--line);color:var(--text);
-}
-.btn.ghost:hover{border-color:#475569;background:#202736}
-.btn.like-btn{
-  background:#12261e;border-color:#1f4737;color:#a7f3d0;
-}
-.btn.like-btn:hover{background:#173328}
-.btn.dislike-btn{
-  background:#2a161b;border-color:#4d232d;color:#fecdd3;
-}
-.btn.dislike-btn:hover{background:#381c23}
-.btn.done{
-  background:#059669!important;
-  color:#ecfdf5!important;border-color:#059669!important;
-}
-.btn.voted-bad{
-  background:#e11d48!important;
-  color:#fff1f2!important;border-color:#e11d48!important;
-}
-.pill-num{
-  font-family:'JetBrains Mono',monospace;
-  font-size:.78rem;
-  padding:.12rem .45rem;
-  border-radius:999px;
-  background:rgba(0,0,0,.28);
-}
+  .modal-overlay {
+    position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:200;
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .modal {
+    background:#161b22; border:1px solid #30363d; border-radius:12px;
+    padding:24px; width:100%; max-width:700px; max-height:90vh; overflow:auto;
+  }
+  .modal h2 { margin-bottom:18px; color:#58a6ff; }
+  .modal .field textarea { min-height:220px; resize:vertical; font-family:'Consolas',monospace; }
+  .modal .row { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; }
+  .slug-preview {
+    font-size:12px; color:#8b949e; margin-top:6px;
+    background:#0d1117; border:1px solid #21262d; border-radius:6px;
+    padding:8px; word-break:break-all; line-height:1.6;
+  }
+  .slug-preview b { color:#79c0ff; }
 
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.8rem;margin-top:1.25rem;counter-reset:s}
-.step{background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:.9rem 1rem;counter-increment:s}
-.step strong{display:block;font-size:.95rem}
-.step strong::before{content:"0" counter(s) " / ";font-family:'JetBrains Mono',monospace;color:var(--muted)}
-.step p{color:var(--muted);font-size:.86rem}
+  #chatPanel {
+    position:fixed; bottom:0; left:0; right:0; z-index:150;
+    background:#161b22; border-top:1px solid #30363d;
+    box-shadow:0 -4px 20px rgba(0,0,0,.5);
+  }
+  #chatPanel .chat-header {
+    display:flex; justify-content:space-between; align-items:center;
+    padding:8px 16px; border-bottom:1px solid #21262d;
+    font-size:13px; color:#8b949e;
+  }
+  #chatPanel .chat-header b { color:#58a6ff; }
+  #chatLog {
+    max-height:110px; overflow-y:auto; padding:8px 16px;
+    font-size:13px; font-family:'Consolas',monospace;
+  }
+  #chatLog .msg { margin-bottom:4px; color:#c9d1d9; }
+  #chatLog .msg .who { color:#79c0ff; font-weight:600; }
+  #chatLog .msg.sys { color:#8b949e; font-style:italic; }
 
-.note{
-  margin-top:.85rem;border-left:3px solid #64748b;
-  background:var(--panel-2);padding:.75rem .95rem;border-radius:6px;font-size:.9rem;
-}
+  #chatInputRow {
+    display:flex; gap:8px; padding:8px 16px; border-top:1px solid #21262d;
+    flex-wrap:wrap;
+  }
+  #chatInputRow input[type="text"] {
+    flex:1; min-width:140px; background:#0d1117; border:1px solid #30363d;
+    border-radius:6px; padding:8px 10px; color:#c9d1d9; font-size:13px; outline:none;
+  }
+  #chatInputRow input:focus { border-color:#58a6ff; }
+  #rawCodeInput {
+    width:160px; background:#0d1117; border:1px solid #30363d;
+    border-radius:6px; padding:8px 10px; color:#c9d1d9; font-size:13px; outline:none;
+    font-family:'Consolas',monospace; text-transform:uppercase;
+  }
+  #rawCodeInput:focus { border-color:#f78166; }
+  #rawCodeInput.ok { border-color:#238636; }
+  #rawCodeInput.bad { border-color:#da3633; }
 
-.feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:.65rem}
-.feat{
-  background:var(--panel);border:1px solid var(--line);border-radius:8px;
-  padding:.75rem .9rem;font-weight:500;font-size:.92rem;display:flex;align-items:center;gap:.6rem;
-}
-.feat svg{color:var(--muted)}
+  .toast {
+    position:fixed; bottom:230px; right:24px; background:#238636; color:#fff;
+    padding:12px 20px; border-radius:8px; z-index:300; font-size:14px;
+    animation:slideIn .3s;
+  }
+  .toast.error { background:#da3633; }
+  @keyframes slideIn { from{transform:translateY(20px);opacity:0} to{transform:translateY(0);opacity:1} }
 
-/* PURE RAW VIEW MODE */
-body.raw-mode{background:#090b0f;color:#e2e8f0;padding:1.2rem}
-body.raw-mode .app-shell{display:none}
-.raw-only{display:none;font-family:'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-all;font-size:.92rem}
-body.raw-mode .raw-only{display:block}
+  .empty { text-align:center; padding:60px 20px; color:#8b949e; }
+  .empty p { font-size:15px; margin-top:8px; }
 
-footer{text-align:center;color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:.8rem;margin:3rem 0 2rem}
-
-@media(max-width:820px){.stats{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:500px){.stats{grid-template-columns:1fr}.hero{min-height:330px}.game-preview{height:190px}}
-@media(prefers-reduced-motion:reduce){.pulse-dot{animation:none}html{scroll-behavior:auto}.stat,.feat,.btn{transition:none}}
+  .denied-screen {
+    display:flex; align-items:center; justify-content:center;
+    min-height:100vh; padding:20px; background:#0d1117;
+  }
+  .denied-box {
+    background:#161b22; border:1px solid #30363d; border-radius:12px;
+    padding:40px; max-width:460px; text-align:center;
+    box-shadow:0 8px 30px rgba(0,0,0,.5);
+  }
+  .denied-box .icon { font-size:64px; margin-bottom:16px; }
+  .denied-box h2 { color:#f85149; margin-bottom:12px; font-size:22px; }
+  .denied-box p { color:#8b949e; font-size:14px; line-height:1.6; }
+  .denied-box .hint {
+    margin-top:20px; padding:12px; background:#0d1117;
+    border:1px dashed #30363d; border-radius:8px;
+    font-size:12px; color:#8b949e;
+  }
 </style>
 </head>
 <body>
 
-<!-- Pure code-only raw view when ?raw=1 is opened -->
-<pre class="raw-only" id="pureRawOutput"></pre>
+<!-- LOGIN -->
+<div id="loginView">
+  <div class="login-box">
+    <h2>🔐 ScriptVault</h2>
+    <div class="field">
+      <label>Nome de usuário</label>
+      <input type="text" id="loginUser" placeholder="seu-usuario" autocomplete="username">
+    </div>
+    <button class="btn" style="width:100%" onclick="doLogin()">Entrar</button>
+    <div class="error hidden" id="loginError"></div>
+    <p style="font-size:12px;color:#8b949e;text-align:center;margin-top:16px;">
+      Digite qualquer nome — sua conta será criada/acessada automaticamente.
+    </p>
+  </div>
+</div>
 
-<div class="app-shell">
-  <header class="hero" id="hero">
-    <div class="wrap">
-      <div class="eyebrow">ROBLOX // PRISON LIFE</div>
-      <h1>Prison Life <span>Swat V1</span></h1>
-      <p class="by">Created by <strong>Swat07_script</strong> · English Interface · No Executors</p>
-      <div class="tags">
-        <span class="tag ok">Keyless</span>
-        <span class="tag">PC &amp; Mobile</span>
-        <span class="tag">Open Source</span>
-      </div>
+<!-- APP -->
+<div id="appView" class="hidden">
+  <header>
+    <h1>📦 Script<span>Vault</span></h1>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <span id="userLabel" style="font-size:13px;color:#8b949e;"></span>
+      <button class="btn" onclick="openNew()">+ Novo Script</button>
+      <button class="btn btn-secondary" onclick="doLogout()">Sair</button>
     </div>
   </header>
 
-  <main class="wrap">
-    <!-- COUNTERS -->
-    <div class="stats" aria-live="polite">
-      <div class="stat copy">
-        <div class="ico">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        </div>
-        <div><b id="cCopy">0</b><span><i class="pulse-dot"></i>saved copies</span></div>
-      </div>
-      <div class="stat view">
-        <div class="ico">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-        </div>
-        <div><b id="cView">0</b><span><i class="pulse-dot"></i>saved views</span></div>
-      </div>
-      <div class="stat like">
-        <div class="ico">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
-        </div>
-        <div><b id="cLike">0</b><span><i class="pulse-dot"></i>saved likes</span></div>
-      </div>
-      <div class="stat dislike">
-        <div class="ico">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
-        </div>
-        <div><b id="cDislike">0</b><span><i class="pulse-dot"></i>saved dislikes</span></div>
+  <div class="container">
+    <div class="toolbar">
+      <input class="search" id="searchBox" placeholder="🔍 Buscar por nome..." oninput="renderList()">
+    </div>
+    <div class="folders" id="foldersBar"></div>
+    <div id="list" class="grid"></div>
+    <div id="emptyState" class="empty hidden">
+      <div style="font-size:48px;">📭</div>
+      <p>Nenhum script ainda. Clique em <b>+ Novo Script</b> para começar.</p>
+    </div>
+  </div>
+</div>
+
+<!-- CHAT FIXO -->
+<div id="chatPanel" class="hidden">
+  <div class="chat-header">
+    <span>💬 <b>Chat / API RAW</b> — digite o código que aparece aqui para liberar o API RAW</span>
+    <span id="rawCodeDisplay" style="color:#f78166;font-family:monospace;font-weight:700;letter-spacing:1px;"></span>
+  </div>
+  <div id="chatLog"></div>
+  <div id="chatInputRow">
+    <input type="text" id="chatInput" placeholder="Mensagem...">
+    <button class="btn btn-sm" onclick="sendChat()">Enviar</button>
+    <input type="text" id="rawCodeInput" placeholder="CÓDIGO API" maxlength="16" oninput="onRawCodeInput()">
+    <button class="btn btn-sm btn-secondary" onclick="confirmRaw()">Confirmar API RAW</button>
+  </div>
+</div>
+
+<!-- MODAL -->
+<div id="modalOverlay" class="modal-overlay hidden">
+  <div class="modal">
+    <h2 id="modalTitle">Novo Script</h2>
+    <div class="field">
+      <label>Nome / Título</label>
+      <input type="text" id="scriptName" placeholder="Meu script incrível" oninput="updateSlugPreview()">
+    </div>
+    <div class="field">
+      <label>Link personalizado (opcional)</label>
+      <input type="text" id="scriptSlug" placeholder="meu-script" oninput="updateSlugPreview()">
+      <div class="slug-preview" id="slugPreview">
+        <b>RAW (público):</b> —<br>
+        <b>API RAW (protegido):</b> —
       </div>
     </div>
-
-    <!-- SCRIPT SECTION -->
-    <section id="script-section">
-      <h2>Script Code</h2>
-      <div class="panel">
-        <!-- Prison Life image directly above the code box -->
-        <div class="game-preview" id="gamePreview">
-          <div class="game-preview-bar">
-            <span>PRISON LIFE // GAME IMAGE</span>
-            <a href="https://www.roblox.com/pt/games/155615604/Prison-Life" target="_blank" rel="noopener">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              Roblox Page
-            </a>
-          </div>
-        </div>
-
-        <div class="code" id="codeBox" title="Script loader">
-          <div class="code-head"><span>LUA</span><span>loader</span></div>
-          <code id="scriptCode">loadstring(game:HttpGet("https://pastebin.com/raw/9rwAjXtc"))()</code>
-        </div>
-        <div class="code-status" id="codeStatus">Use Copy Script below to copy the code.</div>
-
-        <!-- Appears only after pressing the Copy Script button -->
-        <div class="feedback-prompt" id="feedbackPrompt">
-          <strong>
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
-            Did the script work? Save your vote (1 vote per user):
-          </strong>
-          <div class="feedback-actions">
-            <button class="btn like-btn" id="likeBtn" type="button">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
-              <span id="likeBtnLabel">Like</span>
-              <span class="pill-num" id="likeBtnCount">0</span>
-            </button>
-            <button class="btn dislike-btn" id="dislikeBtn" type="button">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
-              <span id="dislikeBtnLabel">Dislike</span>
-              <span class="pill-num" id="dislikeBtnCount">0</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="row">
-          <button class="btn main" id="copyBtn" type="button">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            <span id="copyBtnLabel">Copy Script</span>
-            <span class="pill-num" id="copyBtnCount">0</span>
-          </button>
-          <button class="btn dl" id="downloadBtn" type="button">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Download Code (.lua)
-          </button>
-          <button class="btn ghost" id="rawViewBtn" type="button">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-            Raw Code
-          </button>
-          <a class="btn ghost" href="https://pastebin.com/raw/9rwAjXtc" target="_blank" rel="noopener">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            Pastebin Raw
-          </a>
-          <a class="btn ghost" href="#" target="_blank" rel="noopener">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            YouTube Video
-          </a>
-        </div>
-
-        <div class="steps">
-          <div class="step"><strong>Open Executor</strong><p>Launch your executor on PC or mobile.</p></div>
-          <div class="step"><strong>Join Prison Life</strong><p>Enter the Prison Life game and wait for loading.</p></div>
-          <div class="step"><strong>Paste &amp; Execute</strong><p>Paste the script code and run it.</p></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- V2 UPDATES -->
-    <section>
-      <h2>V2 Updates</h2>
-      <div class="panel">
-        <p style="color:var(--muted)">Open script loader for Prison Life with clean execution.</p>
-        <div class="note"><strong>Update V2:</strong> Optimized functions, added Fling (Beta), and expanded weapon features.</div>
-      </div>
-    </section>
-
-    <!-- FEATURES -->
-    <section>
-      <h2>Features</h2>
-      <div class="feats" id="feats"></div>
-    </section>
-  </main>
-
-  <footer>Swat07_script · GitHub Pages</footer>
+    <div class="field">
+      <label>Pasta</label>
+      <select id="scriptFolder"></select>
+    </div>
+    <div class="field">
+      <label>Conteúdo (sem limite de texto)</label>
+      <textarea id="scriptContent" placeholder="// Cole seu código aqui..."></textarea>
+    </div>
+    <div class="row">
+      <button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+      <button class="btn" onclick="saveScript()">Salvar</button>
+    </div>
+  </div>
 </div>
 
 <script>
-const SCRIPT_TEXT = 'loadstring(game:HttpGet("https://pastebin.com/raw/9rwAjXtc"))()';
+/* ============================================================
+   ESTADO
+   ============================================================ */
+const STORAGE_PREFIX = 'scriptvault_';
+const RAW_UNLOCK_KEY = 'scriptvault_apikey_unlock';
 
-/* Features list (check icon added to each) */
-const CHECK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
-["Auto Kill & Kill","Aimbot & Auto Shoot","Player ESP","Auto MP5 & AK-47","WalkSpeed & JumpPower",
- "Auto Arrest & Auto Juice","Auto HvH","Anti Car Kick & Anti Taser","Anti Fling & Fling Beta"
-].forEach(t => {
-  const d = document.createElement("div");
-  d.className = "feat";
-  d.innerHTML = CHECK;
-  d.appendChild(document.createTextNode(t));
-  document.getElementById("feats").appendChild(d);
-});
+let currentUser = null;
+let editingId = null;
+let currentFolder = 'Todos';
 
-/* Direct Prison Life image + neutral fallback */
-const PRISON_LIFE_DIRECT_URL = "https://tr.rbxcdn.com/180DAY-d1f04631790a74135df156e8784fb51c/500/280/Image/Jpeg/noFilter";
-const PRISON_LIFE_FALLBACK = "data:image/svg+xml;utf8," + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420"><rect width="1200" height="420" fill="#131720"/><rect x="0" y="290" width="1200" height="130" fill="#0c0f14"/><rect x="260" y="185" width="680" height="120" fill="#191e29" stroke="#252c3a" stroke-width="2"/></svg>'
-);
+/* ============================================================
+   LOGIN — só nome de usuário
+   ============================================================ */
+function doLogin() {
+  const u = document.getElementById('loginUser').value.trim().toLowerCase();
+  const err = document.getElementById('loginError');
 
-function setGameBannerUrl(url) {
-  document.getElementById("hero").style.setProperty("--game-img", 'url("' + url + '")');
-  document.getElementById("gamePreview").style.setProperty("--game-img", 'url("' + url + '")');
+  if (!u) { err.textContent = 'Digite um nome de usuário.'; err.classList.remove('hidden'); return; }
+  if (!/^[a-z0-9_-]{2,20}$/.test(u)) {
+    err.textContent = 'Use 2-20 caracteres: letras, números, _ ou -';
+    err.classList.remove('hidden'); return;
+  }
+
+  currentUser = u;
+  sessionStorage.setItem(STORAGE_PREFIX + 'session', u);
+  sessionStorage.removeItem(RAW_UNLOCK_KEY);
+  showApp();
 }
 
-setGameBannerUrl(PRISON_LIFE_FALLBACK);
-const imgTest = new Image();
-imgTest.onload = () => setGameBannerUrl(PRISON_LIFE_DIRECT_URL);
-imgTest.src = PRISON_LIFE_DIRECT_URL;
-
-/* Pure code-only Raw view (?raw=1) */
-if (new URLSearchParams(window.location.search).get("raw") === "1") {
-  document.body.classList.add("raw-mode");
-  document.getElementById("pureRawOutput").textContent = SCRIPT_TEXT;
+function doLogout() {
+  sessionStorage.removeItem(STORAGE_PREFIX + 'session');
+  sessionStorage.removeItem(RAW_UNLOCK_KEY);
+  currentUser = null;
+  currentFolder = 'Todos';
+  document.getElementById('appView').classList.add('hidden');
+  document.getElementById('chatPanel').classList.add('hidden');
+  document.getElementById('loginView').classList.remove('hidden');
+  document.getElementById('loginUser').value = '';
+  document.getElementById('loginError').classList.add('hidden');
 }
 
-/* Saved counters with delay + single saved user reaction (Like / Dislike) */
-const KEYS = {
-  copy: "swat_v1_saved_copy",
-  view: "swat_v1_saved_view",
-  like: "swat_v1_saved_like",
-  dislike: "swat_v1_saved_dislike",
-  userVote: "swat_v1_user_reaction"
-};
-
-const lastActionTime = { copy: 0, view: 0, vote: 0 };
-const DELAYS = { copy: 1500, view: 2500, vote: 1000 };
-
-function getSavedCount(storageKey) {
-  const raw = localStorage.getItem(storageKey);
-  const n = raw === null ? 0 : parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
+function showApp() {
+  document.getElementById('loginView').classList.add('hidden');
+  document.getElementById('appView').classList.remove('hidden');
+  document.getElementById('chatPanel').classList.remove('hidden');
+  document.getElementById('userLabel').textContent = '👤 ' + currentUser;
+  initChat();
+  renderFolders();
+  renderList();
 }
 
-function setSavedCount(storageKey, value) {
-  localStorage.setItem(storageKey, String(Math.max(0, value)));
+/* ============================================================
+   PERSISTÊNCIA — localStorage
+   ============================================================ */
+function userKey(suffix) {
+  return STORAGE_PREFIX + currentUser + '_' + suffix;
+}
+function getScripts() {
+  try { return JSON.parse(localStorage.getItem(userKey('scripts')) || '[]'); }
+  catch { return []; }
+}
+function saveScripts(list) {
+  localStorage.setItem(userKey('scripts'), JSON.stringify(list));
+}
+function getFolders() {
+  try { return JSON.parse(localStorage.getItem(userKey('folders')) || '["Geral"]'); }
+  catch { return ['Geral']; }
+}
+function saveFolders(list) {
+  localStorage.setItem(userKey('folders'), JSON.stringify(list));
+}
+function generateId() {
+  return 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 }
 
-function getUserVote() {
-  const v = localStorage.getItem(KEYS.userVote);
-  return v === "like" || v === "dislike" ? v : null;
+/* ============================================================
+   SLUG
+   ============================================================ */
+function slugify(str) {
+  return String(str)
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
 }
 
-function setUserVote(vote) {
-  if (vote === "like" || vote === "dislike") {
-    localStorage.setItem(KEYS.userVote, vote);
+function updateSlugPreview() {
+  const name = document.getElementById('scriptName').value.trim();
+  let slug = document.getElementById('scriptSlug').value.trim();
+
+  if (!slug && name && !editingId) {
+    slug = slugify(name);
+    document.getElementById('scriptSlug').value = slug;
+  }
+  const finalSlug = slug || slugify(name) || '(automático)';
+  const base = location.origin + location.pathname;
+  document.getElementById('slugPreview').innerHTML =
+    `<b>RAW (público):</b> ${base}?raw=${finalSlug}<br>
+     <b>API RAW (protegido):</b> ${base}?apiraw=${finalSlug}`;
+}
+
+/* ============================================================
+   PASTAS
+   ============================================================ */
+function renderFolders() {
+  const folders = getFolders();
+  const bar = document.getElementById('foldersBar');
+  const all = ['Todos', ...folders];
+
+  bar.innerHTML = all.map(f => `
+    <div class="folder-chip ${f === currentFolder ? 'active' : ''}"
+         onclick="selectFolder('${escapeHtml(f)}')">
+      ${f === 'Todos' ? '📁 Todos' : '📂 ' + escapeHtml(f)}
+    </div>
+  `).join('') + `
+    <div class="folder-chip new" onclick="createFolder()">+ Nova pasta</div>
+  `;
+}
+
+function selectFolder(f) {
+  currentFolder = f;
+  renderFolders();
+  renderList();
+}
+
+async function createFolder() {
+  const name = prompt('Nome da nova pasta:');
+  if (!name) return;
+  const clean = name.trim();
+  if (!clean) return;
+  const folders = getFolders();
+  if (folders.includes(clean)) { toast('Pasta já existe.', true); return; }
+  folders.push(clean);
+  saveFolders(folders);
+  renderFolders();
+  toast('Pasta criada!');
+}
+
+/* ============================================================
+   MODAL
+   ============================================================ */
+function fillFolderSelect(selected) {
+  const folders = getFolders();
+  const sel = document.getElementById('scriptFolder');
+  sel.innerHTML = folders.map(f =>
+    `<option value="${escapeHtml(f)}" ${f === selected ? 'selected' : ''}>${escapeHtml(f)}</option>`
+  ).join('');
+}
+
+function openNew() {
+  editingId = null;
+  document.getElementById('modalTitle').textContent = 'Novo Script';
+  document.getElementById('scriptName').value = '';
+  document.getElementById('scriptSlug').value = '';
+  document.getElementById('scriptContent').value = '';
+  fillFolderSelect(getFolders()[0]);
+  updateSlugPreview();
+  document.getElementById('modalOverlay').classList.remove('hidden');
+}
+
+function openEdit(id) {
+  const s = getScripts().find(x => x.id === id);
+  if (!s) return;
+  editingId = id;
+  document.getElementById('modalTitle').textContent = 'Editar Script';
+  document.getElementById('scriptName').value = s.name;
+  document.getElementById('scriptSlug').value = s.slug || '';
+  document.getElementById('scriptContent').value = s.content;
+  fillFolderSelect(s.folder || getFolders()[0]);
+  updateSlugPreview();
+  document.getElementById('modalOverlay').classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modalOverlay').classList.add('hidden');
+  editingId = null;
+}
+
+function saveScript() {
+  const name = document.getElementById('scriptName').value.trim();
+  let slug = document.getElementById('scriptSlug').value.trim();
+  const content = document.getElementById('scriptContent').value;
+  const folder = document.getElementById('scriptFolder').value;
+
+  if (!name) { toast('Dê um nome ao script.', true); return; }
+  if (!content) { toast('O conteúdo não pode estar vazio.', true); return; }
+
+  const scripts = getScripts();
+
+  if (editingId) {
+    const idx = scripts.findIndex(s => s.id === editingId);
+    if (idx >= 0) {
+      scripts[idx] = {
+        ...scripts[idx],
+        name, content,
+        folder: folder || scripts[idx].folder,
+        updatedAt: Date.now()
+      };
+    }
+    saveScripts(scripts);
+    closeModal();
+    renderList();
+    toast('Script atualizado! (link mantido)');
   } else {
-    localStorage.removeItem(KEYS.userVote);
+    slug = slugify(slug || name) || generateId();
+    if (scripts.some(s => s.slug === slug)) {
+      toast('Esse link já existe. Escolha outro.', true);
+      return;
+    }
+    scripts.push({
+      id: generateId(), name, slug, content,
+      folder: folder || getFolders()[0],
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+    saveScripts(scripts);
+    closeModal();
+    renderFolders();
+    renderList();
+    toast('Script salvo!');
   }
 }
 
-function updateStatsUI() {
-  const copies = getSavedCount(KEYS.copy);
-  const views = getSavedCount(KEYS.view);
-  const likes = getSavedCount(KEYS.like);
-  const dislikes = getSavedCount(KEYS.dislike);
-  const vote = getUserVote();
-
-  document.getElementById("cCopy").textContent = copies.toLocaleString("en-US");
-  document.getElementById("cView").textContent = views.toLocaleString("en-US");
-  document.getElementById("cLike").textContent = likes.toLocaleString("en-US");
-  document.getElementById("cDislike").textContent = dislikes.toLocaleString("en-US");
-
-  document.getElementById("copyBtnCount").textContent = copies.toLocaleString("en-US");
-  document.getElementById("likeBtnCount").textContent = likes.toLocaleString("en-US");
-  document.getElementById("dislikeBtnCount").textContent = dislikes.toLocaleString("en-US");
-
-  document.getElementById("likeBtn").classList.toggle("done", vote === "like");
-  document.getElementById("dislikeBtn").classList.toggle("voted-bad", vote === "dislike");
-  document.getElementById("likeBtnLabel").textContent = vote === "like" ? "Liked" : "Like";
-  document.getElementById("dislikeBtnLabel").textContent = vote === "dislike" ? "Disliked" : "Dislike";
+function deleteScript(id) {
+  if (!confirm('Apagar este script?')) return;
+  const scripts = getScripts().filter(s => s.id !== id);
+  saveScripts(scripts);
+  renderList();
+  toast('Script apagado.');
 }
 
-function addDelayedCount(metric) {
-  const now = Date.now();
-  const delay = DELAYS[metric] || 1500;
-  if (now - lastActionTime[metric] < delay) return false;
+/* ============================================================
+   RENDERIZAÇÃO
+   ============================================================ */
+function renderList() {
+  const q = (document.getElementById('searchBox').value || '').toLowerCase();
+  const scripts = getScripts().filter(s => {
+    const matchFolder = currentFolder === 'Todos' || s.folder === currentFolder;
+    const matchSearch = s.name.toLowerCase().includes(q) || (s.slug || '').toLowerCase().includes(q);
+    return matchFolder && matchSearch;
+  });
 
-  lastActionTime[metric] = now;
-  setSavedCount(KEYS[metric], getSavedCount(KEYS[metric]) + 1);
-  updateStatsUI();
-  return true;
-}
+  const list = document.getElementById('list');
+  const empty = document.getElementById('emptyState');
 
-updateStatsUI();
-
-/* View counts once per browser session */
-if (!sessionStorage.getItem("swat_v1_viewed")) {
-  sessionStorage.setItem("swat_v1_viewed", "1");
-  addDelayedCount("view");
-}
-
-/* ---------- Like / Dislike prompt ---------- */
-const feedbackPrompt = document.getElementById("feedbackPrompt");
-let promptTimer = null;
-
-function showPrompt() {
-  clearTimeout(promptTimer);
-  feedbackPrompt.classList.add("show");
-}
-
-function hidePromptAfter(ms) {
-  clearTimeout(promptTimer);
-  promptTimer = setTimeout(() => feedbackPrompt.classList.remove("show"), ms);
-}
-
-/* ---------- Copy (Copy Script button only) ---------- */
-function copyText(done) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(SCRIPT_TEXT).then(done).catch(done);
-  } else {
-    const ta = document.createElement("textarea");
-    ta.value = SCRIPT_TEXT;
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand("copy"); } catch (e) {}
-    ta.remove();
-    done();
+  if (scripts.length === 0) {
+    list.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
   }
+  empty.classList.add('hidden');
+
+  list.innerHTML = scripts.map(s => `
+    <div class="card">
+      <h3>${escapeHtml(s.name)}</h3>
+      <div class="meta">
+        <span class="folder-tag">📂 ${escapeHtml(s.folder || 'Geral')}</span><br>
+        🔓 <code>?raw=${escapeHtml(s.slug)}</code><br>
+        🔒 <code>?apiraw=${escapeHtml(s.slug)}</code><br>
+        📅 ${new Date(s.updatedAt).toLocaleString('pt-BR')}
+      </div>
+      <pre>${escapeHtml(s.content.slice(0, 300))}${s.content.length > 300 ? '...' : ''}</pre>
+      <div class="actions">
+        <button class="btn btn-sm" onclick="openRaw('${s.id}')">🔓 Abrir RAW</button>
+        <button class="btn btn-sm btn-api" onclick="openApiRaw('${s.id}')">🔒 Abrir API RAW</button>
+        <button class="btn btn-sm btn-secondary" onclick="copyRawLink('${s.id}')">📋 Copiar RAW</button>
+        <button class="btn btn-sm btn-secondary" onclick="downloadRaw('${s.id}')">⬇ Download</button>
+        <button class="btn btn-sm btn-secondary" onclick="openEdit('${s.id}')">✏️ Editar</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteScript('${s.id}')">🗑</button>
+      </div>
+    </div>
+  `).join('');
 }
 
-function handleCopyCode() {
-  const added = addDelayedCount("copy");
-  showPrompt();
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
-  const labelEl = document.getElementById("copyBtnLabel");
-  const btn = document.getElementById("copyBtn");
-  copyText(() => {
-    document.getElementById("codeStatus").textContent = added
-      ? "Copied! Total copies updated."
-      : "Copied!";
-    labelEl.textContent = "Copied!";
-    btn.classList.add("done");
-    setTimeout(() => {
-      labelEl.textContent = "Copy Script";
-      btn.classList.remove("done");
-    }, 1800);
+/* ============================================================
+   RAW — link ?raw=slug → SÓ O CÓDIGO, LIMPO
+   ============================================================ */
+function getRawUrl(s) {
+  return location.origin + location.pathname + '?raw=' + encodeURIComponent(s.slug);
+}
+
+function getApiRawUrl(s) {
+  return location.origin + location.pathname + '?apiraw=' + encodeURIComponent(s.slug);
+}
+
+function openRaw(id) {
+  const s = getScripts().find(x => x.id === id);
+  if (!s) return;
+  window.open(getRawUrl(s), '_blank');
+}
+
+function openApiRaw(id) {
+  const s = getScripts().find(x => x.id === id);
+  if (!s) return;
+  window.open(getApiRawUrl(s), '_blank');
+}
+
+function copyRawLink(id) {
+  const s = getScripts().find(x => x.id === id);
+  if (!s) return;
+  const url = getRawUrl(s);
+  navigator.clipboard.writeText(url).then(() => toast('🔓 Link RAW copiado!'))
+    .catch(() => prompt('Copie o link RAW:', url));
+}
+
+function downloadRaw(id) {
+  const s = getScripts().find(x => x.id === id);
+  if (!s) return;
+  const blob = new Blob([s.content], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (s.slug || s.name) + '.lua';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('Download iniciado.');
+}
+
+/* ============================================================
+   CHAT + CÓDIGO API
+   ============================================================ */
+function getOrCreateRawCode() {
+  let code = sessionStorage.getItem(STORAGE_PREFIX + 'raw_code');
+  if (!code) {
+    code = 'API-' + Math.random().toString(36).slice(2, 6).toUpperCase() +
+           Math.random().toString(36).slice(2, 6).toUpperCase();
+    sessionStorage.setItem(STORAGE_PREFIX + 'raw_code', code);
+  }
+  return code;
+}
+
+function initChat() {
+  const code = getOrCreateRawCode();
+  document.getElementById('rawCodeDisplay').textContent = '🔑 ' + code;
+
+  if (!sessionStorage.getItem(STORAGE_PREFIX + 'chat_init_' + currentUser)) {
+    sessionStorage.setItem(STORAGE_PREFIX + 'chat_init_' + currentUser, '1');
+    addChatMessage('sys', 'Chat iniciado como ' + currentUser + '.');
+    addChatMessage('sys', 'Código API: ' + code);
+    addChatMessage('sys', 'Digite o código no campo "CÓDIGO API" e clique em Confirmar.');
+  }
+
+  document.getElementById('chatInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') sendChat();
+  });
+  document.getElementById('rawCodeInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') confirmRaw();
   });
 }
 
-document.getElementById("copyBtn").addEventListener("click", handleCopyCode);
-
-/* ---------- Reaction (one per user, can be changed or removed) ---------- */
-function handleReaction(choice) {
-  const now = Date.now();
-  if (now - lastActionTime.vote < DELAYS.vote) return;
-  lastActionTime.vote = now;
-
-  let likes = getSavedCount(KEYS.like);
-  let dislikes = getSavedCount(KEYS.dislike);
-  const current = getUserVote();
-
-  if (current === choice) {
-    if (choice === "like") likes = Math.max(0, likes - 1);
-    if (choice === "dislike") dislikes = Math.max(0, dislikes - 1);
-    setUserVote(null);
-    document.getElementById("codeStatus").textContent = "Your reaction was removed.";
-  } else {
-    if (current === "like") likes = Math.max(0, likes - 1);
-    if (current === "dislike") dislikes = Math.max(0, dislikes - 1);
-
-    if (choice === "like") {
-      likes += 1;
-      setUserVote("like");
-      document.getElementById("codeStatus").textContent = "Like saved!";
-    } else {
-      dislikes += 1;
-      setUserVote("dislike");
-      document.getElementById("codeStatus").textContent = "Dislike saved!";
-    }
-  }
-
-  setSavedCount(KEYS.like, likes);
-  setSavedCount(KEYS.dislike, dislikes);
-  updateStatsUI();
-
-  hidePromptAfter(3000);
+function addChatMessage(who, text) {
+  const log = document.getElementById('chatLog');
+  const div = document.createElement('div');
+  div.className = 'msg' + (who === 'sys' ? ' sys' : '');
+  div.innerHTML = who === 'sys'
+    ? escapeHtml(text)
+    : `<span class="who">${escapeHtml(currentUser)}:</span> ${escapeHtml(text)}`;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
 }
 
-document.getElementById("likeBtn").addEventListener("click", () => handleReaction("like"));
-document.getElementById("dislikeBtn").addEventListener("click", () => handleReaction("dislike"));
+function sendChat() {
+  const input = document.getElementById('chatInput');
+  const text = input.value.trim();
+  if (!text) return;
+  addChatMessage('me', text);
+  input.value = '';
+}
 
-/* ---------- Download code (.lua) ---------- */
-document.getElementById("downloadBtn").addEventListener("click", () => {
-  addDelayedCount("copy");
-  const blob = new Blob([SCRIPT_TEXT + "\n"], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "Swat_V1_Prison_Life.lua";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-});
+function onRawCodeInput() {
+  const el = document.getElementById('rawCodeInput');
+  el.classList.remove('ok', 'bad');
+}
 
-/* ---------- Raw Code: opens a clean page with only the script ---------- */
-document.getElementById("rawViewBtn").addEventListener("click", () => {
-  const rawBlob = new Blob([SCRIPT_TEXT], { type: "text/plain;charset=utf-8" });
-  const rawUrl = URL.createObjectURL(rawBlob);
-  const win = window.open(rawUrl, "_blank", "noopener");
-  if (!win) window.location.href = "?raw=1";
-});
+function confirmRaw() {
+  const input = document.getElementById('rawCodeInput');
+  const typed = input.value.trim().toUpperCase();
+  const expected = getOrCreateRawCode().toUpperCase();
+
+  if (typed === expected) {
+    input.classList.add('ok');
+    input.classList.remove('bad');
+    sessionStorage.setItem(RAW_UNLOCK_KEY, '1');
+    addChatMessage('sys', '✅ API RAW liberado nesta sessão.');
+    toast('API RAW liberado!');
+  } else {
+    input.classList.add('bad');
+    input.classList.remove('ok');
+    addChatMessage('sys', '❌ Código API incorreto.');
+    toast('Código API incorreto.', true);
+  }
+}
+
+/* ============================================================
+   ROTEADOR — ?raw=slug e ?apiraw=slug
+   ------------------------------------------------------------
+   ?raw=slug → SÓ O CÓDIGO, texto puro, limpo
+   ?apiraw=slug → protegido; sem código confirmado → "Você não tem permissão"
+   ============================================================ */
+function handleRawRoute() {
+  const params = new URLSearchParams(location.search);
+  const rawSlug = params.get('raw');
+  const apiSlug = params.get('apiraw');
+
+  if (!rawSlug && !apiSlug) return false;
+
+  const slug = rawSlug || apiSlug;
+  const isProtected = !!apiSlug;
+
+  const script = findScriptBySlug(slug);
+
+  document.body.innerHTML = '';
+  document.documentElement.style.background = '#fff';
+
+  // ===== RAW público: SEMPRE só o código, limpo =====
+  if (!isProtected) {
+    if (script) {
+      showPlainCode(script.content);
+    } else {
+      showPlainCode('Script não encontrado.');
+    }
+    return true;
+  }
+
+  // ===== API RAW (protegido) =====
+  const unlocked = sessionStorage.getItem(RAW_UNLOCK_KEY) === '1';
+  if (unlocked) {
+    if (script) showPlainCode(script.content);
+    else showPlainCode('Script não encontrado.');
+    return true;
+  }
+
+  showDeniedScreen();
+  return true;
+}
+
+function findScriptBySlug(slug) {
+  if (currentUser) {
+    const found = getScripts().find(s => s.slug === slug);
+    if (found) return found;
+  }
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith(STORAGE_PREFIX) && key.endsWith('_scripts')) {
+      try {
+        const arr = JSON.parse(localStorage.getItem(key) || '[]');
+        const found = arr.find(s => s.slug === slug);
+        if (found) return found;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/* ============================================================
+   showPlainCode — SÓ O TEXTO, NADA MAIS
+   Sem CSS, sem HTML, sem título, sem nada.
+   O navegador mostra o conteúdo como texto puro.
+   ============================================================ */
+function showPlainCode(text) {
+  // remove TODOS os estilos e scripts da página
+  document.documentElement.innerHTML = '<head><meta charset="UTF-8"><title></title></head><body></body>';
+  document.documentElement.style.background = '#fff';
+  document.body.style.margin = '0';
+
+  // insere o texto puro dentro de um <pre> com fonte mono
+  const pre = document.createElement('pre');
+  pre.textContent = text;
+  pre.style.cssText = 'margin:0;padding:0;font-family:monospace;font-size:14px;white-space:pre-wrap;word-break:break-all;background:#fff;color:#000;';
+  document.body.appendChild(pre);
+
+  // remove o título da aba (fica em branco)
+  document.title = '';
+}
+
+function showDeniedScreen() {
+  document.documentElement.innerHTML = `
+    <head><meta charset="UTF-8"><title>Acesso negado</title></head>
+    <body style="margin:0;background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;">
+      <div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;">
+        <div style="background:#161b22;border:1px solid #30363d;border-radius:12px;padding:40px;max-width:460px;text-align:center;">
+          <div style="font-size:64px;margin-bottom:16px;">🚫</div>
+          <h2 style="color:#f85149;margin:0 0 12px;font-size:22px;">Você não tem permissão</h2>
+          <p style="color:#8b949e;font-size:14px;line-height:1.6;margin:0;">
+            Este conteúdo <b>API RAW</b> está protegido.<br>
+            Para visualizar o código original, entre no chat e confirme o código API RAW.
+          </p>
+          <div style="margin-top:20px;padding:12px;background:#0d1117;border:1px dashed #30363d;border-radius:8px;font-size:12px;color:#8b949e;">
+            🔑 O código aparece no rodapé do chat após o login.
+          </div>
+        </div>
+      </div>
+    </body>
+  `;
+}
+
+/* ============================================================
+   TOAST
+   ============================================================ */
+function toast(msg, isError = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (isError ? ' error' : '');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+(function init() {
+  const sess = sessionStorage.getItem(STORAGE_PREFIX + 'session');
+  if (sess) currentUser = sess;
+
+  // rota RAW tem prioridade
+  if (handleRawRoute()) return;
+
+  if (currentUser) {
+    showApp();
+  } else {
+    document.getElementById('loginView').classList.remove('hidden');
+  }
+
+  document.getElementById('loginUser').addEventListener('keydown', e => {
+    if (e.key === 'Enter') doLogin();
+  });
+})();
 </script>
 </body>
 </html>
