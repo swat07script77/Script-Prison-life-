@@ -3951,6 +3951,274 @@ pcall(function()
 			end,
 		})
 	end)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- ==========================================
+-- SPAM CAR (TOGGLE EM CarTab — ARRASTO FIXO)
+-- ==========================================
+local SPAM_CAR_POS_A = CFrame.new(624, 98, 2495)
+local SPAM_CAR_POS_B = CFrame.new(589.8, 98.4, 2494.5)
+local SPAM_CAR_TARGET_POS = Vector3.new(605.6, 98.0, 2431.3)
+local SPAM_CAR_DRAG_SPEED = 48
+local SPAM_CAR_MAX_SPEED = 75
+local SPAM_CAR_STOP_RADIUS = 4.0
+local SPAM_CAR_WAIT_NEW = 6
+local SPAM_CAR_MAX_POOL = 24
+local SPAM_CAR_LOOP_DELAY = 0.6
+
+local SpamCar = {
+	enabled = false,
+	gen = 0,
+	thread = nil,
+	pullConn = nil,
+	tracked = {},
+	warnedNoOwner = {},
+}
+
+local function _scGetContainer()
+	return workspace:FindFirstChild("CarContainer")
+end
+
+local function _scGetHRP()
+	local ch = LocalPlayer.Character
+	return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+
+local function _scHasNetworkOwner(part)
+	if typeof(isnetworkowner) ~= "function" then
+		return true
+	end
+	local ok, owned = pcall(isnetworkowner, part)
+	return ok and owned == true
+end
+
+local function _scGetCarAnchor(carModel)
+	if not carModel or not carModel.Parent then return nil end
+	if carModel.PrimaryPart then
+		return carModel.PrimaryPart
+	end
+	local body = carModel:FindFirstChild("Body")
+	if body then
+		local seat = body:FindFirstChild("VehicleSeat")
+		if seat and seat:IsA("BasePart") then
+			return seat
+		end
+	end
+	for _, desc in ipairs(carModel:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			return desc
+		end
+	end
+	return nil
+end
+
+local function _scDragCarToFixedPos(carModel)
+	if not carModel or not carModel.Parent then return false end
+	local anchor = _scGetCarAnchor(carModel)
+	if not anchor then return false end
+
+	if not _scHasNetworkOwner(anchor) then
+		if not SpamCar.warnedNoOwner[carModel] then
+			SpamCar.warnedNoOwner[carModel] = true
+			warn(string.format("[SpamCar] Sem network owner em %s", carModel.Name))
+		end
+		return false
+	end
+
+	SpamCar.warnedNoOwner[carModel] = nil
+
+	local movedAny = false
+	pcall(function()
+		local delta = SPAM_CAR_TARGET_POS - anchor.Position
+		local dist = delta.Magnitude
+		local vel = Vector3.zero
+
+		if dist > SPAM_CAR_STOP_RADIUS then
+			local speed = math.clamp(dist * 1.6, 18, SPAM_CAR_MAX_SPEED)
+			speed = math.min(speed, SPAM_CAR_DRAG_SPEED)
+			vel = delta.Unit * speed
+		end
+
+		for _, desc in ipairs(carModel:GetDescendants()) do
+			if desc:IsA("BasePart") and not desc.Anchored and _scHasNetworkOwner(desc) then
+				desc.AssemblyLinearVelocity = vel
+				desc.AssemblyAngularVelocity = Vector3.zero
+				movedAny = true
+			end
+		end
+	end)
+	return movedAny
+end
+
+local function _scStartFixedPullLoop(myGen)
+	if SpamCar.pullConn then
+		pcall(function() SpamCar.pullConn:Disconnect() end)
+		SpamCar.pullConn = nil
+	end
+
+	SpamCar.pullConn = RunService.Heartbeat:Connect(function()
+		if not SpamCar.enabled or SpamCar.gen ~= myGen then return end
+
+		for i = #SpamCar.tracked, 1, -1 do
+			local model = SpamCar.tracked[i]
+			if not model or not model.Parent then
+				warn(string.format("[SpamCar] Carro removido/saiu do container: %s", tostring(model and model.Name)))
+				SpamCar.warnedNoOwner[model] = nil
+				table.remove(SpamCar.tracked, i)
+			else
+				_scDragCarToFixedPos(model)
+			end
+		end
+	end)
+end
+
+local function _scTrackCars(cars)
+	if not cars then return end
+	local known = {}
+	for _, m in ipairs(SpamCar.tracked) do
+		if m and m.Parent then
+			known[m] = true
+		end
+	end
+
+	for _, car in ipairs(cars) do
+		if typeof(car) == "Instance" and car.Parent and not known[car] then
+			known[car] = true
+			table.insert(SpamCar.tracked, car)
+			_scDragCarToFixedPos(car)
+		end
+	end
+
+	while #SpamCar.tracked > SPAM_CAR_MAX_POOL do
+		local oldest = table.remove(SpamCar.tracked, 1)
+		SpamCar.warnedNoOwner[oldest] = nil
+	end
+end
+
+local function stopSpamCar(silent)
+	SpamCar.enabled = false
+	SpamCar.gen += 1
+	SpamCar.tracked = {}
+	SpamCar.warnedNoOwner = {}
+
+	if SpamCar.pullConn then
+		pcall(function() SpamCar.pullConn:Disconnect() end)
+		SpamCar.pullConn = nil
+	end
+
+	if SpamCar.thread and coroutine.running() ~= SpamCar.thread then
+		pcall(task.cancel, SpamCar.thread)
+	end
+	SpamCar.thread = nil
+
+	if not silent and type(_csNotify) == "function" then
+		pcall(_csNotify, "Spam Car desativado", 2.5)
+	end
+end
+
+local function startSpamCar()
+	stopSpamCar(true)
+	SpamCar.enabled = true
+	SpamCar.gen += 1
+	local myGen = SpamCar.gen
+
+	_scStartFixedPullLoop(myGen)
+
+	SpamCar.thread = task.spawn(function()
+		local useA = true
+		while SpamCar.enabled and SpamCar.gen == myGen do
+			pcall(_csSetMaxSimRadius)
+
+			local container = _scGetContainer()
+			if not container then
+				task.wait(0.35)
+				continue
+			end
+
+			local before = {}
+			for _, child in ipairs(container:GetChildren()) do
+				before[child] = true
+			end
+
+			local targetCF = useA and SPAM_CAR_POS_A or SPAM_CAR_POS_B
+			useA = not useA
+
+			local hrp = _scGetHRP()
+			if hrp then
+				pcall(function()
+					hrp.CFrame = targetCF
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+				end)
+			end
+
+			pcall(_csSpawnCar, 4, SPAM_CAR_POS_A)
+			local frontCar = nil
+			if type(_csWaitForNewCar) == "function" then
+				local ok, res = pcall(_csWaitForNewCar, container, before, SPAM_CAR_WAIT_NEW)
+				if ok then frontCar = res end
+			end
+
+			pcall(_csSpawnCar, 5, SPAM_CAR_POS_B)
+			local backCar = nil
+			if type(_csWaitForNewCar) == "function" then
+				local ok, res = pcall(_csWaitForNewCar, container, before, SPAM_CAR_WAIT_NEW)
+				if ok then backCar = res end
+			end
+
+			local spawned = {}
+			if frontCar then table.insert(spawned, frontCar) end
+			if backCar then table.insert(spawned, backCar) end
+
+			if #spawned == 0 then
+				for _, child in ipairs(container:GetChildren()) do
+					if not before[child] and child:IsA("Model") then
+						table.insert(spawned, child)
+					end
+				end
+			end
+
+			if #spawned > 0 then
+				_scTrackCars(spawned)
+			elseif type(_csNotify) == "function" then
+				pcall(_csNotify, "Failed to spawn cars", 3)
+			end
+
+			task.wait(SPAM_CAR_LOOP_DELAY)
+		end
+	end)
+end
+
+getgenv().spamcar = function(state)
+	if state == false then
+		stopSpamCar(false)
+	elseif state == true then
+		startSpamCar()
+	elseif SpamCar.enabled then
+		stopSpamCar(false)
+	else
+		startSpamCar()
+	end
+end
+
+getgenv().unspamcar = function()
+	stopSpamCar(false)
+end
+
+CarTab:CreateToggle({
+	Title = "Spam Car",
+	CurrentValue = false,
+	Callback = function(state)
+		if state then
+			startSpamCar()
+		else
+			stopSpamCar(false)
+		end
+	end,
+})
 
 	local _csSpeedEnabled = false
 	local _csSpeedValue = 200
@@ -10859,6 +11127,160 @@ pcall(function()
 			end,
 		})
 	end
+end)
+-- ==========================================
+-- FUNÇÃO GLOBAL VIEW + TOGGLE "view" NA ADMIN
+-- ==========================================
+local manualViewActive = false
+local manualViewConn = nil
+local manualViewCheckConn = nil
+local manualViewCharacterConn = nil
+
+local function stopManualView(silent)
+	manualViewActive = false
+
+	if manualViewConn then
+		pcall(function() manualViewConn:Disconnect() end)
+		manualViewConn = nil
+	end
+	if manualViewCheckConn then
+		pcall(function() manualViewCheckConn:Disconnect() end)
+		manualViewCheckConn = nil
+	end
+	if manualViewCharacterConn then
+		pcall(function() manualViewCharacterConn:Disconnect() end)
+		manualViewCharacterConn = nil
+	end
+
+	viewTarget = nil
+	if not activeRunning then
+		stopView()
+	else
+		RestoreCamera()
+	end
+
+	if not silent then
+		notifyMsg("view", "Desativado", 2.5)
+	end
+end
+
+local function applyManualViewSubject(plr)
+	if not manualViewActive or not plr or plr.Parent ~= Players then return false end
+	local ok = false
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		local ch = plr.Character
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		local subj = hum or (ch and ch:FindFirstChild("HumanoidRootPart"))
+		if cam and subj and subj.Parent then
+			cam.CameraType = Enum.CameraType.Custom
+			if cam.CameraSubject ~= subj then
+				cam.CameraSubject = subj
+			end
+			ok = true
+		end
+	end)
+	return ok
+end
+
+local function startManualView(plr)
+	if not plr or plr == LocalPlayer or plr.Parent ~= Players then
+		notifyMsg("view", "Jogador inválido", 3)
+		return false
+	end
+
+	stopManualView(true)
+	manualViewActive = true
+	viewActive = true
+	viewTarget = plr
+	applyManualViewSubject(plr)
+
+	manualViewCheckConn = RunService.Heartbeat:Connect(function()
+		if not manualViewActive then return end
+		local live = Players:FindFirstChild(plr.Name)
+		if not live or live.Parent ~= Players then
+			stopManualView(true)
+			return
+		end
+		viewTarget = live
+		applyManualViewSubject(live)
+	end)
+
+	manualViewCharacterConn = plr.CharacterAdded:Connect(function()
+		task.wait(0.2)
+		if manualViewActive and plr.Parent == Players then
+			applyManualViewSubject(plr)
+		end
+	end)
+
+	manualViewConn = Players.PlayerRemoving:Connect(function(removed)
+		if manualViewActive and removed == plr then
+			stopManualView(true)
+		end
+	end)
+
+	notifyMsg("view", "Observando: " .. (plr.DisplayName or plr.Name), 3)
+	return true
+end
+
+local function getSelectedAdminTargetName()
+	local sel = rawget(_G, "SwatAdminSelectedTarget") or selectedTargetName
+	if type(sel) == "table" then
+		sel = sel[1]
+	end
+	if not sel or tostring(sel) == "" then
+		return nil
+	end
+	return string.match(tostring(sel), "@([^%)]+)") or tostring(sel)
+end
+
+getgenv().view = function(arg)
+	if arg == nil or tostring(arg):match("^%s*$") == "" then
+		if manualViewActive then
+			stopManualView(false)
+			return
+		end
+		arg = getSelectedAdminTargetName()
+	end
+
+	local found, err = findPlayerByPrefix(arg)
+	if not found then
+		notifyMsg("view", err or "Jogador não encontrado", 3.5)
+		return
+	end
+
+	startManualView(found)
+end
+
+getgenv().unview = function()
+	stopManualView(false)
+end
+
+pcall(function()
+	local adminTab = AdminTab or rawget(_G, "AdminTab") or rawget(_G, "adminTab")
+	if not adminTab or not adminTab.CreateToggle then return end
+
+	adminTab:CreateToggle({
+		Title = "view",
+		CurrentValue = false,
+		Callback = function(state)
+			if state then
+				local targetArg = getSelectedAdminTargetName()
+				if not targetArg then
+					notifyMsg("view", "Selecione um jogador primeiro", 3)
+					return
+				end
+				local found, err = findPlayerByPrefix(targetArg)
+				if not found then
+					notifyMsg("view", err or "Jogador não encontrado", 3.5)
+					return
+				end
+				startManualView(found)
+			else
+				stopManualView(false)
+			end
+		end,
+	})
 end)
 
 
