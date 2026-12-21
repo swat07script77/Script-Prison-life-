@@ -10223,6 +10223,8 @@ local FK_ANIM_TIME = 0.19
 local FK_FORCE = Vector3.new(10000, 10000, 0)
 local FK_SPAWN_POS = Vector3.new(589, 98, 2494)
 local FK_SEAT_OFFSET = CFrame.new(0, -1.5, 0.5)
+local FK_MOVE_LEAD_MAX = 2.0
+local FK_MOVE_SPEED_REF = 16.0
 
 local FLING_POS_A = Vector3.new(624.04, 95.30, 2494.65)
 local FLING_POS_B = Vector3.new(589.04, 95.30, 2494.25)
@@ -10546,6 +10548,18 @@ local function resolveCarSpawner(buttons, index)
 	return nil
 end
 
+local function getTargetMoveOffset(targetRoot)
+	local vel = targetRoot.AssemblyLinearVelocity
+	local flatVel = Vector3.new(vel.X, 0, vel.Z)
+	local speed = flatVel.Magnitude
+	if speed < 0.25 then
+		return Vector3.zero
+	end
+	local ratio = math.clamp(speed / FK_MOVE_SPEED_REF, 0, 1)
+	local leadDist = ratio * FK_MOVE_LEAD_MAX
+	return flatVel.Unit * leadDist
+end
+
 -- ==========================================
 -- SISTEMA DE EVENTOS E TELEPORTE (MODELO DO CAR FLING)
 -- ==========================================
@@ -10647,12 +10661,13 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 end
 
 -- ==========================================
--- MOTOR COPIADO DO CAR FLING (POSIÇÃO CFrame.new(0, -1.5, 0.5))
+-- MOTOR COPIADO DO CAR FLING (OFFSET + LEAD DIREICIONAL ATÉ 1 STUD)
 -- ==========================================
 local function cfApplyExploit(seat, targetRoot)
 	if not seat or not seat.Parent or not targetRoot or not targetRoot.Parent then return end
 	pcall(function()
-		local dest = CFrame.new(targetRoot.Position) * FK_SEAT_OFFSET
+		local moveOffset = getTargetMoveOffset(targetRoot)
+		local dest = CFrame.new(targetRoot.Position + moveOffset) * FK_SEAT_OFFSET
 		seat.AssemblyAngularVelocity = Vector3.zero
 		seat.AssemblyLinearVelocity = FK_FORCE
 		seat.CFrame = dest
@@ -11128,6 +11143,7 @@ pcall(function()
 		})
 	end
 end)
+
 -- ==========================================
 -- FUNÇÃO GLOBAL VIEW + TOGGLE "view" NA ADMIN
 -- ==========================================
