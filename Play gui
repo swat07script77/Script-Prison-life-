@@ -1,0 +1,1653 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local THEME = {
+	BgMain = Color3.fromRGB(12, 12, 12),
+	BgCard = Color3.fromRGB(18, 18, 18),
+	BgAction = Color3.fromRGB(28, 28, 28),
+	Stroke = Color3.fromRGB(45, 45, 45),
+	Text = Color3.fromRGB(240, 240, 240),
+	SubText = Color3.fromRGB(160, 160, 160),
+	Accent = Color3.fromRGB(220, 50, 50),
+}
+
+local TWEEN_FAST = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function addCorner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+local function addStroke(parent, color, thickness)
+	local s = Instance.new("UIStroke")
+	s.Color = color or THEME.Stroke
+	s.Thickness = thickness or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local function makeDraggable(frame, handle)
+	local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "PlayerPlaylistMenu"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = PlayerGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 310, 0, 410)
+MainFrame.Position = UDim2.new(0.5, -155, 0.5, -205)
+MainFrame.BackgroundColor3 = THEME.BgMain
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+MainFrame.Parent = ScreenGui
+addCorner(MainFrame, 12)
+addStroke(MainFrame, THEME.Stroke, 1)
+
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 42)
+TopBar.BackgroundColor3 = THEME.BgCard
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+addCorner(TopBar, 12)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -80, 1, 0)
+Title.Position = UDim2.new(0, 14, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.TextColor3 = THEME.Text
+Title.Text = "PLAYLIST DE JOGADORES"
+Title.Parent = TopBar
+
+local CountLabel = Instance.new("TextLabel")
+CountLabel.Size = UDim2.new(0, 60, 1, 0)
+CountLabel.Position = UDim2.new(1, -70, 0, 0)
+CountLabel.BackgroundTransparency = 1
+CountLabel.Font = Enum.Font.GothamMedium
+CountLabel.TextSize = 12
+CountLabel.TextXAlignment = Enum.TextXAlignment.Right
+CountLabel.TextColor3 = THEME.SubText
+CountLabel.Text = "0"
+CountLabel.Parent = TopBar
+
+makeDraggable(MainFrame, TopBar)
+
+local Scroll = Instance.new("ScrollingFrame")
+Scroll.Size = UDim2.new(1, -12, 1, -54)
+Scroll.Position = UDim2.new(0, 6, 0, 48)
+Scroll.BackgroundTransparency = 1
+Scroll.BorderSizePixel = 0
+Scroll.ScrollBarThickness = 4
+Scroll.ScrollBarImageColor3 = THEME.Stroke
+Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Scroll.Parent = MainFrame
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 6)
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = Scroll
+
+local entries = {}
+local selectedUserId = nil
+local registeredActions = {}
+local actionOrder = 0
+
+local function getExpandedHeight()
+	local count = #registeredActions
+	if count <= 0 then
+		return 52
+	end
+	local rows = math.ceil(count / 2)
+	return 62 + (rows * 34) + ((rows - 1) * 6)
+end
+
+local function updateCount()
+	CountLabel.Text = tostring(#Players:GetPlayers())
+end
+
+local function collapseEntry(userId)
+	local data = entries[userId]
+	if not data then return end
+	data.expanded = false
+	TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, 52)}):Play()
+	local actionsTween = TweenService:Create(data.actions, TWEEN_FAST, {Size = UDim2.new(1, -16, 0, 0)})
+	actionsTween:Play()
+	actionsTween.Completed:Connect(function()
+		if not data.expanded and data.actions.Parent then
+			data.actions.Visible = false
+		end
+	end)
+end
+
+local function expandEntry(userId)
+	local data = entries[userId]
+	if not data then return end
+	data.expanded = true
+	local targetHeight = getExpandedHeight()
+	local actionsHeight = math.max(0, targetHeight - 62)
+	data.actions.Visible = #registeredActions > 0
+	TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, targetHeight)}):Play()
+	TweenService:Create(data.actions, TWEEN_FAST, {Size = UDim2.new(1, -16, 0, actionsHeight)}):Play()
+end
+
+local function paintToggleButton(btn, stroke, actionDef, state)
+	local activeColor = actionDef.color or THEME.Accent
+	btn.BackgroundColor3 = state and activeColor or THEME.BgAction
+	btn.TextColor3 = state and Color3.fromRGB(255, 255, 255) or THEME.Text
+	btn.Text = string.format("%s: %s", actionDef.name, state and "ON" or "OFF")
+	if stroke then
+		stroke.Color = state and activeColor or THEME.Stroke
+	end
+end
+
+local function paintActionButton(btn, stroke, actionDef)
+	local baseColor = actionDef.color or THEME.BgAction
+	btn.BackgroundColor3 = baseColor
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Text = actionDef.name
+	if stroke then
+		stroke.Color = baseColor
+	end
+end
+
+local function buildActionButton(actionDef, targetPlayer, parent, entryData)
+	local btn = Instance.new("TextButton")
+	btn.Name = "Action_" .. actionDef.id
+	btn.BackgroundColor3 = THEME.BgAction
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.AutoButtonColor = false
+	btn.LayoutOrder = actionDef.order
+	btn.Parent = parent
+	addCorner(btn, 6)
+	local stroke = addStroke(btn, THEME.Stroke, 1)
+
+	if actionDef.kind == "button" then
+		paintActionButton(btn, stroke, actionDef)
+		btn.MouseButton1Click:Connect(function()
+			local flashColor = Color3.fromRGB(255, 255, 255)
+			local baseColor = actionDef.color or THEME.BgAction
+			btn.BackgroundColor3 = flashColor
+			btn.TextColor3 = Color3.fromRGB(12, 12, 12)
+			task.delay(0.12, function()
+				if btn.Parent then
+					TweenService:Create(btn, TWEEN_FAST, {BackgroundColor3 = baseColor}):Play()
+					btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+				end
+			end)
+			if type(actionDef.callback) == "function" then
+				task.spawn(actionDef.callback, targetPlayer)
+			end
+		end)
+	else
+		local initialState = entryData.states[actionDef.id] == true
+		paintToggleButton(btn, stroke, actionDef, initialState)
+
+		btn.MouseButton1Click:Connect(function()
+			local nextState = not (entryData.states[actionDef.id] == true)
+			entryData.states[actionDef.id] = nextState
+			paintToggleButton(btn, stroke, actionDef, nextState)
+			if type(actionDef.callback) == "function" then
+				task.spawn(actionDef.callback, targetPlayer, nextState)
+			end
+		end)
+	end
+
+	entryData.buttons[actionDef.id] = {button = btn, stroke = stroke, def = actionDef}
+end
+
+local function rebuildEntryActions(userId)
+	local data = entries[userId]
+	if not data then return end
+
+	for _, child in ipairs(data.actions:GetChildren()) do
+		if child:IsA("GuiObject") and not child:IsA("UIGridLayout") then
+			child:Destroy()
+		end
+	end
+	data.buttons = {}
+
+	for _, actionDef in ipairs(registeredActions) do
+		buildActionButton(actionDef, data.player, data.actions, data)
+	end
+
+	if data.expanded then
+		expandEntry(userId)
+	end
+end
+
+local PlaylistAPI = {}
+
+function PlaylistAPI.RegisterAction(config)
+	if type(config) ~= "table" or type(config.name) ~= "string" then
+		return
+	end
+	local kind = (config.type == "button" or config.kind == "button") and "button" or "toggle"
+	actionOrder += 1
+	local actionDef = {
+		id = config.id or (config.name .. "_" .. tostring(actionOrder)),
+		name = config.name,
+		kind = kind,
+		color = config.color or (kind == "button" and THEME.BgAction or THEME.Accent),
+		callback = config.callback,
+		order = actionOrder,
+	}
+	table.insert(registeredActions, actionDef)
+
+	for userId in pairs(entries) do
+		rebuildEntryActions(userId)
+	end
+end
+
+local function createEntry(player)
+	if entries[player.UserId] then return end
+
+	local container = Instance.new("Frame")
+	container.Name = tostring(player.UserId)
+	container.Size = UDim2.new(1, -6, 0, 52)
+	container.BackgroundColor3 = THEME.BgCard
+	container.BorderSizePixel = 0
+	container.ClipsDescendants = true
+	container.LayoutOrder = player.UserId
+	container.Parent = Scroll
+	addCorner(container, 8)
+	addStroke(container, THEME.Stroke, 1)
+
+	local teamBar = Instance.new("Frame")
+	teamBar.Size = UDim2.new(0, 5, 1, -8)
+	teamBar.Position = UDim2.new(0, 4, 0, 4)
+	teamBar.BackgroundColor3 = player.Team and player.Team.TeamColor.Color or Color3.fromRGB(110, 110, 110)
+	teamBar.BorderSizePixel = 0
+	teamBar.Parent = container
+	addCorner(teamBar, 3)
+
+	local headerBtn = Instance.new("TextButton")
+	headerBtn.Size = UDim2.new(1, -12, 0, 52)
+	headerBtn.Position = UDim2.new(0, 12, 0, 0)
+	headerBtn.BackgroundTransparency = 1
+	headerBtn.Text = ""
+	headerBtn.AutoButtonColor = false
+	headerBtn.Parent = container
+
+	local avatar = Instance.new("ImageLabel")
+	avatar.Size = UDim2.new(0, 38, 0, 38)
+	avatar.Position = UDim2.new(0, 4, 0.5, -19)
+	avatar.BackgroundColor3 = THEME.BgMain
+	avatar.BorderSizePixel = 0
+	avatar.Parent = headerBtn
+	addCorner(avatar, 19)
+
+	task.spawn(function()
+		local ok, content = pcall(function()
+			return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+		end)
+		if ok and avatar.Parent then
+			avatar.Image = content
+		end
+	end)
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Size = UDim2.new(1, -56, 1, 0)
+	nameLabel.Position = UDim2.new(0, 52, 0, 0)
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.Font = Enum.Font.GothamSemibold
+	nameLabel.TextSize = 13
+	nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	nameLabel.TextColor3 = THEME.Text
+	nameLabel.Text = player.DisplayName .. " (@" .. player.Name .. ")"
+	nameLabel.Parent = headerBtn
+
+	local actions = Instance.new("Frame")
+	actions.Size = UDim2.new(1, -16, 0, 0)
+	actions.Position = UDim2.new(0, 8, 0, 56)
+	actions.BackgroundTransparency = 1
+	actions.Visible = false
+	actions.Parent = container
+
+	local grid = Instance.new("UIGridLayout")
+	grid.CellSize = UDim2.new(0.49, -3, 0, 34)
+	grid.CellPadding = UDim2.new(0.02, 0, 0, 6)
+	grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	grid.SortOrder = Enum.SortOrder.LayoutOrder
+	grid.Parent = actions
+
+	local teamConn = player:GetPropertyChangedSignal("Team"):Connect(function()
+		TweenService:Create(teamBar, TWEEN_FAST, {
+			BackgroundColor3 = player.Team and player.Team.TeamColor.Color or Color3.fromRGB(110, 110, 110)
+		}):Play()
+	end)
+
+	headerBtn.MouseButton1Click:Connect(function()
+		if selectedUserId == player.UserId then
+			collapseEntry(player.UserId)
+			selectedUserId = nil
+		else
+			if selectedUserId then
+				collapseEntry(selectedUserId)
+			end
+			selectedUserId = player.UserId
+			expandEntry(player.UserId)
+		end
+	end)
+
+	entries[player.UserId] = {
+		player = player,
+		container = container,
+		actions = actions,
+		buttons = {},
+		states = {},
+		expanded = false,
+		teamConn = teamConn,
+	}
+
+	rebuildEntryActions(player.UserId)
+	updateCount()
+end
+
+local function removeEntry(player)
+	local data = entries[player.UserId]
+	if not data then return end
+	if selectedUserId == player.UserId then
+		selectedUserId = nil
+	end
+	if data.teamConn then
+		data.teamConn:Disconnect()
+	end
+	entries[player.UserId] = nil
+
+	local shrink = TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, 0)})
+	shrink:Play()
+	shrink.Completed:Connect(function()
+		data.container:Destroy()
+		updateCount()
+	end)
+end
+
+for _, p in ipairs(Players:GetPlayers()) do
+	createEntry(p)
+end
+
+Players.PlayerAdded:Connect(createEntry)
+Players.PlayerRemoving:Connect(removeEntry)
+
+PlaylistAPI.RegisterAction({
+	name = "Arrest TP",
+	type = "button",
+	color = Color3.fromRGB(35, 115, 255),
+	callback = function(targetPlayer)
+		local Players = game:GetService("Players")
+		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+		local RunService = game:GetService("RunService")
+
+		local LocalPlayer = Players.LocalPlayer
+
+		local function isPoliceTeam(plr)
+			if not plr or not plr.Team then return false end
+			local teamName = string.lower(plr.Team.Name or "")
+			if string.find(teamName, "police", 1, true)
+				or string.find(teamName, "policia", 1, true)
+				or string.find(teamName, "polícia", 1, true)
+				or string.find(teamName, "swat", 1, true)
+				or string.find(teamName, "cop", 1, true) then
+				return true
+			end
+			local colorName = string.lower(plr.Team.TeamColor.Name or "")
+			return string.find(colorName, "blue", 1, true) ~= nil or string.find(colorName, "navy", 1, true) ~= nil
+		end
+
+		if not isPoliceTeam(LocalPlayer) then return end
+		if not targetPlayer or targetPlayer == LocalPlayer or isPoliceTeam(targetPlayer) then return end
+
+		local InstanceHandle = (getfenv and getfenv().InstanceHandle)
+			or (getgenv and getgenv().InstanceHandle)
+			or (syn and syn.InstanceHandle)
+			or nil
+
+		local function attach(Part, TargetPart)
+			if not Part then return false end
+			if sethiddenproperty and InstanceHandle then
+				local ok = pcall(function()
+					sethiddenproperty(Part, "PhysicsRepRootRef", InstanceHandle.new(TargetPart or Part))
+				end)
+				return ok
+			end
+			return false
+		end
+
+		local function detach(Part)
+			if not Part then return false end
+			if sethiddenproperty then
+				local ok = pcall(function()
+					sethiddenproperty(Part, "PhysicsRepRootRef", nil)
+				end)
+				return ok
+			end
+			return false
+		end
+
+		local function getRootPart(char)
+			if not char then return nil end
+			return char:FindFirstChild("HumanoidRootPart")
+				or char:FindFirstChild("Torso")
+				or char:FindFirstChild("UpperTorso")
+		end
+
+		local function findArrestRemote()
+			local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+			if remotesFolder then
+				local direct = remotesFolder:FindFirstChild("ArrestPlayer", true)
+				if direct then return direct end
+			end
+			return ReplicatedStorage:FindFirstChild("ArrestPlayer", true)
+		end
+
+		local myRoot = getRootPart(LocalPlayer.Character)
+		if not myRoot then return end
+
+		local savedCFrame = myRoot.CFrame
+		local arrestRemote = findArrestRemote()
+		local duration = 2
+		local startTime = os.clock()
+		local lastArrestTick = 0
+		local arrestCooldown = 0.12
+
+		local hbConn
+		hbConn = RunService.Heartbeat:Connect(function()
+			if (os.clock() - startTime) >= duration or not isPoliceTeam(LocalPlayer) then
+				if hbConn then hbConn:Disconnect() end
+				local finalRoot = getRootPart(LocalPlayer.Character)
+				if finalRoot then
+					pcall(function()
+						finalRoot.AssemblyLinearVelocity = Vector3.zero
+						finalRoot.AssemblyAngularVelocity = Vector3.zero
+						finalRoot.CFrame = savedCFrame
+					end)
+					detach(finalRoot)
+				end
+				return
+			end
+
+			local currentRoot = getRootPart(LocalPlayer.Character)
+			local targetChar = targetPlayer and targetPlayer.Character
+			local targetRoot = getRootPart(targetChar)
+			local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
+
+			if not currentRoot or not targetRoot or not targetHum or targetHum.Health <= 0 or isPoliceTeam(targetPlayer) then
+				return
+			end
+
+			local underPos = targetRoot.Position - Vector3.new(0, 6, 0)
+			attach(currentRoot, targetRoot)
+			pcall(function()
+				currentRoot.AssemblyLinearVelocity = Vector3.zero
+				currentRoot.AssemblyAngularVelocity = Vector3.zero
+				currentRoot.CFrame = CFrame.lookAt(underPos, targetRoot.Position)
+			end)
+
+			local now = os.clock()
+			if arrestRemote and (now - lastArrestTick) >= arrestCooldown then
+				lastArrestTick = now
+				pcall(function()
+					if arrestRemote:IsA("RemoteFunction") then
+						arrestRemote:InvokeServer(targetPlayer, 1)
+					elseif arrestRemote:IsA("RemoteEvent") then
+						arrestRemote:FireServer(targetPlayer, 1)
+					end
+				end)
+			end
+		end)
+	end,
+})
+PlaylistAPI.RegisterAction({
+	name = "Kill",
+	type = "button",
+	color = Color3.fromRGB(220, 50, 50),
+	callback = function(targetPlayer)
+		if not targetPlayer or targetPlayer == game:GetService("Players").LocalPlayer then
+			return
+		end
+
+		pcall(function()
+			local Players = game:GetService("Players")
+			local ReplicatedStorage = game:GetService("ReplicatedStorage")
+			local RunService = game:GetService("RunService")
+			local player = Players.LocalPlayer
+			local LocalPlayer = player
+			local env = (type(getgenv) == "function" and getgenv()) or _G
+
+			local InstanceHandle = InstanceHandle
+				or rawget(env, "InstanceHandle")
+				or rawget(_G, "InstanceHandle")
+
+			local killState = rawget(env, "_SwatKillState")
+			if not killState then
+				killState = {
+					running = false,
+					busy = false,
+					lastShootTick = 0,
+					lastJuiceTick = 0,
+					lastArrestTick = 0,
+					attachedPart = nil,
+				}
+				rawset(env, "_SwatKillState", killState)
+			end
+
+			if killState.running or killState.busy then
+				return
+			end
+			killState.running = true
+			killState.busy = true
+
+			local function inventarioTemItem()
+				local backpack = LocalPlayer:FindFirstChild("Backpack")
+				local char = LocalPlayer.Character
+				for _, nome in ipairs({"Hammer", "Crude Knife"}) do
+					if backpack and backpack:FindFirstChild(nome) then return true end
+					if char and char:FindFirstChild(nome) then return true end
+				end
+				return false
+			end
+
+			local function getKnifeOrHammerTool()
+				local backpack = LocalPlayer:FindFirstChild("Backpack")
+				local char = LocalPlayer.Character
+				for _, nome in ipairs({"Crude Knife", "Hammer"}) do
+					if char then
+						local t = char:FindFirstChild(nome)
+						if t and t:IsA("Tool") then return t end
+					end
+					if backpack then
+						local t = backpack:FindFirstChild(nome)
+						if t and t:IsA("Tool") then return t end
+					end
+				end
+				return nil
+			end
+
+			local function isLocalPrisonerOrCriminal()
+				local tName = (player.Team and string.lower(tostring(player.Team.Name))) or ""
+				local isCrim = string.find(tName, "crim", 1, true) ~= nil
+				local isPrisoner = string.find(tName, "inmat", 1, true)
+					or string.find(tName, "prison", 1, true)
+					or string.find(tName, "preso", 1, true)
+				return isCrim or (isPrisoner ~= nil)
+			end
+
+			local function isLocalGuardOrPolice()
+				local tName = (player.Team and string.lower(tostring(player.Team.Name))) or ""
+				return string.find(tName, "guard", 1, true) ~= nil
+					or string.find(tName, "polic", 1, true) ~= nil
+					or string.find(tName, "policia", 1, true) ~= nil
+			end
+
+			local function getTimeoutKill()
+				if isLocalGuardOrPolice() then
+					return 7
+				end
+				return 4
+			end
+
+			local function ensureKnifeOrHammerReady(myChar, myHum)
+				if not isLocalPrisonerOrCriminal() then
+					return true
+				end
+
+				if not inventarioTemItem() then
+					pcall(function()
+						loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Script-Prison-life-/refs/heads/main/Auto%20knife%20or%20hammer"))()
+					end)
+
+					local waitStart = os.clock()
+					while not inventarioTemItem() and (os.clock() - waitStart) < 12 do
+						local humNow = myChar and (myChar:FindFirstChildOfClass("Humanoid") or myChar:FindFirstChild("Humanoid"))
+						if not humNow or humNow.Health <= 0 then
+							return false
+						end
+						task.wait(0.05)
+					end
+				end
+
+				if not inventarioTemItem() then
+					return false
+				end
+
+				local tool = getKnifeOrHammerTool()
+				if tool and myChar and myHum and myHum.Health > 0 and tool.Parent ~= myChar then
+					pcall(function()
+						myHum:EquipTool(tool)
+					end)
+					pcall(function()
+						if tool.Parent ~= myChar then
+							tool.Parent = myChar
+						end
+					end)
+				end
+
+				return true
+			end
+
+			local function getRoot(char)
+				if not char then return nil end
+				return char:FindFirstChild("HumanoidRootPart")
+					or char:FindFirstChild("Torso")
+					or char:FindFirstChild("UpperTorso")
+			end
+
+			local function getHead(char)
+				if not char then return nil end
+				local head = char:FindFirstChild("Head")
+				if head and head:IsA("BasePart") then
+					return head
+				end
+				return nil
+			end
+
+			local function getHumanoid(char)
+				if not char then return nil end
+				return char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
+			end
+
+			local function attach(Part, TargetPart)
+				if sethiddenproperty and InstanceHandle and Part then
+					pcall(function()
+						sethiddenproperty(Part, "PhysicsRepRootRef", InstanceHandle.new(TargetPart or Part))
+					end)
+				end
+			end
+
+			local function detach(Part)
+				if sethiddenproperty and Part then
+					pcall(function()
+						sethiddenproperty(Part, "PhysicsRepRootRef", nil)
+					end)
+				end
+			end
+
+			local function clearAttachment()
+				if killState.attachedPart then
+					detach(killState.attachedPart)
+					killState.attachedPart = nil
+				end
+			end
+
+			local function findShootRemote()
+				local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
+				if gunRemotes then
+					local direct = gunRemotes:FindFirstChild("ShootEvent")
+					if direct and direct:IsA("RemoteEvent") then
+						return direct
+					end
+				end
+				for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+					if desc:IsA("RemoteEvent") and string.lower(desc.Name) == "shootevent" then
+						return desc
+					end
+				end
+				return nil
+			end
+
+			local function findMeleeRemote()
+				local direct = ReplicatedStorage:FindFirstChild("meleeEvent")
+				if direct and direct:IsA("RemoteEvent") then
+					return direct
+				end
+				for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+					if desc:IsA("RemoteEvent") and string.lower(desc.Name) == "meleeevent" then
+						return desc
+					end
+				end
+				return nil
+			end
+
+			local function performFastShoot(targetPlr)
+				if not targetPlr or not targetPlr.Character then return end
+				local now = os.clock()
+				if (now - killState.lastShootTick) < 0.02 then return end
+				killState.lastShootTick = now
+
+				local myChar = player.Character
+				local myHead = getHead(myChar) or getRoot(myChar)
+				local tChar = targetPlr.Character
+				local tRoot = getRoot(tChar)
+				local tHead = getHead(tChar) or tRoot
+				if not myHead or not tHead or not tRoot then return end
+
+				if myChar then
+					for _, child in ipairs(myChar:GetChildren()) do
+						if child:IsA("Tool") then
+							pcall(function()
+								child:Activate()
+							end)
+							for _, desc in ipairs(child:GetDescendants()) do
+								if desc:IsA("RemoteEvent") then
+									pcall(function()
+										desc:FireServer(tHead.Position, tHead)
+										desc:FireServer({ Position = tHead.Position, Hit = tHead, Target = tRoot })
+									end)
+								end
+							end
+						end
+					end
+				end
+
+				local shootEvent = findShootRemote()
+				if shootEvent then
+					pcall(function()
+						shootEvent:FireServer({
+							{
+								myHead.Position,
+								tHead.Position,
+								tHead
+							}
+						})
+					end)
+				end
+			end
+
+			local function performFastJuice(targetPlr)
+				if not targetPlr or not targetPlr.Character then return end
+				local now = os.clock()
+				if (now - killState.lastJuiceTick) < 0.04 then return end
+				killState.lastJuiceTick = now
+
+				local myRoot = getRoot(player.Character)
+				local tRoot = getRoot(targetPlr.Character)
+				if not myRoot or not tRoot then return end
+
+				local meleeEvent = findMeleeRemote()
+				if meleeEvent then
+					pcall(function()
+						meleeEvent:FireServer(targetPlr, 1, 1)
+					end)
+				end
+			end
+
+			local function performFastArrest(targetPlr)
+				if not targetPlr or not targetPlr.Character then return end
+				local now = os.clock()
+				if (now - killState.lastArrestTick) < 0.06 then return end
+				killState.lastArrestTick = now
+
+				local myRoot = getRoot(player.Character)
+				local tRoot = getRoot(targetPlr.Character)
+				if not myRoot or not tRoot then return end
+
+				local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+				local arrestRemote = remotes and (remotes:FindFirstChild("ArrestPlayer") or remotes:FindFirstChild("Arrest") or remotes:FindFirstChild("InteractWithItem"))
+				if arrestRemote then
+					if arrestRemote:IsA("RemoteEvent") then
+						pcall(function()
+							arrestRemote:FireServer(targetPlr, 1)
+							arrestRemote:FireServer(targetPlr)
+							arrestRemote:FireServer(tRoot)
+						end)
+					elseif arrestRemote:IsA("RemoteFunction") then
+						task.spawn(function()
+							pcall(function()
+								arrestRemote:InvokeServer(targetPlr, 1)
+							end)
+						end)
+					end
+				end
+			end
+
+			local function triggerStrongCombat(targetPlr, myHum)
+				pcall(function()
+					if type(rawget(_G, "SwatRunArrest")) == "function" then
+						rawget(_G, "SwatRunArrest")(targetPlr)
+					else
+						performFastArrest(targetPlr)
+					end
+				end)
+				pcall(function()
+					if type(rawget(_G, "SwatAutoPunch")) == "function" then
+						rawget(_G, "SwatAutoPunch")(targetPlr)
+					end
+				end)
+				pcall(function()
+					if type(rawget(_G, "SwatAutoJuice")) == "function" then
+						rawget(_G, "SwatAutoJuice")(targetPlr)
+					else
+						performFastJuice(targetPlr)
+					end
+				end)
+				pcall(function()
+					if type(rawget(_G, "SwatBypassPauseForShot")) == "function" then
+						rawget(_G, "SwatBypassPauseForShot")(true)
+					end
+					if type(rawget(_G, "SwatAutoShoot")) == "function" then
+						rawget(_G, "SwatAutoShoot")(targetPlr)
+					else
+						performFastShoot(targetPlr)
+					end
+					if type(rawget(_G, "SwatBypassPauseForShot")) == "function" then
+						rawget(_G, "SwatBypassPauseForShot")(false)
+					end
+				end)
+				pcall(function()
+					if myHum and myHum.Health > 0 then
+						myHum.Sit = false
+						myHum.PlatformStand = false
+					end
+				end)
+			end
+
+			local function getAutoHvhTargetCFrame(tRoot)
+				local underPos = tRoot.Position - Vector3.new(0, 6, 0)
+				return CFrame.lookAt(underPos, tRoot.Position)
+			end
+
+			local startChar = player.Character
+			local startRoot = getRoot(startChar)
+			local returnCFrame = startRoot and startRoot.CFrame or nil
+
+			local prevManual = (type(rawget(_G, "SwatGetManualBypass")) == "function" and rawget(_G, "SwatGetManualBypass")()) or false
+			if type(rawget(_G, "SwatSetBypass")) == "function" then
+				pcall(function()
+					rawget(_G, "SwatSetBypass")(true, false)
+				end)
+			end
+
+			local maxTime = getTimeoutKill()
+
+			pcall(function()
+				local myChar = player.Character
+				local myRoot = getRoot(myChar)
+				local myHum = getHumanoid(myChar)
+				if not myChar or not myRoot or not myHum or myHum.Health <= 0 then
+					return
+				end
+
+				if isLocalPrisonerOrCriminal() then
+					local ready = ensureKnifeOrHammerReady(myChar, myHum)
+					if not ready then
+						return
+					end
+				end
+
+				local targetDiedConn = nil
+				local targetDeadFlag = false
+				local tHumInit = getHumanoid(targetPlayer.Character)
+				if tHumInit then
+					targetDiedConn = tHumInit.Died:Connect(function()
+						targetDeadFlag = true
+					end)
+				end
+
+				local startClock = os.clock()
+
+				while not targetDeadFlag and (os.clock() - startClock) < maxTime do
+					myChar = player.Character
+					myRoot = getRoot(myChar)
+					myHum = getHumanoid(myChar)
+					if not myChar or not myRoot or not myHum or myHum.Health <= 0 then
+						break
+					end
+
+					if not targetPlayer or not targetPlayer.Parent then
+						break
+					end
+
+					local tChar = targetPlayer.Character
+					local tRoot = getRoot(tChar)
+					local tHumNow = getHumanoid(tChar)
+					if not tChar or not tRoot or not tHumNow or tHumNow.Health <= 0 then
+						targetDeadFlag = true
+						break
+					end
+
+					if isLocalPrisonerOrCriminal() then
+						local wTool = getKnifeOrHammerTool()
+						if wTool and wTool.Parent ~= myChar then
+							pcall(function()
+								myHum:EquipTool(wTool)
+							end)
+						end
+					end
+
+					local hvhCF = getAutoHvhTargetCFrame(tRoot)
+					myRoot.AssemblyLinearVelocity = Vector3.zero
+					myRoot.AssemblyAngularVelocity = Vector3.zero
+					myRoot.CFrame = hvhCF
+
+					if killState.attachedPart and killState.attachedPart ~= myRoot then
+						detach(killState.attachedPart)
+						killState.attachedPart = nil
+					end
+					attach(myRoot, tRoot)
+					killState.attachedPart = myRoot
+
+					triggerStrongCombat(targetPlayer, myHum)
+					RunService.Heartbeat:Wait()
+				end
+
+				if targetDiedConn then
+					pcall(function() targetDiedConn:Disconnect() end)
+				end
+				clearAttachment()
+			end)
+
+			clearAttachment()
+
+			if type(rawget(_G, "SwatBypassPauseForShot")) == "function" then
+				pcall(function() rawget(_G, "SwatBypassPauseForShot")(false) end)
+			end
+			if type(rawget(_G, "SwatSetBypass")) == "function" then
+				pcall(function() rawget(_G, "SwatSetBypass")(prevManual, false) end)
+			end
+
+			local endChar = player.Character
+			local endRoot = getRoot(endChar)
+			local endHum = getHumanoid(endChar)
+			if returnCFrame and endRoot and endHum and endHum.Health > 0 then
+				pcall(function()
+					endRoot.AssemblyLinearVelocity = Vector3.zero
+					endRoot.AssemblyAngularVelocity = Vector3.zero
+					endRoot.CFrame = returnCFrame
+				end)
+			end
+
+			killState.running = false
+			killState.busy = false
+		end)
+	end,
+})
+PlaylistAPI.RegisterAction({
+	name = "Goto",
+	type = "button",
+	color = Color3.fromRGB(45, 200, 120),
+	callback = function(targetPlayer)
+		local Players = game:GetService("Players")
+		local LocalPlayer = Players.LocalPlayer
+
+		if not targetPlayer or targetPlayer == LocalPlayer then
+			return
+		end
+
+		local function getRoot(char)
+			if not char then return nil end
+			return char:FindFirstChild("HumanoidRootPart")
+				or char:FindFirstChild("Torso")
+				or char:FindFirstChild("UpperTorso")
+		end
+
+		local myRoot = getRoot(LocalPlayer.Character)
+		local targetRoot = getRoot(targetPlayer.Character)
+		if not myRoot or not targetRoot then
+			return
+		end
+
+		pcall(function()
+			myRoot.AssemblyLinearVelocity = Vector3.zero
+			myRoot.AssemblyAngularVelocity = Vector3.zero
+			myRoot.CFrame = targetRoot.CFrame * CFrame.new(3, 0, 0)
+		end)
+	end,
+})
+
+PlaylistAPI.RegisterAction({
+	name = "View",
+	type = "toggle",
+	color = Color3.fromRGB(45, 140, 255),
+	callback = function(targetPlayer, enabled)
+		local Players = game:GetService("Players")
+		local RunService = game:GetService("RunService")
+		local LocalPlayer = Players.LocalPlayer
+		local env = (type(getgenv) == "function" and getgenv()) or _G
+
+		local state = rawget(env, "_SwatPlaylistViewState")
+		if not state then
+			state = {
+				active = false,
+				target = nil,
+				hbConn = nil,
+				charConn = nil,
+				remConn = nil,
+			}
+			rawset(env, "_SwatPlaylistViewState", state)
+		end
+
+		local function restoreCamera()
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if cam then
+					cam.CameraType = Enum.CameraType.Custom
+					if hum then
+						cam.CameraSubject = hum
+					end
+				end
+			end)
+		end
+
+		local function stopView()
+			state.active = false
+			state.target = nil
+			for _, key in ipairs({"hbConn", "charConn", "remConn"}) do
+				if state[key] then
+					pcall(function() state[key]:Disconnect() end)
+					state[key] = nil
+				end
+			end
+			restoreCamera()
+		end
+
+		stopView()
+
+		if not enabled or not targetPlayer or targetPlayer == LocalPlayer or targetPlayer.Parent ~= Players then
+			return
+		end
+
+		state.active = true
+		state.target = targetPlayer
+
+		local function applySubject(plr)
+			if not state.active or not plr or plr.Parent ~= Players then return end
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				local ch = plr.Character
+				local subj = (ch and ch:FindFirstChildOfClass("Humanoid"))
+					or (ch and ch:FindFirstChild("HumanoidRootPart"))
+				if cam and subj and subj.Parent then
+					cam.CameraType = Enum.CameraType.Custom
+					if cam.CameraSubject ~= subj then
+						cam.CameraSubject = subj
+					end
+				end
+			end)
+		end
+
+		applySubject(targetPlayer)
+
+		state.hbConn = RunService.Heartbeat:Connect(function()
+			if not state.active then return end
+			local live = state.target
+			if not live or live.Parent ~= Players then
+				stopView()
+				return
+			end
+			applySubject(live)
+		end)
+
+		state.charConn = targetPlayer.CharacterAdded:Connect(function()
+			task.wait(0.2)
+			if state.active and state.target == targetPlayer then
+				applySubject(targetPlayer)
+			end
+		end)
+
+		state.remConn = Players.PlayerRemoving:Connect(function(plr)
+			if state.active and plr == state.target then
+				stopView()
+			end
+		end)
+	end,
+})
+
+PlaylistAPI.RegisterAction({
+	name = "ForceKick",
+	type = "toggle",
+	color = Color3.fromRGB(220, 50, 50),
+	callback = function(targetPlayer, enabled)
+		local Players = game:GetService("Players")
+		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+		local RunService = game:GetService("RunService")
+		local TweenService = game:GetService("TweenService")
+		local Teams = game:GetService("Teams")
+
+		local LocalPlayer = Players.LocalPlayer
+		local env = (type(getgenv) == "function" and getgenv()) or _G
+		local InstanceHandle = InstanceHandle or rawget(env, "InstanceHandle") or rawget(_G, "InstanceHandle")
+
+		local fk = rawget(env, "_SwatPlaylistFKState")
+		if not fk then
+			fk = {
+				activeRunning = false,
+				stopRequested = false,
+				targetName = nil,
+				targetDisplay = nil,
+				pendingKicked = nil,
+				targetDeathNotified = false,
+				workedNotified = false,
+				thread = nil,
+				respawnConn = nil,
+				localDiedConn = nil,
+				msgEventConn = nil,
+				velocityPullConn = nil,
+				eventTeleportConn = nil,
+				carPoolConn = nil,
+				playerRemovingConn = nil,
+				carPool = {},
+				oscStart = 0,
+				lastOscEndpoint = nil,
+				viewActive = false,
+				viewTarget = nil,
+				viewConn = nil,
+				viewCheckConn = nil,
+			}
+			rawset(env, "_SwatPlaylistFKState", fk)
+		end
+
+		local FK_ANIM_ID = "rbxassetid://148840371"
+		local FK_ANIM_TIME = 0.19
+		local FK_FORCE = Vector3.new(10000, 10000, 0)
+		local FK_SPAWN_POS = Vector3.new(589, 98, 2494)
+		local FK_SEAT_OFFSET = CFrame.new(0, -1.5, 0.5)
+		local FK_MOVE_LEAD_MAX = 2.0
+		local FK_MOVE_SPEED_REF = 16.0
+		local FLING_POS_A = Vector3.new(624.04, 95.30, 2494.65)
+		local FLING_POS_B = Vector3.new(589.04, 95.30, 2494.25)
+		local OSC_PERIOD = 1.6
+		local CAR_LIFETIME = 2.5
+		local MAX_CARS = 8
+		local KICK_WAIT = 0.5
+		local BUTTON_INDEX_A = 4
+		local BUTTON_INDEX_B = 5
+
+		local function restoreCamera()
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if cam then
+					cam.CameraType = Enum.CameraType.Custom
+					if hum then
+						cam.CameraSubject = hum
+					end
+				end
+			end)
+		end
+
+		local function stopView()
+			fk.viewActive = false
+			fk.viewTarget = nil
+			if fk.viewConn then pcall(function() fk.viewConn:Disconnect() end) fk.viewConn = nil end
+			if fk.viewCheckConn then pcall(function() fk.viewCheckConn:Disconnect() end) fk.viewCheckConn = nil end
+			restoreCamera()
+		end
+
+		local function stopCarPool()
+			if fk.carPoolConn then pcall(function() fk.carPoolConn:Disconnect() end) fk.carPoolConn = nil end
+			fk.carPool = {}
+		end
+
+		local function stopVelocityPull()
+			if fk.velocityPullConn then pcall(function() fk.velocityPullConn:Disconnect() end) fk.velocityPullConn = nil end
+			stopCarPool()
+		end
+
+		local function stopEventTeleportLoop()
+			if fk.eventTeleportConn then pcall(function() fk.eventTeleportConn:Disconnect() end) fk.eventTeleportConn = nil end
+			fk.lastOscEndpoint = nil
+		end
+
+		local function stopAll()
+			fk.stopRequested = true
+			fk.activeRunning = false
+			stopView()
+			stopVelocityPull()
+			stopEventTeleportLoop()
+			if fk.respawnConn then pcall(function() fk.respawnConn:Disconnect() end) fk.respawnConn = nil end
+			if fk.localDiedConn then pcall(function() fk.localDiedConn:Disconnect() end) fk.localDiedConn = nil end
+			if fk.msgEventConn then pcall(function() fk.msgEventConn:Disconnect() end) fk.msgEventConn = nil end
+			if fk.playerRemovingConn then pcall(function() fk.playerRemovingConn:Disconnect() end) fk.playerRemovingConn = nil end
+			if fk.thread and coroutine.running() ~= fk.thread then
+				pcall(task.cancel, fk.thread)
+			end
+			fk.thread = nil
+			fk.targetName = nil
+			fk.targetDisplay = nil
+			fk.pendingKicked = nil
+			fk.targetDeathNotified = false
+			fk.workedNotified = false
+		end
+
+		stopAll()
+
+		if not enabled or not targetPlayer or targetPlayer == LocalPlayer or targetPlayer.Parent ~= Players then
+			return
+		end
+
+		local function getHRP()
+			local ch = LocalPlayer.Character
+			return ch and ch:FindFirstChild("HumanoidRootPart")
+		end
+
+		local function isCarMissing(cars)
+			return not cars or not cars.Parent or not cars:FindFirstChild("Squad")
+		end
+
+		local function getTargetCar(plr)
+			local hum = plr and plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			local seat = hum and hum.SeatPart
+			if not seat or not seat:IsA("VehicleSeat") then return nil, nil end
+			local model = seat:FindFirstAncestorOfClass("Model")
+			while model and model.Parent and model.Parent:IsA("Model") and model.Parent ~= workspace do
+				model = model.Parent
+			end
+			return model, seat
+		end
+
+		local function findPassengerSeat(model, driverSeat)
+			local fallback = nil
+			for _, item in ipairs(model:GetDescendants()) do
+				if item ~= driverSeat and (item:IsA("Seat") or item:IsA("VehicleSeat")) and not item.Occupant and not item.Disabled then
+					if item:IsA("Seat") and not item:IsA("VehicleSeat") then
+						return item
+					end
+					fallback = fallback or item
+				end
+			end
+			return fallback
+		end
+
+		local function resolveCarSpawner(buttons, index)
+			if not buttons then return nil end
+			local ok, sp = pcall(function()
+				local holder = buttons:GetChildren()[index]
+				return holder and holder:FindFirstChild("Car Spawner")
+			end)
+			if ok and sp then return sp end
+			for _, desc in ipairs(buttons:GetDescendants()) do
+				if desc.Name == "Car Spawner" and desc:IsA("BasePart") then
+					return desc
+				end
+			end
+			return nil
+		end
+
+		local function getTargetMoveOffset(targetRoot)
+			local vel = targetRoot.AssemblyLinearVelocity
+			local flatVel = Vector3.new(vel.X, 0, vel.Z)
+			local speed = flatVel.Magnitude
+			if speed < 0.25 then return Vector3.zero end
+			return flatVel.Unit * (math.clamp(speed / FK_MOVE_SPEED_REF, 0, 1) * FK_MOVE_LEAD_MAX)
+		end
+
+		local function applyViewSubject(plr)
+			if not fk.viewActive or not plr or plr ~= fk.viewTarget then return end
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				local ch = plr.Character
+				local subj = (ch and ch:FindFirstChildOfClass("Humanoid")) or (ch and ch:FindFirstChild("HumanoidRootPart"))
+				if cam and subj and subj.Parent and cam.CameraSubject ~= subj then
+					cam.CameraType = Enum.CameraType.Custom
+					cam.CameraSubject = subj
+				end
+			end)
+		end
+
+		local function startAutoViewForTarget(plr)
+			if not plr or plr == LocalPlayer or plr.Parent ~= Players then return end
+			if fk.viewActive and fk.viewTarget == plr and fk.viewCheckConn then
+				applyViewSubject(plr)
+				return
+			end
+			stopView()
+			if not fk.activeRunning or fk.stopRequested then return end
+			fk.viewActive = true
+			fk.viewTarget = plr
+			applyViewSubject(plr)
+			fk.viewCheckConn = RunService.Heartbeat:Connect(function()
+				if not fk.activeRunning or fk.stopRequested or not fk.viewActive or not fk.viewTarget or fk.viewTarget.Parent ~= Players then
+					stopView()
+					return
+				end
+				applyViewSubject(fk.viewTarget)
+			end)
+			fk.viewConn = plr.CharacterAdded:Connect(function()
+				task.wait(0.2)
+				if fk.activeRunning and not fk.stopRequested and fk.viewActive and fk.viewTarget == plr then
+					applyViewSubject(plr)
+				end
+			end)
+		end
+
+		local function startEventTeleportLoop(interactEvent, spawnerA, spawnerB, plr)
+			stopEventTeleportLoop()
+			fk.oscStart = os.clock()
+			fk.lastOscEndpoint = nil
+			fk.eventTeleportConn = RunService.Heartbeat:Connect(function()
+				if not fk.activeRunning or fk.stopRequested then return end
+				local livePlr = plr or (fk.targetName and Players:FindFirstChild(fk.targetName))
+				if not livePlr or livePlr.Parent ~= Players or getTargetCar(livePlr) then return end
+				local hrp = getHRP()
+				local tRoot = livePlr.Character and livePlr.Character:FindFirstChild("HumanoidRootPart")
+				if not hrp or not tRoot then return end
+				local phase = ((os.clock() - fk.oscStart) % OSC_PERIOD) / OSC_PERIOD
+				local tri = phase < 0.5 and (phase * 2) or (2 - phase * 2)
+				local smoothT = (1 - math.cos(tri * math.pi)) * 0.5
+				local pos = FLING_POS_A:Lerp(FLING_POS_B, smoothT)
+				pcall(function()
+					hrp.CFrame = CFrame.new(pos)
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+				end)
+				local endpoint = tri < 0.05 and "A" or (tri > 0.95 and "B" or nil)
+				if endpoint and endpoint ~= fk.lastOscEndpoint then
+					fk.lastOscEndpoint = endpoint
+					local sp = endpoint == "A" and spawnerA or spawnerB
+					if sp and sp.Parent and interactEvent then
+						task.spawn(function()
+							pcall(function() interactEvent:InvokeServer(sp) end)
+						end)
+					end
+				end
+			end)
+		end
+
+		local function cfApplyExploit(seat, targetRoot)
+			if not seat or not seat.Parent or not targetRoot or not targetRoot.Parent then return end
+			pcall(function()
+				local dest = CFrame.new(targetRoot.Position + getTargetMoveOffset(targetRoot)) * FK_SEAT_OFFSET
+				seat.AssemblyAngularVelocity = Vector3.zero
+				seat.AssemblyLinearVelocity = FK_FORCE
+				seat.CFrame = dest
+				local carModel = seat.Parent and seat.Parent.Parent
+				if carModel and carModel:IsA("Model") then
+					local body = carModel:FindFirstChild("Body")
+					local root = (body and body:FindFirstChild("VehicleSeat")) or carModel.PrimaryPart
+					if root and root ~= seat then root.CFrame = dest end
+					local wheels = carModel:FindFirstChild("Wheels")
+					if wheels then wheels:Destroy() end
+				end
+				pcall(sethiddenproperty, seat, "PhysicsRepRootPart", targetRoot)
+				if InstanceHandle and InstanceHandle.new then
+					pcall(sethiddenproperty, seat, "PhysicsRepRootRef", InstanceHandle.new(targetRoot))
+				end
+			end)
+		end
+
+		local function startVelocityPullLoop(cars, carModel, plr)
+			stopVelocityPull()
+			local now = os.clock()
+			if carModel and carModel:IsA("Model") then
+				table.insert(fk.carPool, { model = carModel, born = now })
+			end
+			if cars and cars.Parent then
+				for _, child in ipairs(cars:GetChildren()) do
+					if child:IsA("Model") and child ~= carModel then
+						table.insert(fk.carPool, { model = child, born = now })
+					end
+				end
+				fk.carPoolConn = cars.ChildAdded:Connect(function(child)
+					if fk.activeRunning and not fk.stopRequested and child:IsA("Model") then
+						table.insert(fk.carPool, { model = child, born = os.clock() })
+					end
+				end)
+			end
+			fk.velocityPullConn = RunService.Heartbeat:Connect(function()
+				if not fk.activeRunning or fk.stopRequested then return end
+				local livePlr = plr or (fk.targetName and Players:FindFirstChild(fk.targetName))
+				local freshRoot = livePlr and livePlr.Parent == Players and livePlr.Character and livePlr.Character:FindFirstChild("HumanoidRootPart")
+				if not freshRoot or not freshRoot.Parent then return end
+				for i = #fk.carPool, 1, -1 do
+					local entry = fk.carPool[i]
+					local model = entry.model
+					if not model or not model.Parent then
+						table.remove(fk.carPool, i)
+					elseif os.clock() - entry.born >= CAR_LIFETIME then
+						pcall(function() model:Destroy() end)
+						table.remove(fk.carPool, i)
+					else
+						for _, s in ipairs(model:GetDescendants()) do
+							if s:IsA("VehicleSeat") then
+								local hasOwner = (typeof(isnetworkowner) ~= "function") or isnetworkowner(s)
+								if hasOwner or model == carModel then
+									cfApplyExploit(s, freshRoot)
+								end
+							end
+						end
+					end
+				end
+				while #fk.carPool > MAX_CARS do
+					local oldest = table.remove(fk.carPool, 1)
+					if oldest and oldest.model and oldest.model.Parent then
+						pcall(function() oldest.model:Destroy() end)
+					end
+				end
+			end)
+		end
+
+		local function performForceKickActionWhenSeated(car, driverSeat)
+			local myChar = LocalPlayer.Character
+			local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+			if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
+			local passengerSeat = findPassengerSeat(car, driverSeat)
+			if not passengerSeat then return false end
+			local t0 = os.clock()
+			while fk.activeRunning and not fk.stopRequested and LocalPlayer.Character == myChar and myHum.Health > 0 and myHum.SeatPart ~= passengerSeat and (os.clock() - t0) < 3.2 do
+				pcall(function()
+					myRoot.CFrame = passengerSeat.CFrame * CFrame.new(0, 2, 0)
+					passengerSeat:Sit(myHum)
+				end)
+				task.wait()
+			end
+			if not fk.activeRunning or fk.stopRequested or myHum.SeatPart ~= passengerSeat then return false end
+			local track = nil
+			pcall(function()
+				local anim = Instance.new("Animation")
+				anim.AnimationId = FK_ANIM_ID
+				track = myHum:LoadAnimation(anim)
+				track.Looped = true
+				track:Play()
+			end)
+			task.wait(FK_ANIM_TIME)
+			pcall(function()
+				if track then track:Stop() end
+				myHum.Health = 0
+				myChar:BreakJoints()
+			end)
+			return true
+		end
+
+		fk.activeRunning = true
+		fk.stopRequested = false
+		fk.targetName = targetPlayer.Name
+		fk.targetDisplay = targetPlayer.DisplayName or targetPlayer.Name
+
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local messageReceived = remotes and remotes:FindFirstChild("MessageReceived")
+		if messageReceived then
+			fk.msgEventConn = messageReceived.OnClientEvent:Connect(function(msg)
+				if not fk.activeRunning or fk.stopRequested or type(msg) ~= "string" or not msg:find("kicked") or not fk.targetName then return end
+				local kickedName = msg:match("^%S+") or msg
+				if kickedName == fk.targetName or kickedName == fk.targetDisplay then
+					fk.pendingKicked = fk.targetDisplay or fk.targetName
+				end
+			end)
+		end
+
+		fk.playerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
+			if fk.viewActive and plr == fk.viewTarget then stopView() end
+			if fk.activeRunning and fk.targetName and plr.Name == fk.targetName then
+				stopAll()
+			end
+		end)
+
+		local myHumInit = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if myHumInit then
+			fk.localDiedConn = myHumInit.Died:Connect(function()
+				if fk.activeRunning or fk.viewActive then stopAll() end
+			end)
+		end
+
+		fk.respawnConn = LocalPlayer.CharacterAdded:Connect(function()
+			if fk.activeRunning and not fk.stopRequested then
+				task.wait(0.35)
+				local livePlr = fk.targetName and Players:FindFirstChild(fk.targetName)
+				if livePlr then startAutoViewForTarget(livePlr) end
+			else
+				restoreCamera()
+			end
+		end)
+
+		startAutoViewForTarget(targetPlayer)
+
+		local threadRef
+		threadRef = task.spawn(function()
+			pcall(function()
+				while fk.activeRunning and not fk.stopRequested do
+					local myHumNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+					if not myHumNow or myHumNow.Health <= 0 then
+						task.wait(0.25)
+						continue
+					end
+
+					local currentTarget = fk.targetName and Players:FindFirstChild(fk.targetName)
+					if not currentTarget then
+						local tWait = os.clock()
+						while (os.clock() - tWait) < KICK_WAIT and not fk.pendingKicked do
+							task.wait(0.05)
+						end
+						break
+					end
+
+					startAutoViewForTarget(currentTarget)
+
+					local cars = workspace:FindFirstChild("CarContainer")
+					if not cars then break end
+
+					local remotesNow = ReplicatedStorage:FindFirstChild("Remotes")
+					local teamEvent = remotesNow and remotesNow:FindFirstChild("RequestTeamChange")
+					if LocalPlayer.Team and LocalPlayer.Team.Name == "Criminals" and teamEvent then
+						pcall(function() teamEvent:InvokeServer(Teams:FindFirstChild("Neutral") or Teams.Neutral, 1) end)
+					end
+
+					repeat
+						if fk.stopRequested or not fk.activeRunning then return end
+						if teamEvent then
+							pcall(function()
+								teamEvent:InvokeServer(Teams:FindFirstChild("Guards") or Teams.Guards, 1)
+								task.wait()
+								teamEvent:InvokeServer(Teams:FindFirstChild("Inmates") or Teams.Inmates, 1)
+							end)
+						end
+						task.wait(0.1)
+					until fk.stopRequested or not fk.activeRunning or not LocalPlayer.Team or LocalPlayer.Team.Name == "Inmates" or LocalPlayer.Team.Name == "Guards"
+
+					local blacklisted = {}
+					for _, v in ipairs(cars:GetChildren()) do
+						if v.Name == "Squad" then blacklisted[v] = true end
+					end
+
+					local hp = getHRP()
+					local interactEvent = remotesNow and remotesNow:FindFirstChild("InteractWithItem")
+					local buttons = workspace:FindFirstChild("Prison_ITEMS")
+					buttons = buttons and buttons:FindFirstChild("buttons")
+					if not hp or not buttons or not interactEvent then break end
+
+					local spawner4 = resolveCarSpawner(buttons, BUTTON_INDEX_A)
+					local spawner5 = resolveCarSpawner(buttons, BUTTON_INDEX_B)
+					if not spawner4 then break end
+
+					startEventTeleportLoop(interactEvent, spawner4, spawner5, currentTarget)
+					hp.CFrame = spawner4.CFrame
+
+					local spawnedOk = pcall(function()
+						repeat
+							if fk.stopRequested or not fk.activeRunning then return end
+							interactEvent:InvokeServer(spawner4)
+							if spawner5 then pcall(function() interactEvent:InvokeServer(spawner5) end) end
+							local tw1 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = spawner4.CFrame})
+							tw1:Play()
+							tw1.Completed:Wait()
+							local tw2 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = CFrame.new(FK_SPAWN_POS)})
+							tw2:Play()
+							tw2.Completed:Wait()
+						until fk.stopRequested or not fk.activeRunning or (function()
+							for _, v in ipairs(cars:GetChildren()) do
+								if v.Name == "Squad" and not blacklisted[v] then return true end
+							end
+							return false
+						end)()
+					end)
+
+					stopEventTeleportLoop()
+					if not spawnedOk or fk.stopRequested or not fk.activeRunning then break end
+
+					local carModel = nil
+					for _, v in ipairs(cars:GetChildren()) do
+						if v.Name == "Squad" and not blacklisted[v] then
+							carModel = v
+							break
+						end
+					end
+
+					local body = carModel and carModel:FindFirstChild("Body")
+					local seat = body and body:FindFirstChild("VehicleSeat")
+					if not carModel or not seat or isCarMissing(cars) then
+						task.wait(0.05)
+						continue
+					end
+
+					startVelocityPullLoop(cars, carModel, currentTarget)
+
+					local seatedActionDone = false
+					while fk.activeRunning and not fk.stopRequested do
+						local livePlr = fk.targetName and Players:FindFirstChild(fk.targetName)
+						if not livePlr then break end
+						local seatedCar, driverSeat = getTargetCar(livePlr)
+						if seatedCar and driverSeat then
+							stopEventTeleportLoop()
+							seatedActionDone = performForceKickActionWhenSeated(seatedCar, driverSeat)
+							break
+						end
+						if isCarMissing(cars) or not seat.Parent then break end
+						task.wait(0.02)
+					end
+
+					stopVelocityPull()
+					stopEventTeleportLoop()
+
+					if seatedActionDone and fk.activeRunning and not fk.stopRequested then
+						local oldChar = LocalPlayer.Character
+						repeat task.wait(0.03) until not fk.activeRunning or fk.stopRequested or LocalPlayer.Character ~= oldChar
+					end
+					task.wait(0.03)
+				end
+			end)
+			if fk.thread == threadRef then
+				stopAll()
+			end
+		end)
+		fk.thread = threadRef
+	end,
+})
