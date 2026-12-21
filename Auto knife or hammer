@@ -1,5 +1,5 @@
 -- ==========================================================
--- SCRIPT: PEGAR FACA E/OU MARTELO (SISTEMA DE FLAG)
+-- SCRIPT: PEGAR FACA OU MARTELO (SISTEMA DE FLAG - PARA NO PRIMEIRO)
 -- ==========================================================
 local player = game.Players.LocalPlayer
 local char = player.Character or player.CharacterAdded:Wait()
@@ -35,7 +35,6 @@ local function pegarItem(itemNoMapa, posicoes)
     local oldNamecall
     oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
         local method = getnamecallmethod()
-        -- Só age se a flag estiver ativa
         if ativarBypass and self.Name == "GiverPressed" and method == "FireServer" then
             return oldNamecall(self, itemNoMapa)
         end
@@ -68,16 +67,17 @@ local function pegarItem(itemNoMapa, posicoes)
     end)
     task.wait(0.5)
 
-    -- DESLIGA A FLAG (O hook continua lá, mas fica "mudo" e não buga o evento do martelo/faca depois)
     ativarBypass = false
     itemNoMapa = nil
     return true
 end
 
 -- ==========================================================
--- 3. EXECUÇÃO PRINCIPAL (Tenta Faca, depois Martelo)
+-- 3. EXECUÇÃO PRINCIPAL (Tenta um, se pegar, PARA)
 -- ==========================================================
 print("[Farm] Procurando itens no mapa...")
+
+local pegouAlgum = false
 
 -- --- TENTA PEGAR A FACA ---
 if not temItem("Crude Knife") then
@@ -85,27 +85,38 @@ if not temItem("Crude Knife") then
     if facaNoMapa then
         print("[Farm] Faca encontrada! Tentando pegar...")
         local posFaca = {
-            CFrame.new(792.9, 98.2, 2390.8), -- Posição 1
-            CFrame.new(705.4, 98.0, 2501.4)  -- Posição 2
+            CFrame.new(792.9, 98.2, 2390.8),
+            CFrame.new(705.4, 98.0, 2501.4)
         }
         pegarItem(facaNoMapa, posFaca)
+
+        -- Verifica se realmente pegou a faca
+        task.wait(0.3)
+        if temItem("Crude Knife") then
+            print("[Farm] ✅ Faca pega! Desativando script...")
+            pegouAlgum = true
+        end
     else
         print("[Farm] Faca não está no mapa.")
     end
 end
 
--- --- ESPERA UM POUCO ANTES DO MARTELO ---
-task.wait(1.5)
-
--- --- TENTA PEGAR O MARTELO ---
-if not temItem("Hammer") then
+-- --- SÓ TENTA O MARTELO SE NÃO PEGOU A FACA ---
+if not pegouAlgum and not temItem("Hammer") then
+    task.wait(1.5)
     local marteloNoMapa = acharNoMapa("Hammer")
     if marteloNoMapa then
         print("[Farm] Martelo encontrado! Tentando pegar...")
         local posMartelo = {
-            CFrame.new(808.9, 98.2, 2524.9) -- Posição do Martelo
+            CFrame.new(808.9, 98.2, 2524.9)
         }
         pegarItem(marteloNoMapa, posMartelo)
+
+        task.wait(0.3)
+        if temItem("Hammer") then
+            print("[Farm] ✅ Martelo pego! Desativando script...")
+            pegouAlgum = true
+        end
     else
         print("[Farm] Martelo não está no mapa.")
     end
@@ -114,5 +125,11 @@ end
 -- ==========================================================
 -- 4. FINALIZAÇÃO
 -- ==========================================================
+if pegouAlgum then
+    print("[Farm] Item obtido com sucesso. Script encerrado.")
+else
+    print("[Farm] Nenhum item foi pego. Script encerrado.")
+end
+
 humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-print("[Farm] Script finalizado com sucesso. Eventos de itens estão liberados.")
+print("[Farm] Eventos de itens estão liberados.")
