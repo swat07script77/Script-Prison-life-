@@ -410,6 +410,27 @@ pcall(function()
 	mountToggle("Vehicle Fly (vfly)", true)
 	mountSlider("Vehicle Fly Speed", true)
 end)
+pcall(function()
+	local mainTab = MainTab or rawget(_G, "MainTab") or rawget(_G, "mainTab") or Tabs and (Tabs.Main or Tabs[1])
+	if mainTab and mainTab.CreateButton then
+		mainTab:CreateButton({
+			Title = "playgui",
+			Callback = function()
+				local ok, err = pcall(function()
+					loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Script-Prison-life-/refs/heads/main/Play%20gui"))()
+				end)
+				if not ok then
+					warn("[playgui] " .. tostring(err))
+					if Library and Library.Notify then
+						pcall(function()
+							Library:Notify({ Message = "[playgui] Falha ao carregar: " .. tostring(err), Delay = 3.5 })
+						end)
+					end
+				end
+			end,
+		})
+	end
+end)
 
 pcall(function()
 	local Players = game:GetService("Players")
