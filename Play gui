@@ -1120,7 +1120,6 @@ PlaylistAPI.RegisterAction({
 		end)
 	end,
 })
-
 PlaylistAPI.RegisterAction({
 	name = "ForceKick",
 	type = "toggle",
@@ -1161,6 +1160,9 @@ PlaylistAPI.RegisterAction({
 				viewTarget = nil,
 				viewConn = nil,
 				viewCheckConn = nil,
+				antiKickWasEnabled = false,
+				seatProtectionWasActive = false,
+				antiKickManuallyDisabled = false,
 			}
 			rawset(env, "_SwatPlaylistFKState", fk)
 		end
@@ -1180,6 +1182,128 @@ PlaylistAPI.RegisterAction({
 		local KICK_WAIT = 0.5
 		local BUTTON_INDEX_A = 4
 		local BUTTON_INDEX_B = 5
+
+		-- ==========================================
+		-- ANÁLISE DE ESTADO DO ANTI KICK V2
+		-- ==========================================
+		local function disableAntiKickForAction()
+			local setter = env.setAntiKickV2
+			if type(setter) == "function" then
+				fk.antiKickWasEnabled = (_G.loop == true)
+				fk.antiKickManuallyDisabled = false
+				setter(false)
+			end
+
+			local sp = env._antiKickSeatProtection
+			if sp and type(sp.disable) == "function" then
+				fk.seatProtectionWasActive = true
+				sp.disable()
+			end
+
+			-- CRÍTICO: força simulation radius de volta ao padrão
+			task.spawn(function()
+				for _ = 1, 20 do
+					pcall(function()
+						if type(setsimulationradius) == "function" then
+							setsimulationradius(1000)
+						elseif type(sethiddenproperty) == "function" then
+							sethiddenproperty(LocalPlayer, "SimulationRadius", 1000)
+							sethiddenproperty(LocalPlayer, "MaximumSimulationRadius", 1000)
+						end
+					end)
+					task.wait(0.05)
+				end
+			end)
+		end
+
+		local function restoreAntiKickAfterAction()
+			local sp = env._antiKickSeatProtection
+			if fk.seatProtectionWasActive then
+				if sp and type(sp.enable) == "function" then
+					sp.enable()
+				end
+				fk.seatProtectionWasActive = false
+			end
+
+			local toggle = env._antiKickToggle
+			local toggleActive = (toggle and toggle.CurrentValue == true) or false
+			local setter = env.setAntiKickV2
+			if type(setter) == "function" and fk.antiKickWasEnabled and not fk.antiKickManuallyDisabled then
+				if toggleActive then
+					fk.antiKickWasEnabled = false
+					setter(true)
+				else
+					fk.antiKickWasEnabled = false
+				end
+			end
+
+			-- CRÍTICO: re-aplica simulation radius 0 se o anti-kick voltou
+			if fk.antiKickWasEnabled == false and toggleActive then
+				task.spawn(function()
+					for _ = 1, 10 do
+						if not _G.loop then break end
+						pcall(function()
+							if type(setsimulationradius) == "function" then
+								setsimulationradius(0)
+							end
+						end)
+						task.wait(0.05)
+					end
+				end)
+			end
+		end
+
+		-- Hook no setAntiKickV2 para detectar desativação manual durante ação
+		if env._antiKickToggleHookInstalled ~= true then
+			env._antiKickToggleHookInstalled = true
+			local _origSetAntiKickV2 = env.setAntiKickV2
+			if type(_origSetAntiKickV2) == "function" then
+				env.setAntiKickV2 = function(val)
+					if val == false and fk.antiKickWasEnabled then
+						fk.antiKickManuallyDisabled = true
+					end
+					return _origSetAntiKickV2(val)
+				end
+			end
+		end
+
+		-- ==========================================
+		-- KICK_UNSIT (extraído do mok — usa replicatesignal)
+		-- ==========================================
+		local function kick_unsit(humanoid, useRemote)
+			if not humanoid or not humanoid.Parent then return end
+			pcall(function()
+				local seatPart = humanoid.SeatPart
+				if useRemote and replicatesignal and seatPart then
+					local okSig, sig = pcall(function() return seatPart.RemoteDestroySeatWeld end)
+					if okSig and sig then pcall(replicatesignal, sig) end
+				end
+				if useRemote and replicatesignal then
+					local chair = workspace:FindFirstChild("woodchair")
+					local woodSeat = chair and chair:FindFirstChild("Seat")
+					if woodSeat and (seatPart == woodSeat or woodSeat.Occupant == humanoid) then
+						local okWS, wSig = pcall(function() return woodSeat.RemoteDestroySeatWeld end)
+						if okWS and wSig then pcall(replicatesignal, wSig) end
+					end
+				end
+				local wasSeated = (seatPart ~= nil or humanoid.Sit)
+				if humanoid.PlatformStand then
+					humanoid.PlatformStand = false
+				end
+				humanoid.Sit = false
+				if wasSeated then
+					humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+					humanoid.Jump = true
+					task.defer(function()
+						if humanoid and humanoid.Parent and not humanoid.SeatPart then
+							pcall(function() humanoid.Jump = false end)
+						end
+					end)
+				else
+					humanoid.Jump = false
+				end
+			end)
+		end
 
 		local function restoreCamera()
 			pcall(function()
@@ -1241,8 +1365,12 @@ PlaylistAPI.RegisterAction({
 		stopAll()
 
 		if not enabled or not targetPlayer or targetPlayer == LocalPlayer or targetPlayer.Parent ~= Players then
+			restoreAntiKickAfterAction()
 			return
 		end
+
+		-- Desliga Anti Kick V2 + seat protection antes de começar
+		disableAntiKickForAction()
 
 		local function getHRP()
 			local ch = LocalPlayer.Character
@@ -1450,204 +1578,218 @@ PlaylistAPI.RegisterAction({
 			local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
 			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 			if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
+
+			-- 1) Força sair do assento (com replicatesignal — igual ao mok)
+			kick_unsit(myHum, true)
+			task.wait(0.05)
+
 			local passengerSeat = findPassengerSeat(car, driverSeat)
 			if not passengerSeat then return false end
+
+			-- 2) Tenta sentar no assento do passageiro
 			local t0 = os.clock()
 			while fk.activeRunning and not fk.stopRequested and LocalPlayer.Character == myChar and myHum.Health > 0 and myHum.SeatPart ~= passengerSeat and (os.clock() - t0) < 3.2 do
 				pcall(function()
 					myRoot.CFrame = passengerSeat.CFrame * CFrame.new(0, 2, 0)
-					passengerSeat:Sit(myHum)
+						passengerSeat:Sit(myHum)
+					end)
+					task.wait()
+				end
+				if not fk.activeRunning or fk.stopRequested or myHum.SeatPart ~= passengerSeat then return false end
+
+				-- 3) Toca animação e morre
+				local track = nil
+				pcall(function()
+					local anim = Instance.new("Animation")
+					anim.AnimationId = FK_ANIM_ID
+					track = myHum:LoadAnimation(anim)
+					track.Looped = true
+					track:Play()
 				end)
-				task.wait()
+				task.wait(FK_ANIM_TIME)
+				pcall(function()
+					if track then track:Stop() end
+					myHum.Health = 0
+					myChar:BreakJoints()
+				end)
+				return true
 			end
-			if not fk.activeRunning or fk.stopRequested or myHum.SeatPart ~= passengerSeat then return false end
-			local track = nil
-			pcall(function()
-				local anim = Instance.new("Animation")
-				anim.AnimationId = FK_ANIM_ID
-				track = myHum:LoadAnimation(anim)
-				track.Looped = true
-				track:Play()
-			end)
-			task.wait(FK_ANIM_TIME)
-			pcall(function()
-				if track then track:Stop() end
-				myHum.Health = 0
-				myChar:BreakJoints()
-			end)
-			return true
-		end
 
-		fk.activeRunning = true
-		fk.stopRequested = false
-		fk.targetName = targetPlayer.Name
-		fk.targetDisplay = targetPlayer.DisplayName or targetPlayer.Name
+			fk.activeRunning = true
+			fk.stopRequested = false
+			fk.targetName = targetPlayer.Name
+			fk.targetDisplay = targetPlayer.DisplayName or targetPlayer.Name
 
-		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-		local messageReceived = remotes and remotes:FindFirstChild("MessageReceived")
-		if messageReceived then
-			fk.msgEventConn = messageReceived.OnClientEvent:Connect(function(msg)
-				if not fk.activeRunning or fk.stopRequested or type(msg) ~= "string" or not msg:find("kicked") or not fk.targetName then return end
-				local kickedName = msg:match("^%S+") or msg
-				if kickedName == fk.targetName or kickedName == fk.targetDisplay then
-					fk.pendingKicked = fk.targetDisplay or fk.targetName
+			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+			local messageReceived = remotes and remotes:FindFirstChild("MessageReceived")
+			if messageReceived then
+				fk.msgEventConn = messageReceived.OnClientEvent:Connect(function(msg)
+					if not fk.activeRunning or fk.stopRequested or type(msg) ~= "string" or not msg:find("kicked") or not fk.targetName then return end
+					local kickedName = msg:match("^%S+") or msg
+					if kickedName == fk.targetName or kickedName == fk.targetDisplay then
+						fk.pendingKicked = fk.targetDisplay or fk.targetName
+					end
+				end)
+			end
+
+			fk.playerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
+				if fk.viewActive and plr == fk.viewTarget then stopView() end
+				if fk.activeRunning and fk.targetName and plr.Name == fk.targetName then
+					stopAll()
+					restoreAntiKickAfterAction()
 				end
 			end)
-		end
 
-		fk.playerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
-			if fk.viewActive and plr == fk.viewTarget then stopView() end
-			if fk.activeRunning and fk.targetName and plr.Name == fk.targetName then
-				stopAll()
+			local myHumInit = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if myHumInit then
+				fk.localDiedConn = myHumInit.Died:Connect(function()
+					if fk.activeRunning or fk.viewActive then
+						stopAll()
+						restoreAntiKickAfterAction()
+					end
+				end)
 			end
-		end)
 
-		local myHumInit = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if myHumInit then
-			fk.localDiedConn = myHumInit.Died:Connect(function()
-				if fk.activeRunning or fk.viewActive then stopAll() end
+			fk.respawnConn = LocalPlayer.CharacterAdded:Connect(function()
+				if fk.activeRunning and not fk.stopRequested then
+					task.wait(0.35)
+					local livePlr = fk.targetName and Players:FindFirstChild(fk.targetName)
+					if livePlr then startAutoViewForTarget(livePlr) end
+				else
+					restoreCamera()
+				end
 			end)
-		end
 
-		fk.respawnConn = LocalPlayer.CharacterAdded:Connect(function()
-			if fk.activeRunning and not fk.stopRequested then
-				task.wait(0.35)
-				local livePlr = fk.targetName and Players:FindFirstChild(fk.targetName)
-				if livePlr then startAutoViewForTarget(livePlr) end
-			else
-				restoreCamera()
-			end
-		end)
+			startAutoViewForTarget(targetPlayer)
 
-		startAutoViewForTarget(targetPlayer)
-
-		local threadRef
-		threadRef = task.spawn(function()
-			pcall(function()
-				while fk.activeRunning and not fk.stopRequested do
-					local myHumNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-					if not myHumNow or myHumNow.Health <= 0 then
-						task.wait(0.25)
-						continue
-					end
-
-					local currentTarget = fk.targetName and Players:FindFirstChild(fk.targetName)
-					if not currentTarget then
-						local tWait = os.clock()
-						while (os.clock() - tWait) < KICK_WAIT and not fk.pendingKicked do
-							task.wait(0.05)
+			local threadRef
+			threadRef = task.spawn(function()
+				pcall(function()
+					while fk.activeRunning and not fk.stopRequested do
+						local myHumNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+						if not myHumNow or myHumNow.Health <= 0 then
+							task.wait(0.25)
+							continue
 						end
-						break
-					end
 
-					startAutoViewForTarget(currentTarget)
-
-					local cars = workspace:FindFirstChild("CarContainer")
-					if not cars then break end
-
-					local remotesNow = ReplicatedStorage:FindFirstChild("Remotes")
-					local teamEvent = remotesNow and remotesNow:FindFirstChild("RequestTeamChange")
-					if LocalPlayer.Team and LocalPlayer.Team.Name == "Criminals" and teamEvent then
-						pcall(function() teamEvent:InvokeServer(Teams:FindFirstChild("Neutral") or Teams.Neutral, 1) end)
-					end
-
-					repeat
-						if fk.stopRequested or not fk.activeRunning then return end
-						if teamEvent then
-							pcall(function()
-								teamEvent:InvokeServer(Teams:FindFirstChild("Guards") or Teams.Guards, 1)
-								task.wait()
-								teamEvent:InvokeServer(Teams:FindFirstChild("Inmates") or Teams.Inmates, 1)
-							end)
+						local currentTarget = fk.targetName and Players:FindFirstChild(fk.targetName)
+						if not currentTarget then
+							local tWait = os.clock()
+							while (os.clock() - tWait) < KICK_WAIT and not fk.pendingKicked do
+								task.wait(0.05)
+							end
+							break
 						end
-						task.wait(0.1)
-					until fk.stopRequested or not fk.activeRunning or not LocalPlayer.Team or LocalPlayer.Team.Name == "Inmates" or LocalPlayer.Team.Name == "Guards"
 
-					local blacklisted = {}
-					for _, v in ipairs(cars:GetChildren()) do
-						if v.Name == "Squad" then blacklisted[v] = true end
-					end
+						startAutoViewForTarget(currentTarget)
 
-					local hp = getHRP()
-					local interactEvent = remotesNow and remotesNow:FindFirstChild("InteractWithItem")
-					local buttons = workspace:FindFirstChild("Prison_ITEMS")
-					buttons = buttons and buttons:FindFirstChild("buttons")
-					if not hp or not buttons or not interactEvent then break end
+						local cars = workspace:FindFirstChild("CarContainer")
+						if not cars then break end
 
-					local spawner4 = resolveCarSpawner(buttons, BUTTON_INDEX_A)
-					local spawner5 = resolveCarSpawner(buttons, BUTTON_INDEX_B)
-					if not spawner4 then break end
+						local remotesNow = ReplicatedStorage:FindFirstChild("Remotes")
+						local teamEvent = remotesNow and remotesNow:FindFirstChild("RequestTeamChange")
+						if LocalPlayer.Team and LocalPlayer.Team.Name == "Criminals" and teamEvent then
+							pcall(function() teamEvent:InvokeServer(Teams:FindFirstChild("Neutral") or Teams.Neutral, 1) end)
+						end
 
-					startEventTeleportLoop(interactEvent, spawner4, spawner5, currentTarget)
-					hp.CFrame = spawner4.CFrame
-
-					local spawnedOk = pcall(function()
 						repeat
 							if fk.stopRequested or not fk.activeRunning then return end
-							interactEvent:InvokeServer(spawner4)
-							if spawner5 then pcall(function() interactEvent:InvokeServer(spawner5) end) end
-							local tw1 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = spawner4.CFrame})
-							tw1:Play()
-							tw1.Completed:Wait()
-							local tw2 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = CFrame.new(FK_SPAWN_POS)})
-							tw2:Play()
-							tw2.Completed:Wait()
-						until fk.stopRequested or not fk.activeRunning or (function()
-							for _, v in ipairs(cars:GetChildren()) do
-								if v.Name == "Squad" and not blacklisted[v] then return true end
+							if teamEvent then
+								pcall(function()
+									teamEvent:InvokeServer(Teams:FindFirstChild("Guards") or Teams.Guards, 1)
+									task.wait()
+									teamEvent:InvokeServer(Teams:FindFirstChild("Inmates") or Teams.Inmates, 1)
+								end)
 							end
-							return false
-						end)()
-					end)
+							task.wait(0.1)
+						until fk.stopRequested or not fk.activeRunning or not LocalPlayer.Team or LocalPlayer.Team.Name == "Inmates" or LocalPlayer.Team.Name == "Guards"
 
-					stopEventTeleportLoop()
-					if not spawnedOk or fk.stopRequested or not fk.activeRunning then break end
-
-					local carModel = nil
-					for _, v in ipairs(cars:GetChildren()) do
-						if v.Name == "Squad" and not blacklisted[v] then
-							carModel = v
-							break
+						local blacklisted = {}
+						for _, v in ipairs(cars:GetChildren()) do
+							if v.Name == "Squad" then blacklisted[v] = true end
 						end
-					end
 
-					local body = carModel and carModel:FindFirstChild("Body")
-					local seat = body and body:FindFirstChild("VehicleSeat")
-					if not carModel or not seat or isCarMissing(cars) then
-						task.wait(0.05)
-						continue
-					end
+						local hp = getHRP()
+						local interactEvent = remotesNow and remotesNow:FindFirstChild("InteractWithItem")
+						local buttons = workspace:FindFirstChild("Prison_ITEMS")
+						buttons = buttons and buttons:FindFirstChild("buttons")
+						if not hp or not buttons or not interactEvent then break end
 
-					startVelocityPullLoop(cars, carModel, currentTarget)
+						local spawner4 = resolveCarSpawner(buttons, BUTTON_INDEX_A)
+						local spawner5 = resolveCarSpawner(buttons, BUTTON_INDEX_B)
+						if not spawner4 then break end
 
-					local seatedActionDone = false
-					while fk.activeRunning and not fk.stopRequested do
-						local livePlr = fk.targetName and Players:FindFirstChild(fk.targetName)
-						if not livePlr then break end
-						local seatedCar, driverSeat = getTargetCar(livePlr)
-						if seatedCar and driverSeat then
-							stopEventTeleportLoop()
-							seatedActionDone = performForceKickActionWhenSeated(seatedCar, driverSeat)
-							break
+						startEventTeleportLoop(interactEvent, spawner4, spawner5, currentTarget)
+						hp.CFrame = spawner4.CFrame
+
+						local spawnedOk = pcall(function()
+							repeat
+								if fk.stopRequested or not fk.activeRunning then return end
+								interactEvent:InvokeServer(spawner4)
+								if spawner5 then pcall(function() interactEvent:InvokeServer(spawner5) end) end
+								local tw1 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = spawner4.CFrame})
+								tw1:Play()
+								tw1.Completed:Wait()
+								local tw2 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = CFrame.new(FK_SPAWN_POS)})
+								tw2:Play()
+								tw2.Completed:Wait()
+							until fk.stopRequested or not fk.activeRunning or (function()
+								for _, v in ipairs(cars:GetChildren()) do
+									if v.Name == "Squad" and not blacklisted[v] then return true end
+								end
+								return false
+							end)()
+						end)
+
+						stopEventTeleportLoop()
+						if not spawnedOk or fk.stopRequested or not fk.activeRunning then break end
+
+						local carModel = nil
+						for _, v in ipairs(cars:GetChildren()) do
+							if v.Name == "Squad" and not blacklisted[v] then
+								carModel = v
+								break
+							end
 						end
-						if isCarMissing(cars) or not seat.Parent then break end
-						task.wait(0.02)
-					end
 
-					stopVelocityPull()
-					stopEventTeleportLoop()
+						local body = carModel and carModel:FindFirstChild("Body")
+						local seat = body and body:FindFirstChild("VehicleSeat")
+						if not carModel or not seat or isCarMissing(cars) then
+							task.wait(0.05)
+							continue
+						end
 
-					if seatedActionDone and fk.activeRunning and not fk.stopRequested then
-						local oldChar = LocalPlayer.Character
-						repeat task.wait(0.03) until not fk.activeRunning or fk.stopRequested or LocalPlayer.Character ~= oldChar
+						startVelocityPullLoop(cars, carModel, currentTarget)
+
+						local seatedActionDone = false
+						while fk.activeRunning and not fk.stopRequested do
+							local livePlr = fk.targetName and Players:FindFirstChild(fk.targetName)
+							if not livePlr then break end
+							local seatedCar, driverSeat = getTargetCar(livePlr)
+							if seatedCar and driverSeat then
+								stopEventTeleportLoop()
+								seatedActionDone = performForceKickActionWhenSeated(seatedCar, driverSeat)
+								break
+							end
+							if isCarMissing(cars) or not seat.Parent then break end
+							task.wait(0.02)
+						end
+
+						stopVelocityPull()
+						stopEventTeleportLoop()
+
+						if seatedActionDone and fk.activeRunning and not fk.stopRequested then
+							local oldChar = LocalPlayer.Character
+							repeat task.wait(0.03) until not fk.activeRunning or fk.stopRequested or LocalPlayer.Character ~= oldChar
+						end
+						task.wait(0.03)
 					end
-					task.wait(0.03)
+				end)
+				if fk.thread == threadRef then
+					stopAll()
+					restoreAntiKickAfterAction()
 				end
 			end)
-			if fk.thread == threadRef then
-				stopAll()
-			end
-		end)
-		fk.thread = threadRef
-	end,
-})
+			fk.thread = threadRef
+		end,
+	})
