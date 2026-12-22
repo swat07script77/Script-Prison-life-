@@ -5468,10 +5468,8 @@ local function _enableSeatProtection()
     if _seatProtectionActive then return end
     _seatProtectionActive = true
 
-    if game.GameId ~= 73885730 then return end
-
     task.spawn(function()
-        local cars = workspace:WaitForChild("CarContainer", 10)
+        local cars = workspace:WaitForChild("CarContainer", 15)
         if not cars or not _seatProtectionActive then return end
 
         for _, car in cars:GetDescendants() do
@@ -5492,6 +5490,7 @@ local function _disableSeatProtection()
         pcall(function() _seatProtectionConn:Disconnect() end)
         _seatProtectionConn = nil
     end
+
     for part, saved in pairs(_seatToRevert) do
         if part and part.Parent then
             pcall(function()
@@ -5503,19 +5502,19 @@ local function _disableSeatProtection()
         end
         _seatToRevert[part] = nil
     end
-    if game.GameId == 73885730 then
-        local cars = workspace:FindFirstChild("CarContainer")
-        if cars then
-            for _, desc in ipairs(cars:GetDescendants()) do
-                if desc:IsA("Seat") or desc:IsA("VehicleSeat") then
-                    pcall(function()
-                        desc.CanCollide = true
-                        desc.Disabled = false
-                    end)
-                end
+
+    task.spawn(function()
+        local cars = workspace:WaitForChild("CarContainer", 5)
+        if not cars then return end
+        for _, desc in ipairs(cars:GetDescendants()) do
+            if desc:IsA("Seat") or desc:IsA("VehicleSeat") then
+                pcall(function()
+                    desc.CanCollide = true
+                    desc.Disabled = false
+                end)
             end
         end
-    end
+    end)
 end
 
 -- ==========================================
@@ -5757,11 +5756,12 @@ getgenv()._antiKickSeatProtection = {
 }
 
 -- ==========================================
--- TOGGLE (elemento que faltava)
+-- TOGGLE (salva referência em getgenv()._antiKickToggle)
 -- ==========================================
 local antiTab = AntiTab or rawget(_G, "AntiTab") or rawget(_G, "antiTab") or (type(Tabs) == "table" and Tabs.Anti)
 if antiTab and type(antiTab.CreateToggle) == "function" then
-    antiTab:CreateToggle({
+    local toggleRef = nil
+    toggleRef = antiTab:CreateToggle({
         Title = "Anti Kick V2 + Anti Fling V2",
         Default = false,
         Callback = function(state)
@@ -5770,6 +5770,7 @@ if antiTab and type(antiTab.CreateToggle) == "function" then
             setAutoRejoin(active)
         end,
     })
+    getgenv()._antiKickToggle = toggleRef
 end
 
 -- Inicia desligado
@@ -9563,7 +9564,6 @@ pcall(function()
 	end
 end)
 
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -9574,15 +9574,17 @@ local cloneref = cloneref or function(o) return o end
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
--- INTEGRAÇÃO CORRIGIDA COM ANTI KICK V2
+-- INTEGRAÇÃO COM ANTI KICK V2 (com análise de estado)
 -- ==========================================
 local _antiKickWasEnabled = false
 local _seatProtectionWasActive = false
+local _antiKickManuallyDisabled = false
 
 local function _disableAntiKickForAction()
     local setter = getgenv().setAntiKickV2
     if type(setter) == "function" then
         _antiKickWasEnabled = (_G.loop == true)
+        _antiKickManuallyDisabled = false
         setter(false)
     end
 
@@ -9594,19 +9596,77 @@ local function _disableAntiKickForAction()
 end
 
 local function _restoreAntiKickAfterAction()
+    local sp = getgenv()._antiKickSeatProtection
     if _seatProtectionWasActive then
-        local sp = getgenv()._antiKickSeatProtection
         if sp and type(sp.enable) == "function" then
             sp.enable()
         end
         _seatProtectionWasActive = false
     end
 
+    local toggle = getgenv()._antiKickToggle
+    local toggleActive = (toggle and toggle.CurrentValue == true) or false
     local setter = getgenv().setAntiKickV2
-    if type(setter) == "function" and _antiKickWasEnabled then
-        _antiKickWasEnabled = false
-        setter(true)
+    if type(setter) == "function" and _antiKickWasEnabled and not _antiKickManuallyDisabled then
+        if toggleActive then
+            _antiKickWasEnabled = false
+            setter(true)
+        else
+            _antiKickWasEnabled = false
+        end
     end
+end
+
+-- Hook no setAntiKickV2 para detectar desativação manual durante ação
+if getgenv()._antiKickToggleHookInstalled ~= true then
+    getgenv()._antiKickToggleHookInstalled = true
+    local _origSetAntiKickV2 = getgenv().setAntiKickV2
+    if type(_origSetAntiKickV2) == "function" then
+        getgenv().setAntiKickV2 = function(val)
+            if val == false and _antiKickWasEnabled then
+                _antiKickManuallyDisabled = true
+            end
+            return _origSetAntiKickV2(val)
+        end
+    end
+end
+
+-- ==========================================
+-- KICK_UNSIT (extraído do mok — usa replicatesignal)
+-- ==========================================
+local function kick_unsit(humanoid, useRemote)
+    if not humanoid or not humanoid.Parent then return end
+    pcall(function()
+        local seatPart = humanoid.SeatPart
+        if useRemote and replicatesignal and seatPart then
+            local okSig, sig = pcall(function() return seatPart.RemoteDestroySeatWeld end)
+            if okSig and sig then pcall(replicatesignal, sig) end
+        end
+        if useRemote and replicatesignal then
+            local chair = workspace:FindFirstChild("woodchair")
+            local woodSeat = chair and chair:FindFirstChild("Seat")
+            if woodSeat and (seatPart == woodSeat or woodSeat.Occupant == humanoid) then
+                local okWS, wSig = pcall(function() return woodSeat.RemoteDestroySeatWeld end)
+                if okWS and wSig then pcall(replicatesignal, wSig) end
+            end
+        end
+        local wasSeated = (seatPart ~= nil or humanoid.Sit)
+        if humanoid.PlatformStand then
+            humanoid.PlatformStand = false
+        end
+        humanoid.Sit = false
+        if wasSeated then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            humanoid.Jump = true
+            task.defer(function()
+                if humanoid and humanoid.Parent and not humanoid.SeatPart then
+                    pcall(function() humanoid.Jump = false end)
+                end
+            end)
+        else
+            humanoid.Jump = false
+        end
+    end)
 end
 
 -- ==========================================
@@ -10322,7 +10382,7 @@ do
 
 			local okCreate = pcall(function()
 				adminTab:CreateToggle({
-					Title = " Fling V2",
+					Title = "Fling V2",
 					CurrentValue = false,
 					Callback = onToggle,
 				})
@@ -10331,7 +10391,7 @@ do
 			if not okCreate then
 				pcall(function()
 					adminTab:CreateToggle({
-						Title = " Fling V2",
+						Title = "Fling V2",
 						Default = false,
 						Callback = onToggle,
 					})
@@ -10346,7 +10406,7 @@ do
 end
 
 -- ==========================================
--- FORCEKICK
+-- FORCEKICK (COM kick_unsit do mok)
 -- ==========================================
 local FK_ANIM_ID = "rbxassetid://148840371"
 local FK_ANIM_TIME = 0.19
@@ -10650,13 +10710,23 @@ local function startEventTeleportLoop(interactEvent, spawnerA, spawnerB, plr)
 	end)
 end
 
+-- ==========================================
+-- FORCEKICK SEATED (COM kick_unsit do mok)
+-- ==========================================
 local function performForceKickActionWhenSeated(target, car, driverSeat)
 	local myChar = LocalPlayer.Character
 	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
+
+	-- 1) Força o jogador a sair do assento (com replicatesignal — igual ao mok)
+	kick_unsit(myHum, true)
+	task.wait(0.05)
+
 	local passengerSeat = findPassengerSeat(car, driverSeat)
 	if not passengerSeat then return false end
+
+	-- 2) Tenta sentar no assento do passageiro
 	local t0 = os.clock()
 	while activeRunning
 		and not stopRequested
@@ -10671,7 +10741,10 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 		end)
 		task.wait()
 	end
+
 	if not activeRunning or stopRequested or myHum.SeatPart ~= passengerSeat then return false end
+
+	-- 3) Toca animação e morre
 	local track = nil
 	pcall(function()
 		local anim = Instance.new("Animation")
@@ -11050,6 +11123,7 @@ pcall(function()
 		})
 	end
 end)
+
 -- ==========================================
 -- FUNÇÃO GLOBAL VIEW + TOGGLE "view" NA ADMIN
 -- ==========================================
