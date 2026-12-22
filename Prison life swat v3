@@ -5441,33 +5441,73 @@ local CoreGui = game:GetService("CoreGui")
 
 local player = Players.LocalPlayer
 
-task.spawn(function()
-    if game.GameId == 73885730 then
-        local cars = workspace:WaitForChild("CarContainer", 10)
-        if not cars then return end
-        local to_revert = {}
-        local function handle_descendant(descendant)
-            if descendant:IsA("BasePart") and not to_revert[descendant] then 
-                local is_seat = descendant:IsA("Seat") or descendant:IsA("VehicleSeat")
-                if (descendant.CanCollide or is_seat) then
-                    to_revert[descendant] = true
-                    descendant.CanCollide = false
-                    if is_seat then
-                        descendant.Disabled = true
-                    end
-                end
+-- ==========================================
+-- SEAT PROTECTION (controlável)
+-- ==========================================
+local _seatProtectionActive = false
+local _seatProtectionConn = nil
+local _seatToRevert = {}
+
+local function _handleSeatDescendant(descendant)
+    if descendant:IsA("BasePart") and not _seatToRevert[descendant] then
+        local is_seat = descendant:IsA("Seat") or descendant:IsA("VehicleSeat")
+        if (descendant.CanCollide or is_seat) then
+            _seatToRevert[descendant] = {
+                CanCollide = descendant.CanCollide,
+                Disabled = is_seat and descendant.Disabled or nil
+            }
+            descendant.CanCollide = false
+            if is_seat then
+                descendant.Disabled = true
             end
         end
-        for _, car in cars:GetDescendants() do
-            handle_descendant(car)
-        end
-        cars.DescendantAdded:Connect(handle_descendant)
-        cars.DescendantRemoving:Connect(function(descendant)
-            to_revert[descendant] = nil
-        end)
     end
-end)
+end
 
+local function _enableSeatProtection()
+    if _seatProtectionActive then return end
+    _seatProtectionActive = true
+
+    if game.GameId ~= 73885730 then return end
+
+    task.spawn(function()
+        local cars = workspace:WaitForChild("CarContainer", 10)
+        if not cars or not _seatProtectionActive then return end
+
+        for _, car in cars:GetDescendants() do
+            _handleSeatDescendant(car)
+        end
+
+        _seatProtectionConn = cars.DescendantAdded:Connect(function(desc)
+            if _seatProtectionActive then
+                _handleSeatDescendant(desc)
+            end
+        end)
+    end)
+end
+
+local function _disableSeatProtection()
+    _seatProtectionActive = false
+    if _seatProtectionConn then
+        pcall(function() _seatProtectionConn:Disconnect() end)
+        _seatProtectionConn = nil
+    end
+    for part, saved in pairs(_seatToRevert) do
+        if part and part.Parent then
+            pcall(function()
+                part.CanCollide = saved.CanCollide
+                if saved.Disabled ~= nil then
+                    part.Disabled = saved.Disabled
+                end
+            end)
+        end
+        _seatToRevert[part] = nil
+    end
+end
+
+-- ==========================================
+-- PRESENÇA MOK
+-- ==========================================
 local MOK_PRESENCE_FILE = "mok_presence.json"
 local mokUsers = {}
 
@@ -5534,19 +5574,24 @@ end
 local function setAntiKick(val)
     _G.loop = val
     writeMokPresence()
-    
+
     if val then
+        _enableSeatProtection()
         task.spawn(function()
             while _G.loop do
                 setsimulationradius(0)
                 task.wait()
             end
         end)
+    else
+        _disableSeatProtection()
     end
 end
 
+-- ==========================================
+-- AUTO REJOIN
+-- ==========================================
 local autoRejoinEnabled = false
-
 local arSavedPlaceId = game.PlaceId
 local arSavedJobId = game.JobId
 local arTriggered = false
@@ -5587,12 +5632,11 @@ local function arTriggerRejoin()
         while autoRejoinEnabled and arTriggered do
             arAttempts += 1
             local lp = Players.LocalPlayer
-            local ok = false
             if lp and arSavedPlaceId and arSavedPlaceId ~= 0 then
                 if type(arSavedJobId) == "string" and arSavedJobId ~= "" and arAttempts <= 2 and arInitFailedCount < 2 then
-                    ok = pcall(TeleportService.TeleportToPlaceInstance, TeleportService, arSavedPlaceId, arSavedJobId, lp)
+                    pcall(TeleportService.TeleportToPlaceInstance, TeleportService, arSavedPlaceId, arSavedJobId, lp)
                 else
-                    ok = pcall(TeleportService.Teleport, TeleportService, arSavedPlaceId, lp)
+                    pcall(TeleportService.Teleport, TeleportService, arSavedPlaceId, lp)
                 end
             end
             task.wait(2.5)
@@ -5685,10 +5729,27 @@ local function setAutoRejoin(val)
     end
 end
 
+-- ==========================================
+-- EXPORT PARA INTEGRAÇÃO
+-- ==========================================
+getgenv().setAntiKickV2 = function(val)
+    setAntiKick(val == true)
+    setAutoRejoin(val == true)
+end
+
+getgenv()._antiKickSeatProtection = {
+    enable = _enableSeatProtection,
+    disable = _disableSeatProtection,
+    isActive = function() return _seatProtectionActive end,
+}
+
+-- ==========================================
+-- TOGGLE
+-- ==========================================
 local antiTab = AntiTab or rawget(_G, "AntiTab") or rawget(_G, "antiTab") or (type(Tabs) == "table" and Tabs.Anti)
 if antiTab and type(antiTab.CreateToggle) == "function" then
     antiTab:CreateToggle({
-        Title = "Anti Kick V2 + anti Fling v2",
+        Title = "Anti Kick V2 + Anti Fling V2",
         Default = false,
         Callback = function(state)
             local active = state == true
@@ -9488,7 +9549,64 @@ pcall(function()
 	end
 end)
 
--- fling [BETA] (Puxar carros pelo código Universal Car Fling - Sem Menu, Toggle Permanente + View Automático)
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Teams = game:GetService("Teams")
+
+local cloneref = cloneref or function(o) return o end
+local LocalPlayer = Players.LocalPlayer
+
+-- ==========================================
+-- INTEGRAÇÃO CORRIGIDA COM ANTI KICK V2
+-- Desliga anti-kick + seat protection quando ativa
+-- Reativa quando termina
+-- ==========================================
+local _antiKickWasEnabled = false
+local _seatProtectionWasActive = false
+
+local function _disableAntiKickForAction()
+    -- 1) Desliga setAntiKickV2 (loop _G.loop)
+    local setter = getgenv().setAntiKickV2
+    if type(setter) == "function" then
+        _antiKickWasEnabled = (_G.loop == true)
+        if _antiKickWasEnabled then
+            setter(false)
+        end
+    end
+
+    -- 2) Desliga seat protection (CanCollide/Disabled dos assentos)
+    local sp = getgenv()._antiKickSeatProtection
+    if sp and type(sp.isActive) == "function" and sp.isActive() then
+        _seatProtectionWasActive = true
+        if type(sp.disable) == "function" then
+            sp.disable()
+        end
+    end
+end
+
+local function _restoreAntiKickAfterAction()
+    -- 1) Reativa seat protection
+    if _seatProtectionWasActive then
+        local sp = getgenv()._antiKickSeatProtection
+        if sp and type(sp.enable) == "function" then
+            sp.enable()
+        end
+        _seatProtectionWasActive = false
+    end
+
+    -- 2) Reativa anti-kick
+    local setter = getgenv().setAntiKickV2
+    if type(setter) == "function" and _antiKickWasEnabled then
+        _antiKickWasEnabled = false
+        setter(true)
+    end
+end
+
+-- ==========================================
+-- FLING [BETA] (Car Fling)
+-- ==========================================
 do
 	local okRoot, rootErr = pcall(function()
 		local _cloneref = cloneref or function(o) return o end
@@ -9542,7 +9660,6 @@ do
 		local _cfRespawnConn = nil
 		local _cfPlayerRemovingConn = nil
 
-		-- View automático interno (sem tempo, desligado apenas ao desligar o toggle ou alvo sair)
 		local viewActive = false
 		local viewTarget = nil
 		local viewConn = nil
@@ -10147,13 +10264,21 @@ do
 			getgenv()._GS_PLAYERLIST_CAR_FLING_CLEANUP = cleanup
 			getgenv().flingbeta = function(arg)
 				if arg == nil or tostring(arg):match("^%s*$") then
-					if _cfPermanentToggle then _cfDisable() else _cfEnable() end
+					if _cfPermanentToggle then
+						_cfDisable()
+						_restoreAntiKickAfterAction()
+					else
+						_disableAntiKickForAction()
+						_cfEnable()
+					end
 					return
 				end
+				_disableAntiKickForAction()
 				_cfEnable(arg)
 			end
 			getgenv().unflingbeta = function()
 				_cfDisable()
+				_restoreAntiKickAfterAction()
 			end
 		end
 
@@ -10182,15 +10307,17 @@ do
 						_cfNotify("Selecione um jogador primeiro", 3)
 						return
 					end
+					_disableAntiKickForAction()
 					_cfEnable(sel)
 				else
 					_cfDisable()
+					_restoreAntiKickAfterAction()
 				end
 			end
 
 			local okCreate = pcall(function()
 				adminTab:CreateToggle({
-					Title = "fling [BETA]",
+					Title = "Anti Fling V2",
 					CurrentValue = false,
 					Callback = onToggle,
 				})
@@ -10199,7 +10326,7 @@ do
 			if not okCreate then
 				pcall(function()
 					adminTab:CreateToggle({
-						Title = "fling [BETA]",
+						Title = "Anti Fling V2",
 						Default = false,
 						Callback = onToggle,
 					})
@@ -10213,34 +10340,22 @@ do
 	end
 end
 
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-local Teams = game:GetService("Teams")
-
-local cloneref = cloneref or function(o) return o end
-local LocalPlayer = Players.LocalPlayer
-
 -- ==========================================
--- CONFIGURAÇÕES E ESTADO (POSIÇÕES ORIGINAIS PRESERVADAS)
+-- FORCEKICK
 -- ==========================================
 local FK_ANIM_ID = "rbxassetid://148840371"
 local FK_ANIM_TIME = 0.19
-
 local FK_FORCE = Vector3.new(10000, 10000, 0)
 local FK_SPAWN_POS = Vector3.new(589, 98, 2494)
 local FK_SEAT_OFFSET = CFrame.new(0, -1.5, 0.5)
 local FK_MOVE_LEAD_MAX = 2.0
 local FK_MOVE_SPEED_REF = 16.0
-
 local FLING_POS_A = Vector3.new(624.04, 95.30, 2494.65)
 local FLING_POS_B = Vector3.new(589.04, 95.30, 2494.25)
 local OSC_PERIOD = 1.6
 local CAR_LIFETIME = 2.5
 local MAX_CARS = 8
 local KICK_WAIT = 0.5
-
 local BUTTON_INDEX_A = 4
 local BUTTON_INDEX_B = 5
 
@@ -10252,7 +10367,6 @@ local targetDisplay = nil
 local pendingKicked = nil
 local targetDeathNotified = false
 local workedNotified = false
-
 local originalCF = nil
 local respawnConn = nil
 local localDiedConn = nil
@@ -10264,10 +10378,6 @@ local carPoolConn = nil
 local carPool = {}
 local oscStart = 0
 local lastOscEndpoint = nil
-
--- ==========================================
--- VIEW AUTOMÁTICO (SEM TIMER — SÓ DESLIGA NO TOGGLE / SAÍDA)
--- ==========================================
 local viewActive = false
 local viewTarget = nil
 local viewConn = nil
@@ -10280,23 +10390,15 @@ local function RestoreCamera()
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if cam then
 			cam.CameraType = Enum.CameraType.Custom
-			if hum then
-				cam.CameraSubject = hum
-			end
+			if hum then cam.CameraSubject = hum end
 		end
 	end)
 end
 
 local function stopView()
 	viewActive = false
-	if viewConn then
-		pcall(function() viewConn:Disconnect() end)
-		viewConn = nil
-	end
-	if viewCheckConn then
-		pcall(function() viewCheckConn:Disconnect() end)
-		viewCheckConn = nil
-	end
+	if viewConn then pcall(function() viewConn:Disconnect() end); viewConn = nil end
+	if viewCheckConn then pcall(function() viewCheckConn:Disconnect() end); viewCheckConn = nil end
 	viewTarget = nil
 	RestoreCamera()
 end
@@ -10321,14 +10423,11 @@ local function startAutoViewForTarget(plr)
 		applyViewSubject(plr)
 		return
 	end
-
 	stopView()
 	if not activeRunning or stopRequested then return end
-
 	viewActive = true
 	viewTarget = plr
 	applyViewSubject(plr)
-
 	viewCheckConn = RunService.Heartbeat:Connect(function()
 		if not activeRunning or stopRequested or not viewActive or not viewTarget then
 			stopView()
@@ -10340,7 +10439,6 @@ local function startAutoViewForTarget(plr)
 		end
 		applyViewSubject(viewTarget)
 	end)
-
 	viewConn = plr.CharacterAdded:Connect(function()
 		task.wait(0.2)
 		if activeRunning and not stopRequested and viewActive and viewTarget == plr then
@@ -10367,24 +10465,16 @@ local function notifyTargetLeftOrKicked(nickValue)
 	notifyMsg("ForceKick", "It worked. fkick " .. finalNick, 4.5)
 end
 
--- ==========================================
--- BUSCA PELO INÍCIO DO NOME
--- ==========================================
 local function findPlayerByPrefix(rawInput)
 	local query = tostring(rawInput or ""):match("^%s*(.-)%s*$")
-	if query == "" then
-		return nil, "Digite o início do nome"
-	end
-
+	if query == "" then return nil, "Digite o início do nome" end
 	local norm = query:lower():gsub("%s+", "")
 	local exact = {}
 	local prefix = {}
-
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LocalPlayer then
 			local uname = plr.Name:lower()
 			local dname = (plr.DisplayName or ""):lower():gsub("%s+", "")
-
 			if uname == norm or dname == norm then
 				table.insert(exact, plr)
 			elseif uname:sub(1, #norm) == norm or dname:sub(1, #norm) == norm then
@@ -10392,53 +10482,34 @@ local function findPlayerByPrefix(rawInput)
 			end
 		end
 	end
-
 	local list = #exact > 0 and exact or prefix
-	if #list == 0 then
-		return nil, 'Jogador "' .. query .. '" não encontrado'
-	end
-
-	table.sort(list, function(a, b)
-		return #a.Name < #b.Name
-	end)
-
+	if #list == 0 then return nil, 'Jogador "' .. query .. '" não encontrado' end
+	table.sort(list, function(a, b) return #a.Name < #b.Name end)
 	return list[1]
 end
 
--- ==========================================
--- EVENTOS (MessageReceived)
--- ==========================================
 local function parseKickedName(msg)
 	local spacePos = msg:find(" ")
-	if spacePos then
-		return msg:sub(1, spacePos - 1)
-	end
+	if spacePos then return msg:sub(1, spacePos - 1) end
 	return msg
 end
 
 local function disconnectKickEventListener()
-	if msgEventConn then
-		pcall(function() msgEventConn:Disconnect() end)
-		msgEventConn = nil
-	end
+	if msgEventConn then pcall(function() msgEventConn:Disconnect() end); msgEventConn = nil end
 end
 
 local function setupKickEventListener()
 	disconnectKickEventListener()
-
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local messageReceived = remotes and remotes:FindFirstChild("MessageReceived")
 	if not messageReceived then return end
-
 	msgEventConn = messageReceived.OnClientEvent:Connect(function(msg)
 		if not activeRunning or stopRequested then return end
 		if type(msg) ~= "string" then return end
 		if not msg:find("kicked") then return end
 		if not targetName then return end
-
 		local kickedName = parseKickedName(msg)
 		if kickedName == "" then return end
-
 		local currentPlr = Players:FindFirstChild(targetName)
 		if currentPlr then
 			if kickedName == currentPlr.Name or kickedName == currentPlr.DisplayName then
@@ -10453,43 +10524,25 @@ local function setupKickEventListener()
 end
 
 local function disconnectRespawnHandler()
-	if respawnConn then
-		pcall(function() respawnConn:Disconnect() end)
-		respawnConn = nil
-	end
-	if localDiedConn then
-		pcall(function() localDiedConn:Disconnect() end)
-		localDiedConn = nil
-	end
+	if respawnConn then pcall(function() respawnConn:Disconnect() end); respawnConn = nil end
+	if localDiedConn then pcall(function() localDiedConn:Disconnect() end); localDiedConn = nil end
 end
 
 local function stopCarPool()
-	if carPoolConn then
-		pcall(function() carPoolConn:Disconnect() end)
-		carPoolConn = nil
-	end
+	if carPoolConn then pcall(function() carPoolConn:Disconnect() end); carPoolConn = nil end
 	carPool = {}
 end
 
 local function stopVelocityPull()
-	if velocityPullConn then
-		pcall(function() velocityPullConn:Disconnect() end)
-		velocityPullConn = nil
-	end
+	if velocityPullConn then pcall(function() velocityPullConn:Disconnect() end); velocityPullConn = nil end
 	stopCarPool()
 end
 
 local function stopEventTeleportLoop()
-	if eventTeleportConn then
-		pcall(function() eventTeleportConn:Disconnect() end)
-		eventTeleportConn = nil
-	end
+	if eventTeleportConn then pcall(function() eventTeleportConn:Disconnect() end); eventTeleportConn = nil end
 	lastOscEndpoint = nil
 end
 
--- ==========================================
--- AUXILIARES DE PERSONAGEM, REDE E CARRO
--- ==========================================
 local function getHRP()
 	local ch = LocalPlayer.Character
 	if not ch then return nil end
@@ -10497,12 +10550,8 @@ local function getHRP()
 end
 
 local function isCarMissing(cars)
-	if not cars or not cars.Parent then
-		return true
-	end
-	if cars:FindFirstChild("Squad") then
-		return false
-	end
+	if not cars or not cars.Parent then return true end
+	if cars:FindFirstChild("Squad") then return false end
 	return true
 end
 
@@ -10510,16 +10559,11 @@ local function getTargetCar(plr)
 	local char = plr and plr.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local seat = hum and hum.SeatPart
-
-	if not seat or not seat:IsA("VehicleSeat") then
-		return nil, nil
-	end
-
+	if not seat or not seat:IsA("VehicleSeat") then return nil, nil end
 	local model = seat:FindFirstAncestorOfClass("Model")
 	while model and model.Parent and model.Parent:IsA("Model") and model.Parent ~= workspace do
 		model = model.Parent
 	end
-
 	return model, seat
 end
 
@@ -10547,7 +10591,6 @@ local function resolveCarSpawner(buttons, index)
 		return holder and holder:FindFirstChild("Car Spawner")
 	end)
 	if ok and sp then return sp end
-
 	for _, desc in ipairs(buttons:GetDescendants()) do
 		if desc.Name == "Car Spawner" and desc:IsA("BasePart") then
 			return desc
@@ -10560,46 +10603,35 @@ local function getTargetMoveOffset(targetRoot)
 	local vel = targetRoot.AssemblyLinearVelocity
 	local flatVel = Vector3.new(vel.X, 0, vel.Z)
 	local speed = flatVel.Magnitude
-	if speed < 0.25 then
-		return Vector3.zero
-	end
+	if speed < 0.25 then return Vector3.zero end
 	local ratio = math.clamp(speed / FK_MOVE_SPEED_REF, 0, 1)
 	local leadDist = ratio * FK_MOVE_LEAD_MAX
 	return flatVel.Unit * leadDist
 end
 
--- ==========================================
--- SISTEMA DE EVENTOS E TELEPORTE (MODELO DO CAR FLING)
--- ==========================================
 local function startEventTeleportLoop(interactEvent, spawnerA, spawnerB, plr)
 	stopEventTeleportLoop()
 	oscStart = os.clock()
 	lastOscEndpoint = nil
-
 	eventTeleportConn = RunService.Heartbeat:Connect(function()
 		if not activeRunning or stopRequested then return end
-
 		local livePlr = plr or (targetName and Players:FindFirstChild(targetName))
 		if not livePlr or livePlr.Parent ~= Players then return end
 		if getTargetCar(livePlr) then return end
-
 		local hrp = getHRP()
 		local tChar = livePlr.Character
 		local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
 		if not hrp or not tRoot then return end
-
 		local elapsed = os.clock() - oscStart
 		local phase = (elapsed % OSC_PERIOD) / OSC_PERIOD
 		local tri = phase < 0.5 and (phase * 2) or (2 - phase * 2)
 		local smoothT = (1 - math.cos(tri * math.pi)) * 0.5
 		local pos = FLING_POS_A:Lerp(FLING_POS_B, smoothT)
-
 		pcall(function()
 			hrp.CFrame = CFrame.new(pos)
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			hrp.AssemblyAngularVelocity = Vector3.zero
 		end)
-
 		local endpoint = tri < 0.05 and "A" or (tri > 0.95 and "B" or nil)
 		if endpoint and endpoint ~= lastOscEndpoint then
 			lastOscEndpoint = endpoint
@@ -10613,22 +10645,13 @@ local function startEventTeleportLoop(interactEvent, spawnerA, spawnerB, plr)
 	end)
 end
 
--- ==========================================
--- AÇÃO DO FORCEKICK QUANDO O JOGADOR SENTAR
--- ==========================================
 local function performForceKickActionWhenSeated(target, car, driverSeat)
 	local myChar = LocalPlayer.Character
 	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-	if not (myChar and myHum and myRoot) or myHum.Health <= 0 then
-		return false
-	end
-
+	if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
 	local passengerSeat = findPassengerSeat(car, driverSeat)
-	if not passengerSeat then
-		return false
-	end
-
+	if not passengerSeat then return false end
 	local t0 = os.clock()
 	while activeRunning
 		and not stopRequested
@@ -10643,11 +10666,7 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 		end)
 		task.wait()
 	end
-
-	if not activeRunning or stopRequested or myHum.SeatPart ~= passengerSeat then
-		return false
-	end
-
+	if not activeRunning or stopRequested or myHum.SeatPart ~= passengerSeat then return false end
 	local track = nil
 	pcall(function()
 		local anim = Instance.new("Animation")
@@ -10656,21 +10675,15 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 		track.Looped = true
 		track:Play()
 	end)
-
 	task.wait(FK_ANIM_TIME)
-
 	pcall(function()
 		if track then track:Stop() end
 		myHum.Health = 0
 		myChar:BreakJoints()
 	end)
-
 	return true
 end
 
--- ==========================================
--- MOTOR COPIADO DO CAR FLING (OFFSET + LEAD DIREICIONAL ATÉ 1 STUD)
--- ==========================================
 local function cfApplyExploit(seat, targetRoot)
 	if not seat or not seat.Parent or not targetRoot or not targetRoot.Parent then return end
 	pcall(function()
@@ -10679,20 +10692,14 @@ local function cfApplyExploit(seat, targetRoot)
 		seat.AssemblyAngularVelocity = Vector3.zero
 		seat.AssemblyLinearVelocity = FK_FORCE
 		seat.CFrame = dest
-
 		local carModel = seat.Parent and seat.Parent.Parent
 		if carModel and carModel:IsA("Model") then
 			local body = carModel:FindFirstChild("Body")
 			local root = (body and body:FindFirstChild("VehicleSeat")) or carModel.PrimaryPart
-			if root and root ~= seat then
-				root.CFrame = dest
-			end
+			if root and root ~= seat then root.CFrame = dest end
 			local wheels = carModel:FindFirstChild("Wheels")
-			if wheels then
-				wheels:Destroy()
-			end
+			if wheels then wheels:Destroy() end
 		end
-
 		pcall(sethiddenproperty, seat, "PhysicsRepRootPart", targetRoot)
 		if InstanceHandle and InstanceHandle.new then
 			pcall(sethiddenproperty, seat, "PhysicsRepRootRef", InstanceHandle.new(targetRoot))
@@ -10703,18 +10710,15 @@ end
 local function attachCarToPool(cars, initialModel)
 	stopCarPool()
 	local now = os.clock()
-
 	if initialModel and initialModel:IsA("Model") then
 		table.insert(carPool, { model = initialModel, born = now })
 	end
-
 	if cars and cars.Parent then
 		for _, child in ipairs(cars:GetChildren()) do
 			if child:IsA("Model") and child ~= initialModel then
 				table.insert(carPool, { model = child, born = now })
 			end
 		end
-
 		carPoolConn = cars.ChildAdded:Connect(function(child)
 			if activeRunning and not stopRequested and child:IsA("Model") then
 				table.insert(carPool, { model = child, born = os.clock() })
@@ -10726,17 +10730,13 @@ end
 local function startVelocityPullLoop(cars, carModel, seat, parts, plr)
 	stopVelocityPull()
 	attachCarToPool(cars, carModel)
-
 	velocityPullConn = RunService.Heartbeat:Connect(function()
 		if not activeRunning or stopRequested then return end
-
 		local livePlr = plr or (targetName and Players:FindFirstChild(targetName))
 		if not livePlr or livePlr.Parent ~= Players then return end
-
 		local freshChar = livePlr.Character
 		local freshRoot = freshChar and freshChar:FindFirstChild("HumanoidRootPart")
 		if not freshRoot or not freshRoot.Parent then return end
-
 		for i = #carPool, 1, -1 do
 			local entry = carPool[i]
 			local model = entry.model
@@ -10756,7 +10756,6 @@ local function startVelocityPullLoop(cars, carModel, seat, parts, plr)
 				end
 			end
 		end
-
 		while #carPool > MAX_CARS do
 			local oldest = table.remove(carPool, 1)
 			if oldest and oldest.model and oldest.model.Parent then
@@ -10766,55 +10765,41 @@ local function startVelocityPullLoop(cars, carModel, seat, parts, plr)
 	end)
 end
 
--- ==========================================
--- PARAR / DESATIVAR
--- ==========================================
 local function stopAll(silent)
 	stopRequested = true
 	activeRunning = false
-
 	stopView()
 	stopVelocityPull()
 	stopEventTeleportLoop()
 	disconnectRespawnHandler()
 	disconnectKickEventListener()
-
 	if mainTaskThread and coroutine.running() ~= mainTaskThread then
 		pcall(task.cancel, mainTaskThread)
 	end
 	mainTaskThread = nil
-
 	targetPlayer = nil
 	targetName = nil
 	targetDisplay = nil
 	pendingKicked = nil
 	targetDeathNotified = false
 	workedNotified = false
-
-	if not silent then
-		notifyMsg("ForceKick", "Desativado", 3)
-	end
+	if not silent then notifyMsg("ForceKick", "Desativado", 3) end
 end
 
 local function bindLocalDeathStop()
-	if localDiedConn then
-		pcall(function() localDiedConn:Disconnect() end)
-		localDiedConn = nil
-	end
+	if localDiedConn then pcall(function() localDiedConn:Disconnect() end); localDiedConn = nil end
 	local myChar = LocalPlayer.Character
 	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
 	if myHum then
 		localDiedConn = myHum.Died:Connect(function()
 			if activeRunning or viewActive then
 				stopAll(false)
+				_restoreAntiKickAfterAction()
 			end
 		end)
 	end
 end
 
--- ==========================================
--- LOOP PRINCIPAL (TOGGLE LOOP SEM TEMPO — NÃO PARA ATÉ DESATIVAR/SAIR)
--- ==========================================
 local function runForceKickCycle(initialPlayer)
 	activeRunning = true
 	stopRequested = false
@@ -10824,29 +10809,21 @@ local function runForceKickCycle(initialPlayer)
 	pendingKicked = nil
 	targetDeathNotified = false
 	workedNotified = false
-
 	setupKickEventListener()
 	startAutoViewForTarget(initialPlayer)
-
 	local startRoot = getHRP()
-	if startRoot then
-		originalCF = startRoot.CFrame
-	end
-
+	if startRoot then originalCF = startRoot.CFrame end
 	bindLocalDeathStop()
 	disconnectRespawnHandler()
 	respawnConn = LocalPlayer.CharacterAdded:Connect(function()
 		if activeRunning and not stopRequested then
 			task.wait(0.35)
 			local livePlr = targetName and Players:FindFirstChild(targetName)
-			if livePlr then
-				startAutoViewForTarget(livePlr)
-			end
+			if livePlr then startAutoViewForTarget(livePlr) end
 		else
 			RestoreCamera()
 		end
 	end)
-
 	notifyMsg("ForceKick", "Alvo: " .. targetDisplay, 3.5)
 
 	while activeRunning and not stopRequested do
@@ -10855,23 +10832,16 @@ local function runForceKickCycle(initialPlayer)
 			task.wait(0.25)
 			continue
 		end
-
 		local currentTarget = Players:FindFirstChild(targetName)
-
 		if not currentTarget then
 			local tWait = os.clock()
-			while os.clock() - tWait < KICK_WAIT and not pendingKicked do
-				task.wait(0.05)
-			end
-
+			while os.clock() - tWait < KICK_WAIT and not pendingKicked do task.wait(0.05) end
 			notifyTargetLeftOrKicked(pendingKicked or targetName or "")
 			stopAll(true)
 			return
 		end
-
 		targetPlayer = currentTarget
 		startAutoViewForTarget(currentTarget)
-
 		local tChar = currentTarget.Character
 		local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
 		if tHum and tHum.Health <= 0 then
@@ -10882,14 +10852,12 @@ local function runForceKickCycle(initialPlayer)
 		else
 			targetDeathNotified = false
 		end
-
 		local cars = workspace:FindFirstChild("CarContainer")
 		if not cars then
 			notifyMsg("ForceKick", "CarContainer não encontrado", 4)
 			stopAll(true)
 			return
 		end
-
 		if LocalPlayer.Team and LocalPlayer.Team.Name == "Criminals" then
 			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 			local teamEvent = remotes and remotes:FindFirstChild("RequestTeamChange")
@@ -10899,12 +10867,8 @@ local function runForceKickCycle(initialPlayer)
 				end)
 			end
 		end
-
 		repeat
-			if stopRequested or not activeRunning then
-				stopAll(true)
-				return
-			end
+			if stopRequested or not activeRunning then stopAll(true); return end
 			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 			local teamEvent = remotes and remotes:FindFirstChild("RequestTeamChange")
 			if teamEvent then
@@ -10916,25 +10880,13 @@ local function runForceKickCycle(initialPlayer)
 			end
 			task.wait(0.1)
 		until stopRequested or not activeRunning or not LocalPlayer.Team or LocalPlayer.Team.Name == "Inmates" or LocalPlayer.Team.Name == "Guards"
-
-		if stopRequested or not activeRunning then
-			stopAll(true)
-			return
-		end
-
+		if stopRequested or not activeRunning then stopAll(true); return end
 		local blacklisted = {}
 		for _, v in ipairs(cars:GetChildren()) do
-			if v.Name == "Squad" then
-				blacklisted[v] = true
-			end
+			if v.Name == "Squad" then blacklisted[v] = true end
 		end
-
 		local hp = getHRP()
-		if not hp then
-			task.wait(0.1)
-			continue
-		end
-
+		if not hp then task.wait(0.1); continue end
 		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 		local interactEvent = remotes and remotes:FindFirstChild("InteractWithItem")
 		local buttons = workspace:FindFirstChild("Prison_ITEMS")
@@ -10944,7 +10896,6 @@ local function runForceKickCycle(initialPlayer)
 			stopAll(true)
 			return
 		end
-
 		local spawner4 = resolveCarSpawner(buttons, BUTTON_INDEX_A)
 		local spawner5 = resolveCarSpawner(buttons, BUTTON_INDEX_B)
 		if not spawner4 then
@@ -10952,48 +10903,27 @@ local function runForceKickCycle(initialPlayer)
 			stopAll(true)
 			return
 		end
-
 		startEventTeleportLoop(interactEvent, spawner4, spawner5, currentTarget)
-
 		hp.CFrame = spawner4.CFrame
-
 		local spawnedOk = pcall(function()
 			repeat
 				if stopRequested or not activeRunning then return end
 				interactEvent:InvokeServer(spawner4)
-				if spawner5 then
-					pcall(function() interactEvent:InvokeServer(spawner5) end)
-				end
-
+				if spawner5 then pcall(function() interactEvent:InvokeServer(spawner5) end) end
 				local tw1 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = spawner4.CFrame})
-				tw1:Play()
-				tw1.Completed:Wait()
-
+				tw1:Play(); tw1.Completed:Wait()
 				local tw2 = TweenService:Create(hp, TweenInfo.new(0.45), {CFrame = CFrame.new(FK_SPAWN_POS)})
-				tw2:Play()
-				tw2.Completed:Wait()
+				tw2:Play(); tw2.Completed:Wait()
 			until stopRequested or not activeRunning or (function()
 				for _, v in ipairs(cars:GetChildren()) do
-					if v.Name == "Squad" and not blacklisted[v] then
-						return true
-					end
+					if v.Name == "Squad" and not blacklisted[v] then return true end
 				end
 				return false
 			end)()
 		end)
-
 		stopEventTeleportLoop()
-
-		if stopRequested or not activeRunning then
-			stopAll(true)
-			return
-		end
-
-		if not spawnedOk then
-			task.wait(0.1)
-			continue
-		end
-
+		if stopRequested or not activeRunning then stopAll(true); return end
+		if not spawnedOk then task.wait(0.1); continue end
 		local carModel = nil
 		for _, v in ipairs(cars:GetChildren()) do
 			if v.Name == "Squad" and not blacklisted[v] then
@@ -11001,73 +10931,42 @@ local function runForceKickCycle(initialPlayer)
 				break
 			end
 		end
-
-		if not carModel or isCarMissing(cars) then
-			task.wait(0.05)
-			continue
-		end
-
+		if not carModel or isCarMissing(cars) then task.wait(0.05); continue end
 		local body = carModel:FindFirstChild("Body")
 		local seat = body and body:FindFirstChild("VehicleSeat")
-		if not body or not seat then
-			task.wait(0.05)
-			continue
-		end
-
+		if not body or not seat then task.wait(0.05); continue end
 		local parts = {}
 		for _, v in ipairs(body:GetDescendants()) do
-			if v:IsA("BasePart") then
-				table.insert(parts, v)
-			end
+			if v:IsA("BasePart") then table.insert(parts, v) end
 		end
-
-		if #parts == 0 then
-			task.wait(0.05)
-			continue
-		end
-
+		if #parts == 0 then task.wait(0.05); continue end
 		startVelocityPullLoop(cars, carModel, seat, parts, currentTarget)
-
 		local seatedActionDone = false
 		while activeRunning and not stopRequested do
 			local livePlr = Players:FindFirstChild(targetName)
-			if not livePlr then
-				break
-			end
-
+			if not livePlr then break end
 			local seatedCar, driverSeat = getTargetCar(livePlr)
 			if seatedCar and driverSeat then
 				stopEventTeleportLoop()
 				seatedActionDone = performForceKickActionWhenSeated(livePlr, seatedCar, driverSeat)
 				break
 			end
-
-			if isCarMissing(cars) or not seat.Parent then
-				break
-			end
-
+			if isCarMissing(cars) or not seat.Parent then break end
 			task.wait(0.02)
 		end
-
 		stopVelocityPull()
 		stopEventTeleportLoop()
-
 		if seatedActionDone and activeRunning and not stopRequested then
 			local oldChar = LocalPlayer.Character
 			repeat
 				task.wait(0.03)
 			until not activeRunning or stopRequested or LocalPlayer.Character ~= oldChar
 		end
-
 		task.wait(0.03)
 	end
-
 	stopAll(true)
 end
 
--- ==========================================
--- COMANDOS GLOBAIS E TOGGLE NA ABA ADMIN
--- ==========================================
 local function startForArg(arg)
 	local found, err = findPlayerByPrefix(arg)
 	if not found then
@@ -11075,35 +10974,32 @@ local function startForArg(arg)
 		return
 	end
 	stopAll(true)
+	_disableAntiKickForAction()
 	local threadRef = nil
 	threadRef = task.spawn(function()
 		local ok, runErr = pcall(runForceKickCycle, found)
 		if not ok then
 			warn("[ForceKick] " .. tostring(runErr))
-			if mainTaskThread == threadRef then
-				stopAll(true)
-			end
+			if mainTaskThread == threadRef then stopAll(true) end
 		end
+		_restoreAntiKickAfterAction()
 	end)
 	mainTaskThread = threadRef
 end
 
-getgenv().fkick = function(arg)
-	startForArg(arg)
-end
-
+getgenv().fkick = function(arg) startForArg(arg) end
 getgenv().unforcekick = function()
 	stopAll(false)
+	_restoreAntiKickAfterAction()
 end
 
 if not playerRemovingConn then
 	playerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
-		if viewActive and plr == viewTarget then
-			stopView()
-		end
+		if viewActive and plr == viewTarget then stopView() end
 		if activeRunning and targetName and plr.Name == targetName then
 			notifyTargetLeftOrKicked(pendingKicked or targetName or plr.Name)
 			stopAll(true)
+			_restoreAntiKickAfterAction()
 		end
 	end)
 end
@@ -11111,7 +11007,6 @@ end
 pcall(function()
 	local adminTab = AdminTab or rawget(_G, "AdminTab") or rawget(_G, "adminTab")
 	if not adminTab then return end
-
 	if adminTab.CreateToggle then
 		pcall(function()
 			adminTab:CreateToggle({
@@ -11129,6 +11024,7 @@ pcall(function()
 						startForArg(usernameMatch or tostring(sel))
 					else
 						stopAll(false)
+						_restoreAntiKickAfterAction()
 					end
 				end,
 			})
@@ -11138,9 +11034,7 @@ pcall(function()
 			Title = "ForceKick",
 			Callback = function()
 				local sel = rawget(_G, "SwatAdminSelectedTarget") or selectedTargetName
-				if type(sel) == "table" then
-					sel = sel[1]
-				end
+				if type(sel) == "table" then sel = sel[1] end
 				if not sel or tostring(sel) == "" then
 					notifyMsg("ForceKick", "Selecione um jogador primeiro", 3)
 					return
