@@ -5433,6 +5433,273 @@ pcall(function()
 			end)
 		end
 	end)
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+
+task.spawn(function()
+    if game.GameId == 73885730 then
+        local cars = workspace:WaitForChild("CarContainer", 10)
+        if not cars then return end
+        local to_revert = {}
+        local function handle_descendant(descendant)
+            if descendant:IsA("BasePart") and not to_revert[descendant] then 
+                local is_seat = descendant:IsA("Seat") or descendant:IsA("VehicleSeat")
+                if (descendant.CanCollide or is_seat) then
+                    to_revert[descendant] = true
+                    descendant.CanCollide = false
+                    if is_seat then
+                        descendant.Disabled = true
+                    end
+                end
+            end
+        end
+        for _, car in cars:GetDescendants() do
+            handle_descendant(car)
+        end
+        cars.DescendantAdded:Connect(handle_descendant)
+        cars.DescendantRemoving:Connect(function(descendant)
+            to_revert[descendant] = nil
+        end)
+    end
+end)
+
+local MOK_PRESENCE_FILE = "mok_presence.json"
+local mokUsers = {}
+
+local function isMokUser(plr)
+    local uid = plr and plr.UserId
+    local info = uid and mokUsers[uid]
+    if not info then return nil end
+    if (os.time() - (info.ts or 0)) > 20 then
+        mokUsers[uid] = nil
+        return nil
+    end
+    return info
+end
+
+local function writeMokPresence()
+    if type(isfile) ~= "function" or type(readfile) ~= "function" or type(writefile) ~= "function" then
+        return
+    end
+    local data = {}
+    local okExists, exists = pcall(isfile, MOK_PRESENCE_FILE)
+    if okExists and exists then
+        local okRead, raw = pcall(readfile, MOK_PRESENCE_FILE)
+        if okRead and type(raw) == "string" and raw ~= "" then
+            local okDec, parsed = pcall(HttpService.JSONDecode, HttpService, raw)
+            if okDec and type(parsed) == "table" then
+                data = parsed
+            end
+        end
+    end
+    local now = os.time()
+    for k, v in pairs(data) do
+        if type(v) ~= "table" or (now - (tonumber(v.ts) or 0)) > 20 then
+            data[k] = nil
+        end
+    end
+    if player then
+        data[tostring(player.UserId)] = {
+            ts = now,
+            antiKick = _G.loop == true,
+        }
+    end
+    for k, v in pairs(data) do
+        local uid = tonumber(k)
+        if uid and type(v) == "table" then
+            mokUsers[uid] = { ts = tonumber(v.ts) or now, antiKick = v.antiKick == true }
+        end
+    end
+    local okEnc, encoded = pcall(HttpService.JSONEncode, HttpService, data)
+    if okEnc and type(encoded) == "string" then
+        pcall(writefile, MOK_PRESENCE_FILE, encoded)
+    end
+end
+
+do
+    local mokAlive = true
+    local mokThread = task.spawn(function()
+        while mokAlive do
+            writeMokPresence()
+            task.wait(4)
+        end
+    end)
+end
+
+local function setAntiKick(val)
+    _G.loop = val
+    writeMokPresence()
+    
+    if val then
+        task.spawn(function()
+            while _G.loop do
+                setsimulationradius(0)
+                task.wait()
+            end
+        end)
+    end
+end
+
+local autoRejoinEnabled = false
+
+local arSavedPlaceId = game.PlaceId
+local arSavedJobId = game.JobId
+local arTriggered = false
+local arAttempts = 0
+local arInitFailedCount = 0
+local arThread = nil
+local arPollThread = nil
+local arPromptThread = nil
+local arConns = {}
+
+local function arClearConns()
+    for _, c in ipairs(arConns) do pcall(function() c:Disconnect() end) end
+    table.clear(arConns)
+end
+
+local function arCaptureServerIds()
+    local pid = game.PlaceId
+    if pid and pid ~= 0 then arSavedPlaceId = pid end
+    local jid = game.JobId
+    if type(jid) == "string" and jid ~= "" then arSavedJobId = jid end
+end
+
+local function arIsNormalLeaveMsg(msg)
+    if type(msg) ~= "string" then return false end
+    local l = string.lower(msg)
+    return l:find("disconnectclientinitiated", 1, true) ~= nil
+        or l:find("clientinitiated", 1, true) ~= nil
+end
+
+local function arTriggerRejoin()
+    if not autoRejoinEnabled or arTriggered then return end
+    arCaptureServerIds()
+    arTriggered = true
+    arAttempts = 0
+    arInitFailedCount = 0
+    if arThread then pcall(task.cancel, arThread); arThread = nil end
+    arThread = task.spawn(function()
+        while autoRejoinEnabled and arTriggered do
+            arAttempts += 1
+            local lp = Players.LocalPlayer
+            local ok = false
+            if lp and arSavedPlaceId and arSavedPlaceId ~= 0 then
+                if type(arSavedJobId) == "string" and arSavedJobId ~= "" and arAttempts <= 2 and arInitFailedCount < 2 then
+                    ok = pcall(TeleportService.TeleportToPlaceInstance, TeleportService, arSavedPlaceId, arSavedJobId, lp)
+                else
+                    ok = pcall(TeleportService.Teleport, TeleportService, arSavedPlaceId, lp)
+                end
+            end
+            task.wait(2.5)
+        end
+    end)
+end
+
+local function arInspectErrorState()
+    if not autoRejoinEnabled or arTriggered then return end
+    local okMsg, msg = pcall(function() return GuiService:GetErrorMessage() end)
+    if okMsg and type(msg) == "string" and msg ~= "" then
+        if arIsNormalLeaveMsg(msg) then return end
+        arTriggerRejoin()
+        return
+    end
+    local okCode, code = pcall(function() return GuiService:GetErrorCode() end)
+    if okCode and code and code ~= Enum.ConnectionError.OK then
+        local codeStr = tostring(code)
+        if string.lower(codeStr):find("disconnectlua", 1, true) then return end
+        arTriggerRejoin()
+        return
+    end
+    local okPrompt, hasPrompt = pcall(function()
+        local rpg = CoreGui:FindFirstChild("RobloxPromptGui")
+        local overlay = rpg and rpg:FindFirstChild("promptOverlay")
+        local ep = overlay and overlay:FindFirstChild("ErrorPrompt")
+        return ep ~= nil and (not ep:IsA("GuiObject") or ep.Visible)
+    end)
+    if okPrompt and hasPrompt then
+        arTriggerRejoin()
+    end
+end
+
+local function stopAutoRejoin()
+    arTriggered = false
+    arAttempts = 0
+    arInitFailedCount = 0
+    if arThread then pcall(task.cancel, arThread); arThread = nil end
+    if arPollThread then pcall(task.cancel, arPollThread); arPollThread = nil end
+    if arPromptThread then pcall(task.cancel, arPromptThread); arPromptThread = nil end
+    arClearConns()
+end
+
+local function startAutoRejoin()
+    stopAutoRejoin()
+    if not autoRejoinEnabled then return end
+    arCaptureServerIds()
+    table.insert(arConns, GuiService.ErrorMessageChanged:Connect(function()
+        local okMsg, msg = pcall(function() return GuiService:GetErrorMessage() end)
+        if okMsg and type(msg) == "string" and msg ~= "" and not arIsNormalLeaveMsg(msg) then
+            arTriggerRejoin()
+        end
+    end))
+    table.insert(arConns, TeleportService.TeleportInitFailed:Connect(function()
+        if autoRejoinEnabled then
+            arInitFailedCount += 1
+        end
+    end))
+    arPromptThread = task.spawn(function()
+        local okOv, overlay = pcall(function()
+            local rpg = CoreGui:WaitForChild("RobloxPromptGui", 10)
+            return rpg and rpg:WaitForChild("promptOverlay", 10)
+        end)
+        if okOv and overlay and autoRejoinEnabled then
+            table.insert(arConns, overlay.ChildAdded:Connect(function(child)
+                if child and child.Name == "ErrorPrompt" then
+                    arTriggerRejoin()
+                end
+            end))
+            arInspectErrorState()
+        end
+    end)
+    arPollThread = task.spawn(function()
+        while autoRejoinEnabled do
+            if not arTriggered then
+                arCaptureServerIds()
+            end
+            arInspectErrorState()
+            task.wait(0.4)
+        end
+    end)
+end
+
+local function setAutoRejoin(val)
+    autoRejoinEnabled = val
+    if val then
+        startAutoRejoin()
+    else
+        stopAutoRejoin()
+    end
+end
+
+local antiTab = AntiTab or rawget(_G, "AntiTab") or rawget(_G, "antiTab") or (type(Tabs) == "table" and Tabs.Anti)
+if antiTab and type(antiTab.CreateToggle) == "function" then
+    antiTab:CreateToggle({
+        Title = "Anti Kick V2 + anti Fling v2",
+        Default = false,
+        Callback = function(state)
+            local active = state == true
+            setAntiKick(active)
+            setAutoRejoin(active)
+        end,
+    })
+end
+
+setAntiKick(false)
+setAutoRejoin(false)
 
 	-- ================= ANTI HACK =================
 	pcall(function()
@@ -5768,599 +6035,321 @@ pcall(function()
 			end
 		end)
 	end)
+-- ================= ANTI LOOP =================
+pcall(function()
+	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local RunService = game:GetService("RunService")
+	local StarterGui = game:GetService("StarterGui")
 
-	-- ================= ANTI LOOP =================
-	pcall(function()
-		local Players = game:GetService("Players")
-		local ReplicatedStorage = game:GetService("ReplicatedStorage")
-		local RunService = game:GetService("RunService")
-		local StarterGui = game:GetService("StarterGui")
+	local player = Players.LocalPlayer
 
-		local player = Players.LocalPlayer
-		local LocalPlayer = Players.LocalPlayer
+	local antiState = rawget(_G, "SwatAntiState") or {
+		AntiArrest = false,
+		AntiTaser = false,
+		AntiInvis = false,
+		AntiInvisTool = false,
+		AntiArrestEvent = false
+	}
+	_G.SwatAntiState = antiState
 
-		local antiState = rawget(_G, "SwatAntiState") or {
-			AntiArrest = false,
-			AntiFling = false,
-			AntiTaser = false,
-			AntiKickCar = false,
-			AntiInvis = false,
-			AntiInvisTool = false,
-			AntiArrestEvent = false
-		}
-		_G.SwatAntiState = antiState
+	local toolStateBackup = {}
+	local disabledTaserConnections = {}
+	local taserHookInstalled = false
+	local arrestHookInstalled = false
 
-		local lastAutoResetTick = 0
-		local lastVehicleScanTick = 0
-		local carSavedCollide = {}
-		local toolStateBackup = {}
-		local carDescConn = nil
-		local disabledTaserConnections = {}
-		local taserHookInstalled = false
-		local arrestHookInstalled = false
+	local function getPlayerTasedEvent()
+		local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
+		return gunRemotes and gunRemotes:FindFirstChild("PlayerTased")
+	end
 
-		local function getPlayerTasedEvent()
-			local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
-			return gunRemotes and gunRemotes:FindFirstChild("PlayerTased")
-		end
-
-		local function setArrestEventBlocked(enabled)
-			if enabled and not arrestHookInstalled and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-				arrestHookInstalled = true
-				pcall(function()
-					local oldNamecall
-					oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-						local method = getnamecallmethod()
-						if antiState.AntiArrestEvent and typeof(self) == "Instance" and self.Name == "ArrestPlayer" then
-							if method == "FireServer" or method == "InvokeServer" then
-								return nil
-							end
-						end
-						return oldNamecall(self, ...)
-					end)
-				end)
-			end
-		end
-
-		local function setPlayerTasedBlocked(enabled)
-			local tasedEvent = getPlayerTasedEvent()
-			if tasedEvent and tasedEvent:IsA("RemoteEvent") and type(getconnections) == "function" then
-				local ok, conns = pcall(getconnections, tasedEvent.OnClientEvent)
-				if ok and type(conns) == "table" then
-					if enabled then
-						for _, conn in ipairs(conns) do
-							if conn.Enabled ~= false then
-								disabledTaserConnections[conn] = true
-								pcall(function()
-									conn:Disable()
-								end)
-							end
-						end
-					else
-						for conn in pairs(disabledTaserConnections) do
-							pcall(function()
-								conn:Enable()
-							end)
-							disabledTaserConnections[conn] = nil
-						end
-						for _, conn in ipairs(conns) do
-							pcall(function()
-								conn:Enable()
-							end)
-						end
-					end
-				end
-			end
-
-			if enabled and not taserHookInstalled and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-				taserHookInstalled = true
-				pcall(function()
-					local oldNamecall
-					oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-						local method = getnamecallmethod()
-						if antiState.AntiTaser and typeof(self) == "Instance" and self.Name == "PlayerTased" then
-							if method == "FireServer" or method == "InvokeServer" then
-								return nil
-							end
-						end
-						return oldNamecall(self, ...)
-					end)
-				end)
-			end
-		end
-
-		local function getRoot(char)
-			if not char then return nil end
-			return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
-		end
-
-		local function getUprightCFrame(pos, currentCF)
-			local _, yaw, _ = currentCF:ToEulerAnglesYXZ()
-			return CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
-		end
-
-		local function isPlayerCharacterPart(part, ignoreLocal)
-			if not part or not part:IsA("BasePart") then return false end
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if (not ignoreLocal or plr ~= player) and plr.Character and part:IsDescendantOf(plr.Character) then
-					return true
-				end
-			end
-			return false
-		end
-
-		local function isVehiclePart(part)
-			if not part or not part:IsA("BasePart") then return false end
-			if isPlayerCharacterPart(part, false) then return false end
-			if part:IsA("VehicleSeat") or part:IsA("Seat") then return true end
-
-			local model = part:FindFirstAncestorOfClass("Model")
-			if model and model ~= workspace then
-				if model:FindFirstChildWhichIsA("VehicleSeat", true) then
-					return true
-				end
-				local mName = string.lower(model.Name)
-				if string.find(mName, "car", 1, true)
-					or string.find(mName, "vehicle", 1, true)
-					or string.find(mName, "truck", 1, true)
-					or string.find(mName, "jeep", 1, true)
-					or string.find(mName, "van", 1, true)
-					or string.find(mName, "suv", 1, true)
-					or string.find(mName, "police", 1, true)
-					or string.find(mName, "swat", 1, true) then
-					return true
-				end
-			end
-			return false
-		end
-
-		local function registerVehiclePartForNoclip(part)
-			if not part or not part:IsA("BasePart") or isPlayerCharacterPart(part, false) then return end
-			if carSavedCollide[part] == nil then
-				carSavedCollide[part] = part.CanCollide
-			end
-			pcall(function()
-				part.CanCollide = false
-			end)
-		end
-
-		local function scanVehiclesForNoclip()
-			local containers = {
-				workspace:FindFirstChild("Vehicles"),
-				workspace:FindFirstChild("Cars"),
-				workspace:FindFirstChild("CarFolder")
-			}
-
-			for _, folder in ipairs(containers) do
-				if folder then
-					for _, desc in ipairs(folder:GetDescendants()) do
-						if desc:IsA("BasePart") and not isPlayerCharacterPart(desc, false) then
-							registerVehiclePartForNoclip(desc)
-						end
-					end
-				end
-			end
-
-			for _, child in ipairs(workspace:GetChildren()) do
-				if child:IsA("Model") and child ~= player.Character then
-					local isVehModel = child:FindFirstChildWhichIsA("VehicleSeat", true) ~= nil
-					if not isVehModel then
-						local mName = string.lower(child.Name)
-						isVehModel = string.find(mName, "car", 1, true) ~= nil
-							or string.find(mName, "vehicle", 1, true) ~= nil
-							or string.find(mName, "truck", 1, true) ~= nil
-							or string.find(mName, "jeep", 1, true) ~= nil
-							or string.find(mName, "van", 1, true) ~= nil
-							or string.find(mName, "suv", 1, true) ~= nil
-							or string.find(mName, "police", 1, true) ~= nil
-							or string.find(mName, "swat", 1, true) ~= nil
-					end
-					if isVehModel then
-						for _, desc in ipairs(child:GetDescendants()) do
-							if desc:IsA("BasePart") and not isPlayerCharacterPart(desc, false) then
-								registerVehiclePartForNoclip(desc)
-							end
-						end
-					end
-				end
-			end
-		end
-
-		local function restoreAllVehicleCollisions()
-			for part, savedCollide in pairs(carSavedCollide) do
-				if part and part.Parent then
-					pcall(function()
-						part.CanCollide = (savedCollide == true)
-					end)
-				end
-				carSavedCollide[part] = nil
-			end
-		end
-
-		local function applyVehicleNoclip(enabled)
-			if carDescConn then
-				pcall(function() carDescConn:Disconnect() end)
-				carDescConn = nil
-			end
-
-			if enabled then
-				scanVehiclesForNoclip()
-				carDescConn = workspace.DescendantAdded:Connect(function(desc)
-					if not antiState.AntiFling then return end
-					if isVehiclePart(desc) then
-						registerVehiclePartForNoclip(desc)
-					end
-				end)
-			else
-				restoreAllVehicleCollisions()
-			end
-		end
-
-		local function forceResetCharacter(char, hum)
-			local now = os.clock()
-			if (now - lastAutoResetTick) < 1.0 then return end
-			lastAutoResetTick = now
-
-			pcall(function()
-				if hum then
-					hum.Health = 0
-					hum:ChangeState(Enum.HumanoidStateType.Dead)
-				end
-				if char then
-					char:BreakJoints()
-				end
-			end)
-		end
-
-		local function keepBackpackVisible()
-			pcall(function()
-				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
-			end)
-		end
-
-		-- ================= ANTI INVIS TOOL =================
-		local function getAllPlayerTools()
-			local list = {}
-			local char = player.Character
-			local backpack = player:FindFirstChildOfClass("Backpack")
-
-			if char then
-				for _, child in ipairs(char:GetChildren()) do
-					if child:IsA("Tool") then
-						table.insert(list, child)
-					end
-				end
-			end
-
-			if backpack then
-				for _, item in ipairs(backpack:GetChildren()) do
-					if item:IsA("Tool") then
-						table.insert(list, item)
-					end
-				end
-			end
-
-			return list
-		end
-
-		local function backupSingleToolState(tool)
-			if not tool or toolStateBackup[tool] then return end
-
-			local partsMap = {}
-			for _, desc in ipairs(tool:GetDescendants()) do
-				if desc:IsA("BasePart") then
-					partsMap[desc] = {
-						Transparency = desc.Transparency,
-						LocalTransparencyModifier = desc.LocalTransparencyModifier
-					}
-				end
-			end
-
-			toolStateBackup[tool] = {
-				Enabled = tool.Enabled,
-				Grip = tool.Grip,
-				Parent = tool.Parent,
-				Parts = partsMap
-			}
-		end
-
-		local function backupAllToolsState()
-			for _, tool in ipairs(getAllPlayerTools()) do
-				backupSingleToolState(tool)
-			end
-		end
-
-		local function protectToolFromInvis(tool, backpack)
-			if not tool then return end
-			backupSingleToolState(tool)
-
-			pcall(function()
-				tool.Enabled = true
-				if (tool.Parent == nil or tool.Parent == workspace) and backpack then
-					tool.Parent = backpack
-				end
-			end)
-
-			local backup = toolStateBackup[tool]
-			if backup and backup.Parts then
-				for part, savedProps in pairs(backup.Parts) do
-					if part and part.Parent then
-						pcall(function()
-							if part.Transparency >= 0.9 then
-								part.Transparency = savedProps.Transparency
-							end
-							if part.LocalTransparencyModifier >= 0.9 then
-								part.LocalTransparencyModifier = savedProps.LocalTransparencyModifier
-							end
-						end)
-					end
-				end
-			end
-		end
-
-		local function restoreAllToolsState()
-			local char = player.Character
-			local backpack = player:FindFirstChildOfClass("Backpack")
-
-			for tool, backup in pairs(toolStateBackup) do
-				if tool and tool.Parent then
-					pcall(function()
-						tool.Enabled = backup.Enabled
-						tool.Grip = backup.Grip
-						for part, savedProps in pairs(backup.Parts) do
-							if part and part.Parent then
-								part.Transparency = savedProps.Transparency
-								part.LocalTransparencyModifier = savedProps.LocalTransparencyModifier
-							end
-						end
-						if backup.Parent and backup.Parent.Parent and (backup.Parent == char or backup.Parent == backpack) then
-							tool.Parent = backup.Parent
-						elseif backpack and tool.Parent == nil then
-							tool.Parent = backpack
-						end
-					end)
-				end
-				toolStateBackup[tool] = nil
-			end
-		end
-
-		local function checkAntiInvisTool()
-			if not antiState.AntiInvisTool then return end
-
-			pcall(function()
-				keepBackpackVisible()
-				local backpack = player:FindFirstChildOfClass("Backpack")
-				for _, tool in ipairs(getAllPlayerTools()) do
-					protectToolFromInvis(tool, backpack)
-				end
-
-				for tool in pairs(toolStateBackup) do
-					if not tool or not tool.Parent then
-						toolStateBackup[tool] = nil
-					end
-				end
-			end)
-		end
-
-		-- ================= ANTI TASER =================
-		local function checkAntiTaser()
-			if not antiState.AntiTaser then return end
-
-			setPlayerTasedBlocked(true)
-
-			pcall(function()
-				local myChar = player.Character
-				local myRoot = getRoot(myChar)
-				local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-				if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
-
-				local pitch, _, roll = myRoot.CFrame:ToEulerAnglesYXZ()
-				local isKnockedDown = myHum.PlatformStand
-					or (math.abs(roll) > 1.1)
-					or (math.abs(pitch) > 1.1)
-
-				if isKnockedDown then
-					myHum.PlatformStand = false
-					myHum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
-					myHum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
-					myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
-					myRoot.CFrame = getUprightCFrame(myRoot.Position, myRoot.CFrame)
-
-					local animator = myHum:FindFirstChildOfClass("Animator")
-					if animator then
-						for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-							if track.Priority == Enum.AnimationPriority.Action
-								or track.Priority == Enum.AnimationPriority.Action2
-								or track.Priority == Enum.AnimationPriority.Action3
-								or track.Priority == Enum.AnimationPriority.Action4 then
-								track:Stop(0)
-							end
-						end
-					end
-				end
-			end)
-		end
-
-		--- ================= ANTI ARREST (BLOQUEIO REAL NO CLIENTE) =================
-		local arrestHookInstalled = false
-		local arrestBlockedRemotes = {}
-		local arrestBlockedConnections = {}
-		local arrestRemoteAddedConn = nil
-
-		local function isArrestName(name)
-			if not name then return false end
-			local n = string.lower(name)
-			return string.find(n, "arrest", 1, true) ~= nil
-				or string.find(n, "handcuff", 1, true) ~= nil
-				or string.find(n, "cuff", 1, true) ~= nil
-				or string.find(n, "shackle", 1, true) ~= nil
-		end
-
-		local function blockRemoteOnClient(remote)
-			if not remote or not (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction")) then return end
-			if not isArrestName(remote.Name) then return end
-			if arrestBlockedRemotes[remote] then return end
-			arrestBlockedRemotes[remote] = true
-
-			-- 1) Bloqueia via getconnections: desabilita TODAS as conexões OnClientEvent
-			if type(getconnections) == "function" then
-				pcall(function()
-					local conns = getconnections(remote.OnClientEvent)
-					if conns then
-						for _, conn in ipairs(conns) do
-							pcall(function() conn:Disable() end)
-							arrestBlockedConnections[conn] = true
-						end
-					end
-				end)
-			end
-
-			-- 2) Hook no OnClientEvent: qualquer nova conexão é imediatamente desabilitada
-			pcall(function()
-				remote.OnClientEvent:Connect(function()
-					if not antiState.AntiArrest then return end
-					-- Se chegou aqui, o evento foi disparado; restaura o estado
-					local myChar = player.Character
-					local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-					local myRoot = myChar and getRoot(myChar)
-					if myHum and myRoot then
-						pcall(function()
-							myHum.PlatformStand = false
-							myHum.Sit = false
-							myHum.WalkSpeed = 16
-							myHum.JumpPower = 50
-							myHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
-							myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
-							myRoot.CFrame = getUprightCFrame(myRoot.Position, myRoot.CFrame)
-							if myHum.SeatPart then
-								myHum.SeatPart = nil
-							end
-						end)
-					end
-				end)
-			end)
-		end
-
-		local function scanAndBlockArrestRemotes()
-			for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-				if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and isArrestName(desc.Name) then
-					blockRemoteOnClient(desc)
-				end
-			end
-		end
-
-		local function installArrestEventHook()
-			if arrestHookInstalled then return end
+	local function setArrestEventBlocked(enabled)
+		if enabled and not arrestHookInstalled and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
 			arrestHookInstalled = true
-
-			-- Hook namecall: bloqueia FireServer/InvokeServer em remotes de prisão
-			if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-				pcall(function()
-					local oldNamecall
-					oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-						local method = getnamecallmethod()
-						if antiState.AntiArrest and typeof(self) == "Instance" then
-							if (method == "FireServer" or method == "InvokeServer") and isArrestName(self.Name) then
-								return nil
-							end
+			pcall(function()
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+					local method = getnamecallmethod()
+					if antiState.AntiArrestEvent and typeof(self) == "Instance" and self.Name == "ArrestPlayer" then
+						if method == "FireServer" or method == "InvokeServer" then
+							return nil
 						end
-						return oldNamecall(self, ...)
-					end)
-				end)
-			end
-
-			-- Hook index: impede acesso ao remote de prisão (retorna função vazia)
-			if type(hookmetamethod) == "function" then
-				pcall(function()
-					local oldIndex
-					oldIndex = hookmetamethod(game, "__index", function(self, key)
-						if antiState.AntiArrest and typeof(self) == "Instance" and type(key) == "string" then
-							if isArrestName(key) and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
-								return function() return nil end
-							end
-						end
-						return oldIndex(self, key)
-					end)
-				end)
-			end
-
-			-- Escaneia e bloqueia todos os remotes de prisão existentes
-			scanAndBlockArrestRemotes()
-
-			-- Monitora novos remotes
-			if not arrestRemoteAddedConn then
-				arrestRemoteAddedConn = ReplicatedStorage.DescendantAdded:Connect(function(desc)
-					if not antiState.AntiArrest then return end
-					if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and isArrestName(desc.Name) then
-						task.defer(function()
-							blockRemoteOnClient(desc)
-						end)
 					end
+					return oldNamecall(self, ...)
 				end)
-			end
+			end)
 		end
+	end
 
-		local function uninstallArrestEventHook()
-			for conn in pairs(arrestBlockedConnections) do
-				pcall(function() conn:Enable() end)
-				arrestBlockedConnections[conn] = nil
-			end
-			for remote in pairs(arrestBlockedRemotes) do
-				arrestBlockedRemotes[remote] = nil
-			end
-			if arrestRemoteAddedConn then
-				pcall(function() arrestRemoteAddedConn:Disconnect() end)
-				arrestRemoteAddedConn = nil
-			end
-			arrestHookInstalled = false
-		end
-
-		local function isCharacterArrested(char, hum)
-			if not char then return false end
-
-			for _, obj in ipairs(char:GetDescendants()) do
-				if not obj:IsA("Tool") then
-					local n = string.lower(obj.Name)
-					if string.find(n, "handcuff", 1, true)
-						or string.find(n, "cuff", 1, true)
-						or string.find(n, "arrest", 1, true)
-						or string.find(n, "shackle", 1, true) then
-						return true
+	local function setPlayerTasedBlocked(enabled)
+		local tasedEvent = getPlayerTasedEvent()
+		if tasedEvent and tasedEvent:IsA("RemoteEvent") and type(getconnections) == "function" then
+			local ok, conns = pcall(getconnections, tasedEvent.OnClientEvent)
+			if ok and type(conns) == "table" then
+				if enabled then
+					for _, conn in ipairs(conns) do
+						if conn.Enabled ~= false then
+							disabledTaserConnections[conn] = true
+							pcall(function() conn:Disable() end)
+						end
+					end
+				else
+					for conn in pairs(disabledTaserConnections) do
+						pcall(function() conn:Enable() end)
+						disabledTaserConnections[conn] = nil
+					end
+					for _, conn in ipairs(conns) do
+						pcall(function() conn:Enable() end)
 					end
 				end
 			end
+		end
 
-			if hum then
-				if hum:GetAttribute("Arrested") == true or hum:GetAttribute("Handcuffed") == true or hum:GetAttribute("Cuffed") == true then
-					return true
-				end
-				if hum.WalkSpeed == 0 and hum.JumpPower == 0 and hum.PlatformStand then
-					return true
-				end
-			end
+		if enabled and not taserHookInstalled and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+			taserHookInstalled = true
+			pcall(function()
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+					local method = getnamecallmethod()
+					if antiState.AntiTaser and typeof(self) == "Instance" and self.Name == "PlayerTased" then
+						if method == "FireServer" or method == "InvokeServer" then
+							return nil
+						end
+					end
+					return oldNamecall(self, ...)
+				end)
+			end)
+		end
+	end
 
-			if char:GetAttribute("Arrested") == true or char:GetAttribute("Handcuffed") == true or char:GetAttribute("Cuffed") == true then
+	local function getRoot(char)
+		if not char then return nil end
+		return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+	end
+
+	local function getUprightCFrame(pos, currentCF)
+		local _, yaw, _ = currentCF:ToEulerAnglesYXZ()
+		return CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+	end
+
+	local function isPlayerCharacterPart(part, ignoreLocal)
+		if not part or not part:IsA("BasePart") then return false end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if (not ignoreLocal or plr ~= player) and plr.Character and part:IsDescendantOf(plr.Character) then
 				return true
 			end
+		end
+		return false
+	end
 
-			return false
+	local function keepBackpackVisible()
+		pcall(function()
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
+		end)
+	end
+
+	-- ================= ANTI INVIS TOOL =================
+	local function getAllPlayerTools()
+		local list = {}
+		local char = player.Character
+		local backpack = player:FindFirstChildOfClass("Backpack")
+
+		if char then
+			for _, child in ipairs(char:GetChildren()) do
+				if child:IsA("Tool") then
+					table.insert(list, child)
+				end
+			end
 		end
 
-		local function checkAntiArrest()
-			if not antiState.AntiArrest then return end
+		if backpack then
+			for _, item in ipairs(backpack:GetChildren()) do
+				if item:IsA("Tool") then
+					table.insert(list, item)
+				end
+			end
+		end
 
-			installArrestEventHook()
+		return list
+	end
 
+	local function backupSingleToolState(tool)
+		if not tool or toolStateBackup[tool] then return end
+
+		local partsMap = {}
+		for _, desc in ipairs(tool:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				partsMap[desc] = {
+					Transparency = desc.Transparency,
+					LocalTransparencyModifier = desc.LocalTransparencyModifier
+				}
+			end
+		end
+
+		toolStateBackup[tool] = {
+			Enabled = tool.Enabled,
+			Grip = tool.Grip,
+			Parent = tool.Parent,
+			Parts = partsMap
+		}
+	end
+
+	local function backupAllToolsState()
+		for _, tool in ipairs(getAllPlayerTools()) do
+			backupSingleToolState(tool)
+		end
+	end
+
+	local function protectToolFromInvis(tool, backpack)
+		if not tool then return end
+		backupSingleToolState(tool)
+
+		pcall(function()
+			tool.Enabled = true
+			if (tool.Parent == nil or tool.Parent == workspace) and backpack then
+				tool.Parent = backpack
+			end
+		end)
+
+		local backup = toolStateBackup[tool]
+		if backup and backup.Parts then
+			for part, savedProps in pairs(backup.Parts) do
+				if part and part.Parent then
+					pcall(function()
+						if part.Transparency >= 0.9 then
+							part.Transparency = savedProps.Transparency
+						end
+						if part.LocalTransparencyModifier >= 0.9 then
+							part.LocalTransparencyModifier = savedProps.LocalTransparencyModifier
+						end
+					end)
+				end
+			end
+		end
+	end
+
+	local function restoreAllToolsState()
+		local char = player.Character
+		local backpack = player:FindFirstChildOfClass("Backpack")
+
+		for tool, backup in pairs(toolStateBackup) do
+			if tool and tool.Parent then
+				pcall(function()
+					tool.Enabled = backup.Enabled
+					tool.Grip = backup.Grip
+					for part, savedProps in pairs(backup.Parts) do
+						if part and part.Parent then
+							part.Transparency = savedProps.Transparency
+							part.LocalTransparencyModifier = savedProps.LocalTransparencyModifier
+						end
+					end
+					if backup.Parent and backup.Parent.Parent and (backup.Parent == char or backup.Parent == backpack) then
+						tool.Parent = backup.Parent
+					elseif backpack and tool.Parent == nil then
+						tool.Parent = backpack
+					end
+				end)
+			end
+			toolStateBackup[tool] = nil
+		end
+	end
+
+	local function checkAntiInvisTool()
+		if not antiState.AntiInvisTool then return end
+
+		pcall(function()
+			keepBackpackVisible()
+			local backpack = player:FindFirstChildOfClass("Backpack")
+			for _, tool in ipairs(getAllPlayerTools()) do
+				protectToolFromInvis(tool, backpack)
+			end
+
+			for tool in pairs(toolStateBackup) do
+				if not tool or not tool.Parent then
+					toolStateBackup[tool] = nil
+				end
+			end
+		end)
+	end
+
+	-- ================= ANTI TASER =================
+	local function checkAntiTaser()
+		if not antiState.AntiTaser then return end
+
+		setPlayerTasedBlocked(true)
+
+		pcall(function()
+			local myChar = player.Character
+			local myRoot = getRoot(myChar)
+			local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+			if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
+
+			local pitch, _, roll = myRoot.CFrame:ToEulerAnglesYXZ()
+			local isKnockedDown = myHum.PlatformStand
+				or (math.abs(roll) > 1.1)
+				or (math.abs(pitch) > 1.1)
+
+			if isKnockedDown then
+				myHum.PlatformStand = false
+				myHum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+				myHum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+				myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+				myRoot.CFrame = getUprightCFrame(myRoot.Position, myRoot.CFrame)
+
+				local animator = myHum:FindFirstChildOfClass("Animator")
+				if animator then
+					for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+						if track.Priority == Enum.AnimationPriority.Action
+							or track.Priority == Enum.AnimationPriority.Action2
+							or track.Priority == Enum.AnimationPriority.Action3
+							or track.Priority == Enum.AnimationPriority.Action4 then
+							track:Stop(0)
+						end
+					end
+				end
+			end
+		end)
+	end
+
+	-- ================= ANTI ARREST =================
+	local arrestBlockedRemotes = {}
+	local arrestBlockedConnections = {}
+	local arrestRemoteAddedConn = nil
+
+	local function isArrestName(name)
+		if not name then return false end
+		local n = string.lower(name)
+		return string.find(n, "arrest", 1, true) ~= nil
+			or string.find(n, "handcuff", 1, true) ~= nil
+			or string.find(n, "cuff", 1, true) ~= nil
+			or string.find(n, "shackle", 1, true) ~= nil
+	end
+
+	local function blockRemoteOnClient(remote)
+		if not remote or not (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction")) then return end
+		if not isArrestName(remote.Name) then return end
+		if arrestBlockedRemotes[remote] then return end
+		arrestBlockedRemotes[remote] = true
+
+		if type(getconnections) == "function" then
 			pcall(function()
+				local conns = getconnections(remote.OnClientEvent)
+				if conns then
+					for _, conn in ipairs(conns) do
+						pcall(function() conn:Disable() end)
+						arrestBlockedConnections[conn] = true
+					end
+				end
+			end)
+		end
+
+		pcall(function()
+			remote.OnClientEvent:Connect(function()
+				if not antiState.AntiArrest then return end
 				local myChar = player.Character
-				local myRoot = getRoot(myChar)
 				local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-				if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
-
-				-- NÃO destrói mais a algema visual; apenas restaura o estado
-				local arrested = isCharacterArrested(myChar, myHum)
-
-				if arrested then
+				local myRoot = myChar and getRoot(myChar)
+				if myHum and myRoot then
 					pcall(function()
 						myHum.PlatformStand = false
 						myHum.Sit = false
@@ -6373,219 +6362,217 @@ pcall(function()
 							myHum.SeatPart = nil
 						end
 					end)
-					return
-				end
-
-				local pitch, _, roll = myRoot.CFrame:ToEulerAnglesYXZ()
-				local fallenOrRestrained = myHum.PlatformStand or (myHum.Sit and myHum.SeatPart == nil) or (math.abs(roll) > 1.25) or (math.abs(pitch) > 1.25)
-
-				if fallenOrRestrained then
-					myHum.PlatformStand = false
-					myHum.Sit = false
-					myHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
-					myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
-					myRoot.CFrame = getUprightCFrame(myRoot.Position, myRoot.CFrame)
 				end
 			end)
+		end)
+	end
+
+	local function scanAndBlockArrestRemotes()
+		for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+			if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and isArrestName(desc.Name) then
+				blockRemoteOnClient(desc)
+			end
 		end
-		-- ================= ANTI KICK CAR =================
-		local function checkAntiKickCar()
+	end
+
+	local function installArrestEventHook()
+		if arrestHookInstalled then return end
+		arrestHookInstalled = true
+
+		if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
 			pcall(function()
-				local myChar = player.Character
-				local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-				if not myHum then return end
-
-				if antiState.AntiKickCar then
-					myHum.Sit = false
-					myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-					if myHum.SeatPart then
-						myHum.SeatPart = nil
-					end
-				else
-					myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-				end
-			end)
-		end
-
-		-- ================= ANTI INVIS =================
-		local function checkAntiInvis()
-			if not antiState.AntiInvis then return end
-
-			pcall(function()
-				for _, other in ipairs(Players:GetPlayers()) do
-					if other ~= player and other.Character then
-						for _, desc in ipairs(other.Character:GetDescendants()) do
-							if isPlayerCharacterPart(desc, true) and desc.Name ~= "HumanoidRootPart" then
-								if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then
-									desc.LocalTransparencyModifier = 0
-								end
-							end
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+					local method = getnamecallmethod()
+					if antiState.AntiArrest and typeof(self) == "Instance" then
+						if (method == "FireServer" or method == "InvokeServer") and isArrestName(self.Name) then
+							return nil
 						end
 					end
-				end
+					return oldNamecall(self, ...)
+				end)
 			end)
 		end
 
-		local function createSafeToggle(title, key, onToggle)
+		if type(hookmetamethod) == "function" then
 			pcall(function()
-				if AntiTab.CreateToggle then
-					AntiTab:CreateToggle({
-						Title = title,
-						Default = antiState[key] == true,
-						Callback = function(state)
-							antiState[key] = (state == true)
-							if onToggle then
-								onToggle(antiState[key])
-							end
-						end,
-					})
-				elseif AntiTab.AddToggle then
-					AntiTab:AddToggle(title, antiState[key] == true, function(state)
-						antiState[key] = (state == true)
-						if onToggle then
-							onToggle(antiState[key])
+				local oldIndex
+				oldIndex = hookmetamethod(game, "__index", function(self, key)
+					if antiState.AntiArrest and typeof(self) == "Instance" and type(key) == "string" then
+						if isArrestName(key) and (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
+							return function() return nil end
 						end
+					end
+					return oldIndex(self, key)
+				end)
+			end)
+		end
+
+		scanAndBlockArrestRemotes()
+
+		if not arrestRemoteAddedConn then
+			arrestRemoteAddedConn = ReplicatedStorage.DescendantAdded:Connect(function(desc)
+				if not antiState.AntiArrest then return end
+				if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and isArrestName(desc.Name) then
+					task.defer(function()
+						blockRemoteOnClient(desc)
 					end)
 				end
 			end)
 		end
+	end
 
-		createSafeToggle("Anti Arrest", "AntiArrest", function(state)
-			setArrestEventBlocked(state)
-		end)
+	local function isCharacterArrested(char, hum)
+		if not char then return false end
 
-		createSafeToggle("Anti Fling", "AntiFling", function(state)
-	local function isVehiclePart(part)
-		if not part or not part:IsA("BasePart") then return false end
-		if part:IsA("VehicleSeat") or part:IsA("Seat") then return true end
-		local model = part:FindFirstAncestorOfClass("Model")
-		if model and model ~= workspace then
-			if model:FindFirstChildWhichIsA("VehicleSeat", true) then
+		for _, obj in ipairs(char:GetDescendants()) do
+			if not obj:IsA("Tool") then
+				local n = string.lower(obj.Name)
+				if string.find(n, "handcuff", 1, true)
+					or string.find(n, "cuff", 1, true)
+					or string.find(n, "arrest", 1, true)
+					or string.find(n, "shackle", 1, true) then
+					return true
+				end
+			end
+		end
+
+		if hum then
+			if hum:GetAttribute("Arrested") == true or hum:GetAttribute("Handcuffed") == true or hum:GetAttribute("Cuffed") == true then
 				return true
 			end
-			local mName = string.lower(model.Name)
-			if string.find(mName, "car", 1, true)
-				or string.find(mName, "vehicle", 1, true)
-				or string.find(mName, "truck", 1, true)
-				or string.find(mName, "jeep", 1, true)
-				or string.find(mName, "van", 1, true)
-				or string.find(mName, "suv", 1, true)
-				or string.find(mName, "police", 1, true)
-				or string.find(mName, "swat", 1, true) then
+			if hum.WalkSpeed == 0 and hum.JumpPower == 0 and hum.PlatformStand then
 				return true
 			end
 		end
+
+		if char:GetAttribute("Arrested") == true or char:GetAttribute("Handcuffed") == true or char:GetAttribute("Cuffed") == true then
+			return true
+		end
+
 		return false
 	end
 
-	-- Identifica a parte principal (chassi) do carro: a que tem mais massa ou é a maior
-	local function getVehicleMainPart(model)
-		if not model then return nil end
-		local bestPart = nil
-		local bestScore = -1
-		for _, desc in ipairs(model:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				local score = desc.Mass
-				if desc.Name == "Chassis" or desc.Name == "Body" or desc.Name == "Base" then
-					score = score + 10000
-				end
-				if score > bestScore then
-					bestScore = score
-					bestPart = desc
-				end
-			end
-		end
-		return bestPart
-	end
+	local function checkAntiArrest()
+		if not antiState.AntiArrest then return end
 
-	local function setNoclipOnVehicle(part)
-		if not part or not part:IsA("BasePart") then return end
-		if not isVehiclePart(part) then return end
+		installArrestEventHook()
 
-		local model = part:FindFirstAncestorOfClass("Model")
-		local mainPart = getVehicleMainPart(model)
-		if part == mainPart then
-			-- NÃO tira CanCollide do chassi (senão o carro cai)
-			return
-		end
-
-		if carSavedCollide[part] == nil then
-			carSavedCollide[part] = part.CanCollide
-		end
 		pcall(function()
-			part.CanCollide = false
+			local myChar = player.Character
+			local myRoot = getRoot(myChar)
+			local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+			if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
+
+			local arrested = isCharacterArrested(myChar, myHum)
+
+			if arrested then
+				pcall(function()
+					myHum.PlatformStand = false
+					myHum.Sit = false
+					myHum.WalkSpeed = 16
+					myHum.JumpPower = 50
+					myHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+					myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+					myRoot.CFrame = getUprightCFrame(myRoot.Position, myRoot.CFrame)
+					if myHum.SeatPart then
+						myHum.SeatPart = nil
+					end
+				end)
+				return
+			end
+
+			local pitch, _, roll = myRoot.CFrame:ToEulerAnglesYXZ()
+			local fallenOrRestrained = myHum.PlatformStand or (myHum.Sit and myHum.SeatPart == nil) or (math.abs(roll) > 1.25) or (math.abs(pitch) > 1.25)
+
+			if fallenOrRestrained then
+				myHum.PlatformStand = false
+				myHum.Sit = false
+				myHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+				myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+				myRoot.CFrame = getUprightCFrame(myRoot.Position, myRoot.CFrame)
+			end
 		end)
 	end
 
-	if state then
-		-- Varre tudo e aplica só nas partes de veículo (exceto chassi)
-		for _, part in ipairs(workspace:GetDescendants()) do
-			if part:IsA("BasePart") and isVehiclePart(part) then
-				setNoclipOnVehicle(part)
-			end
-		end
+	-- ================= ANTI INVIS =================
+	local function checkAntiInvis()
+		if not antiState.AntiInvis then return end
 
-		if carDescConn then
-			pcall(function() carDescConn:Disconnect() end)
-			carDescConn = nil
-		end
-		carDescConn = workspace.DescendantAdded:Connect(function(desc)
-			if not antiState.AntiFling then return end
-			if desc:IsA("BasePart") and isVehiclePart(desc) then
-				setNoclipOnVehicle(desc)
+		pcall(function()
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= player and other.Character then
+					for _, desc in ipairs(other.Character:GetDescendants()) do
+						if isPlayerCharacterPart(desc, true) and desc.Name ~= "HumanoidRootPart" then
+							if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then
+								desc.LocalTransparencyModifier = 0
+							end
+						end
+					end
+				end
 			end
 		end)
-	else
-		if carDescConn then
-			pcall(function() carDescConn:Disconnect() end)
-			carDescConn = nil
-		end
-		for part, savedCollide in pairs(carSavedCollide) do
-			if part and part.Parent then
-				pcall(function()
-					part.CanCollide = (savedCollide == true)
+	end
+
+	local function createSafeToggle(title, key, onToggle)
+		pcall(function()
+			if AntiTab.CreateToggle then
+				AntiTab:CreateToggle({
+					Title = title,
+					Default = antiState[key] == true,
+					Callback = function(state)
+						antiState[key] = (state == true)
+						if onToggle then
+							onToggle(antiState[key])
+						end
+					end,
+				})
+			elseif AntiTab.AddToggle then
+				AntiTab:AddToggle(title, antiState[key] == true, function(state)
+					antiState[key] = (state == true)
+					if onToggle then
+						onToggle(antiState[key])
+					end
 				end)
 			end
-			carSavedCollide[part] = nil
-		end
+		end)
 	end
-end)
 
-		createSafeToggle("Anti Taser", "AntiTaser", function(state)
-			setPlayerTasedBlocked(state)
-		end)
+	createSafeToggle("Anti Arrest", "AntiArrest", function(state)
+		setArrestEventBlocked(state)
+	end)
 
-		createSafeToggle("Anti Kick Car", "AntiKickCar", function()
-			checkAntiKickCar()
-		end)
+	createSafeToggle("Anti Taser", "AntiTaser", function(state)
+		setPlayerTasedBlocked(state)
+	end)
 
-		createSafeToggle("Anti Invis Tool", "AntiInvisTool", function(state)
-			if state then
-				backupAllToolsState()
-				checkAntiInvisTool()
-			else
-				restoreAllToolsState()
-			end
-		end)
-
-				if _G.SwatAntiLoop then
-			pcall(function()
-				_G.SwatAntiLoop:Disconnect()
-			end)
+	createSafeToggle("Anti Invis Tool", "AntiInvisTool", function(state)
+		if state then
+			backupAllToolsState()
+			checkAntiInvisTool()
+		else
+			restoreAllToolsState()
 		end
+	end)
 
+	if _G.SwatAntiLoop then
 		pcall(function()
-			_G.SwatAntiLoop = RunService.Heartbeat:Connect(function()
-				pcall(checkAntiTaser)
-				pcall(checkAntiArrest)
-				pcall(checkAntiFling)
-				pcall(checkAntiKickCar)
-				pcall(checkAntiInvis)
-				pcall(checkAntiInvisTool)
-			end)
+			_G.SwatAntiLoop:Disconnect()
+		end)
+	end
+
+	pcall(function()
+		_G.SwatAntiLoop = RunService.Heartbeat:Connect(function()
+			pcall(checkAntiTaser)
+			pcall(checkAntiArrest)
+			pcall(checkAntiInvis)
+			pcall(checkAntiInvisTool)
 		end)
 	end)
 end)
+
+end)
+
 	
 pcall(function()
     local CreditTab = CreditTab or Window:CreateTab("crédito", "info")
