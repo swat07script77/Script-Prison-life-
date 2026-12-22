@@ -5442,7 +5442,7 @@ local CoreGui = game:GetService("CoreGui")
 local player = Players.LocalPlayer
 
 -- ==========================================
--- SEAT PROTECTION (controlável)
+-- SEAT PROTECTION
 -- ==========================================
 local _seatProtectionActive = false
 local _seatProtectionConn = nil
@@ -5502,6 +5502,19 @@ local function _disableSeatProtection()
             end)
         end
         _seatToRevert[part] = nil
+    end
+    if game.GameId == 73885730 then
+        local cars = workspace:FindFirstChild("CarContainer")
+        if cars then
+            for _, desc in ipairs(cars:GetDescendants()) do
+                if desc:IsA("Seat") or desc:IsA("VehicleSeat") then
+                    pcall(function()
+                        desc.CanCollide = true
+                        desc.Disabled = false
+                    end)
+                end
+            end
+        end
     end
 end
 
@@ -5744,7 +5757,7 @@ getgenv()._antiKickSeatProtection = {
 }
 
 -- ==========================================
--- TOGGLE
+-- TOGGLE (elemento que faltava)
 -- ==========================================
 local antiTab = AntiTab or rawget(_G, "AntiTab") or rawget(_G, "antiTab") or (type(Tabs) == "table" and Tabs.Anti)
 if antiTab and type(antiTab.CreateToggle) == "function" then
@@ -5759,6 +5772,7 @@ if antiTab and type(antiTab.CreateToggle) == "function" then
     })
 end
 
+-- Inicia desligado
 setAntiKick(false)
 setAutoRejoin(false)
 
@@ -9549,6 +9563,7 @@ pcall(function()
 	end
 end)
 
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -9560,34 +9575,25 @@ local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
 -- INTEGRAÇÃO CORRIGIDA COM ANTI KICK V2
--- Desliga anti-kick + seat protection quando ativa
--- Reativa quando termina
 -- ==========================================
 local _antiKickWasEnabled = false
 local _seatProtectionWasActive = false
 
 local function _disableAntiKickForAction()
-    -- 1) Desliga setAntiKickV2 (loop _G.loop)
     local setter = getgenv().setAntiKickV2
     if type(setter) == "function" then
         _antiKickWasEnabled = (_G.loop == true)
-        if _antiKickWasEnabled then
-            setter(false)
-        end
+        setter(false)
     end
 
-    -- 2) Desliga seat protection (CanCollide/Disabled dos assentos)
     local sp = getgenv()._antiKickSeatProtection
-    if sp and type(sp.isActive) == "function" and sp.isActive() then
+    if sp and type(sp.disable) == "function" then
         _seatProtectionWasActive = true
-        if type(sp.disable) == "function" then
-            sp.disable()
-        end
+        sp.disable()
     end
 end
 
 local function _restoreAntiKickAfterAction()
-    -- 1) Reativa seat protection
     if _seatProtectionWasActive then
         local sp = getgenv()._antiKickSeatProtection
         if sp and type(sp.enable) == "function" then
@@ -9596,7 +9602,6 @@ local function _restoreAntiKickAfterAction()
         _seatProtectionWasActive = false
     end
 
-    -- 2) Reativa anti-kick
     local setter = getgenv().setAntiKickV2
     if type(setter) == "function" and _antiKickWasEnabled then
         _antiKickWasEnabled = false
@@ -10317,7 +10322,7 @@ do
 
 			local okCreate = pcall(function()
 				adminTab:CreateToggle({
-					Title = "Anti Fling V2",
+					Title = " Fling V2",
 					CurrentValue = false,
 					Callback = onToggle,
 				})
@@ -10326,7 +10331,7 @@ do
 			if not okCreate then
 				pcall(function()
 					adminTab:CreateToggle({
-						Title = "Anti Fling V2",
+						Title = " Fling V2",
 						Default = false,
 						Callback = onToggle,
 					})
@@ -11045,7 +11050,6 @@ pcall(function()
 		})
 	end
 end)
-
 -- ==========================================
 -- FUNÇÃO GLOBAL VIEW + TOGGLE "view" NA ADMIN
 -- ==========================================
