@@ -765,8 +765,7 @@ pcall(function()
 	}
 	local GunSwitchWeaponNames = { "M9", "Revolver", "MP5", "AK-47", "M4A1", "FAL", "Remington 870", "M700" }
 
-	local gunSwitchThread = nil
-	local charGeneration = 0
+	local switchToken = 0
 	local cycleAllWeaponList = {}
 	local cycleAllConnections = {}
 	local charAddedConn = nil
@@ -819,16 +818,9 @@ pcall(function()
 		refreshCycleAllList()
 	end
 
-	local function cancelSwitchThread()
-		if gunSwitchThread then
-			pcall(task.cancel, gunSwitchThread)
-			gunSwitchThread = nil
-		end
-	end
-
 	local function stopGunSwitch(unequip)
 		GunSwitchState.Enabled = false
-		cancelSwitchThread()
+		switchToken += 1
 		if unequip then
 			local char = player.Character
 			local humanoid = char and char:FindFirstChildOfClass("Humanoid")
@@ -846,40 +838,51 @@ pcall(function()
 		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 		if humanoid then
 			diedConn = humanoid.Died:Connect(function()
-				charGeneration += 1
-				cancelSwitchThread()
+				switchToken += 1
 			end)
 		end
 	end
 
 	local function startGunSwitch()
-		cancelSwitchThread()
-		local myGen = charGeneration
+		switchToken += 1
+		local myToken = switchToken
 
-		gunSwitchThread = task.spawn(function()
-			while GunSwitchState.Enabled and myGen == charGeneration do
+		task.spawn(function()
+			while GunSwitchState.Enabled and myToken == switchToken do
 				local char = player.Character
 				local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 				if not char or not char.Parent or not humanoid or humanoid.Health <= 0 then
-					task.wait(0.15)
+					task.wait(0.2)
 					continue
 				end
 
 				local weaponList = GunSwitchState.CycleAll and cycleAllWeaponList or GunSwitchState.List
 				if not weaponList or #weaponList == 0 then
-					task.wait(0.15)
+					task.wait(0.2)
 					continue
 				end
 
 				local backpack = player:FindFirstChild("Backpack")
+				if not backpack then
+					task.wait(0.2)
+					continue
+				end
+
 				for _, weaponName in ipairs(weaponList) do
-					if not GunSwitchState.Enabled or myGen ~= charGeneration then break end
-					if not humanoid or humanoid.Health <= 0 then break end
-					local weapon = backpack and backpack:FindFirstChild(weaponName)
+					if not GunSwitchState.Enabled or myToken ~= switchToken then break end
+					local curChar = player.Character
+					local curHum = curChar and curChar:FindFirstChildOfClass("Humanoid")
+					if not curChar or not curHum or curHum.Health <= 0 then break end
+
+					local weapon = backpack:FindFirstChild(weaponName)
 					if weapon and weapon:IsA("Tool") and weapon.Parent == backpack then
-						pcall(function() humanoid:EquipTool(weapon) end)
+						pcall(function()
+							curHum:EquipTool(weapon)
+						end)
 					end
-					task.wait(GunSwitchState.Delay)
+
+					local waitTime = math.clamp(tonumber(GunSwitchState.Delay) or 0.15, 0.05, 2)
+					task.wait(waitTime)
 				end
 			end
 		end)
@@ -890,14 +893,19 @@ pcall(function()
 		bindCharacterDeath(player.Character)
 	end
 
+	if charAddedConn then
+		charAddedConn:Disconnect()
+		charAddedConn = nil
+	end
+
 	charAddedConn = player.CharacterAdded:Connect(function(char)
-		charGeneration += 1
-		cancelSwitchThread()
+		switchToken += 1
 		hookCycleAllContainers(char)
 		bindCharacterDeath(char)
 		if GunSwitchState.Enabled then
-			task.delay(0.45, function()
-				if GunSwitchState.Enabled and player.Character == char then
+			local spawnedToken = switchToken
+			task.delay(0.6, function()
+				if GunSwitchState.Enabled and spawnedToken == switchToken and player.Character == char then
 					startGunSwitch()
 				end
 			end)
@@ -964,16 +972,20 @@ pcall(function()
 	pcall(function()
 		mainTab:CreateSlider({
 			Title = "Switch guns delay",
-			Min = 0.01,
+			Min = 0.05,
 			Max = 2,
 			Default = 0.15,
 			Increment = 0.01,
 			Callback = function(Value)
-				GunSwitchState.Delay = tonumber(Value) or 0.15
+				local num = tonumber(Value)
+				if num then
+					GunSwitchState.Delay = math.clamp(num, 0.05, 2)
+				end
 			end,
 		})
 	end)
 end)
+
 
 	
 pcall(function()
@@ -13476,7 +13488,6 @@ pcall(function()
 		})
 	end)
 end)
-
 local function attach(Part, TargetPart)
 	if sethiddenproperty and InstanceHandle and Part then
 		pcall(function()
@@ -13529,6 +13540,12 @@ pcall(function()
 	local UNDER_TARGET_OFFSET = Vector3.new(-4, -6, -3)
 	local ATTACK_RUN_PHASE_DURATION = 0.3
 
+	local FAST_RESPAWN_WINDOW = 0.05
+	local FAST_RESPAWN_TP_FRAMES = 1
+	local FAST_RESPAWN_RETRIES = 12
+	local FAST_RESPAWN_PROTECTION_TIME = 0.5
+	local ANTI_HACK_PROTECTION_TIME = 2.0
+
 	local autoHvhV2Enabled = false
 	local autoHvhLoopConn = nil
 	local autoHvhTask = nil
@@ -13572,13 +13589,20 @@ pcall(function()
 	local returnFramesLeft = 0
 	local waitingTargetRespawnAndKill = false
 	local antiKillPoints = nil
+	local fastRespawnActive = false
+	local fastRespawnProtectionUntil = 0
+	local antiHackProtectionUntil = 0
+	local lastRespawnPosition = nil
+	local fastRespawnConn = nil
+	local fastRespawnDiedConn = nil
+	local fastRespawnCharConn = nil
 
 	local ammoKeys = {
 		"Ammo", "ammo", "CurrentAmmo", "currentAmmo", "Mag", "mag",
 		"Magazine", "magazine", "Clip", "clip", "Bullets", "bullets"
 	}
 
-		local function buildAntiKillPoints()
+	local function buildAntiKillPoints()
 		local pts = {
 			Vector3.new(-943.46, -19.0, 2063.63),
 			Vector3.new(-948.20, -19.0, 2094.79),
@@ -13626,7 +13650,6 @@ pcall(function()
 		antiKillPoints = pts
 		return pts
 	end
-
 
 	local function getHvhRoot(char)
 		if not char then return nil end
@@ -13737,6 +13760,48 @@ pcall(function()
 		return false
 	end
 
+	local function isLocalPolice()
+		if not LocalPlayer then return false end
+		if LocalPlayer.Team then
+			local tName = string.lower(tostring(LocalPlayer.Team.Name))
+			if string.find(tName, "guard", 1, true) or string.find(tName, "police", 1, true) or string.find(tName, "cop", 1, true) or string.find(tName, "swat", 1, true) or string.find(tName, "correction", 1, true) or string.find(tName, "officer", 1, true) then
+				return true
+			end
+		end
+		if LocalPlayer.TeamColor then
+			local tcName = string.lower(tostring(LocalPlayer.TeamColor.Name))
+			if string.find(tcName, "blue", 1, true) or string.find(tcName, "cyan", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isPolice(plr)
+		if not plr then return false end
+		if plr.Team then
+			local tName = string.lower(tostring(plr.Team.Name))
+			if string.find(tName, "guard", 1, true) or string.find(tName, "police", 1, true) or string.find(tName, "cop", 1, true) or string.find(tName, "swat", 1, true) or string.find(tName, "correction", 1, true) or string.find(tName, "officer", 1, true) then
+				return true
+			end
+		end
+		if plr.TeamColor then
+			local tcName = string.lower(tostring(plr.TeamColor.Name))
+			if string.find(tcName, "blue", 1, true) or string.find(tcName, "cyan", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isSameTeamAsLocal(plr)
+		if not plr or plr == LocalPlayer then return true end
+		if isLocalPolice() and isPolice(plr) then
+			return true
+		end
+		return false
+	end
+
 	local function hasOwnShield(char)
 		if not char then return false end
 		for _, desc in ipairs(char:GetDescendants()) do
@@ -13802,7 +13867,7 @@ pcall(function()
 		local myPos = myRoot.Position
 
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr.Parent then
+			if plr ~= LocalPlayer and plr.Parent and not isSameTeamAsLocal(plr) then
 				local otherChar = plr.Character
 				local otherHum = getHvhHumanoid(otherChar)
 				local otherRoot = getHvhRoot(otherChar)
@@ -13918,6 +13983,7 @@ pcall(function()
 
 	local function isTargetValid(plr)
 		if not plr or plr == LocalPlayer or not plr.Parent then return false end
+		if isSameTeamAsLocal(plr) then return false end
 		local char = plr.Character
 		local root = getHvhRoot(char)
 		local hum = getHvhHumanoid(char)
@@ -13941,14 +14007,14 @@ pcall(function()
 			local usernameMatch = string.match(tostring(sel), "@([^%)]+)")
 			if usernameMatch then
 				local found = Players:FindFirstChild(usernameMatch)
-				if found and found ~= LocalPlayer then
+				if found and found ~= LocalPlayer and not isSameTeamAsLocal(found) then
 					activeHvhTarget = found
 					return found
 				end
 			end
 
 			for _, other in ipairs(Players:GetPlayers()) do
-				if other ~= LocalPlayer then
+				if other ~= LocalPlayer and not isSameTeamAsLocal(other) then
 					local label = other.DisplayName .. " (@" .. other.Name .. ")"
 					if label == sel or other.Name == sel or other.DisplayName == sel then
 						activeHvhTarget = other
@@ -14393,17 +14459,20 @@ pcall(function()
 			end)
 		end
 
-		local myChar = LocalPlayer.Character
-		local myHead = getHvhHead(myChar) or getHvhRoot(myChar)
-		local targetHead = getHvhHead(targetChar) or targetRoot
+		-- Origem do tiro: usa a posição do clone invisível (onde o servidor acha que você está)
+		-- Destino: posição do alvo (predita)
+		local originPos = latestOriginCF and latestOriginCF.Position or (getHvhHead(LocalPlayer.Character) or getHvhRoot(LocalPlayer.Character)).Position
+		local targetPos = latestTargetCF and latestTargetCF.Position or (getHvhHead(targetChar) or targetRoot).Position
+		local targetPart = getHvhHead(targetChar) or targetRoot
+
 		local shootEvent = findHvhShootEvent()
-		if shootEvent and myHead and targetHead then
+		if shootEvent and originPos and targetPos then
 			pcall(function()
 				shootEvent:FireServer({
 					{
-						myHead.Position,
-						targetHead.Position,
-						targetHead
+						originPos,
+						targetPos,
+						targetPart
 					}
 				})
 			end)
@@ -14536,6 +14605,72 @@ pcall(function()
 		end
 	end
 
+	-- ================= FAST RESPAWN (CORRIGIDO) =================
+	local function fastRespawnTeleport(char)
+		local root = getHvhRoot(char)
+		if not root then return end
+		if os.clock() < fastRespawnProtectionUntil then return end
+		if not lastRespawnPosition then return end
+
+		fastRespawnActive = true
+		local target = lastRespawnPosition
+
+		for i = 1, FAST_RESPAWN_RETRIES do
+			if not char or not root or not root.Parent then break end
+			pcall(function()
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				root.CFrame = target
+			end)
+			if i <= FAST_RESPAWN_TP_FRAMES then
+				RunService.RenderStepped:Wait()
+			else
+				task.wait(0.005)
+			end
+		end
+
+		fastRespawnProtectionUntil = os.clock() + FAST_RESPAWN_PROTECTION_TIME
+		antiHackProtectionUntil = os.clock() + ANTI_HACK_PROTECTION_TIME
+		fastRespawnActive = false
+	end
+
+	local function bindFastRespawnHumanoid(char)
+		if not char then return end
+		if fastRespawnDiedConn then
+			pcall(function() fastRespawnDiedConn:Disconnect() end)
+			fastRespawnDiedConn = nil
+		end
+		local hum = getHvhHumanoid(char)
+		if not hum then return end
+		fastRespawnDiedConn = hum.Died:Connect(function()
+			local root = getHvhRoot(char)
+			if root then
+				lastRespawnPosition = root.CFrame
+			end
+		end)
+	end
+
+	local function onFastRespawnCharacterAdded(newChar)
+		task.wait(0.05)
+		local root = newChar:WaitForChild("HumanoidRootPart", 5)
+		if root and lastRespawnPosition then
+			fastRespawnTeleport(newChar)
+		end
+		bindFastRespawnHumanoid(newChar)
+	end
+
+	local function startFastRespawnProtection()
+		if LocalPlayer.Character then
+			bindFastRespawnHumanoid(LocalPlayer.Character)
+		end
+		if fastRespawnCharConn then
+			pcall(function() fastRespawnCharConn:Disconnect() end)
+		end
+		fastRespawnCharConn = LocalPlayer.CharacterAdded:Connect(onFastRespawnCharacterAdded)
+	end
+
+	startFastRespawnProtection()
+
 	local function stopAutoHvhV2()
 		autoHvhV2Enabled = false
 		cloneActive = false
@@ -14576,7 +14711,6 @@ pcall(function()
 		returnFramesLeft = 0
 		lastHvhTpTick = 0
 		lastVoidSpinTick = 0
-		-- Começa ativo no início: primeiros 0.3s ataque, próximos 0.3s teleporte aleatório (buildAntiKillPoints)
 		lastPhaseSwitchTick = os.clock()
 		isAttackPhase = true
 		currentHvhTpOffset = pickUnderOffset()
@@ -14633,8 +14767,19 @@ pcall(function()
 			local tRoot = getHvhRoot(tChar)
 			local tHum = getHvhHumanoid(tChar)
 			local targetAliveNow = targetPlr ~= nil and targetPlr.Parent ~= nil and tChar ~= nil and tRoot ~= nil and tHum ~= nil and tHum.Health > 0
+			local targetSameTeam = targetPlr ~= nil and isSameTeamAsLocal(targetPlr)
 
-			-- Teleporte instantâneo (0s) na hora que o alvo morre e ativação simultânea do ciclo ataque/correr (0.3s)
+			if targetSameTeam then
+				setHvhInvisibleBypass(false)
+				clearClone()
+				isEvading = false
+				savedReturnCFrame = nil
+				if isAttackPhase then
+					teleportAntiKillInstant(myRoot, myHum, nil)
+				end
+				return
+			end
+
 			if hvhTargetWasAlive and not targetAliveNow then
 				hvhTargetWasAlive = false
 				isEvading = false
@@ -14840,7 +14985,7 @@ pcall(function()
 
 	pcall(function()
 		targetMenuTab:CreateToggle({
-			Title = "Auto HvH V2",
+			Title = "Auto HvH V2 [BEST]",
 			Default = false,
 			Callback = function(state)
 				if state then
