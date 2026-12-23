@@ -748,11 +748,10 @@ pcall(function()
 end)
 
 
-	pcall(function()
+pcall(function()
 	local Players = game:GetService("Players")
-	local RunService = game:GetService("RunService")
-
 	local player = Players.LocalPlayer
+
 	local mainTab = MainTab or rawget(_G, "MainTab")
 	if not mainTab then return end
 	_G.MainTab = mainTab
@@ -762,13 +761,16 @@ end)
 		Enabled = false,
 		CycleAll = false,
 		Delay = 0.15,
-		List = {},
+		List = { "M9" },
 	}
 	local GunSwitchWeaponNames = { "M9", "Revolver", "MP5", "AK-47", "M4A1", "FAL", "Remington 870", "M700" }
 
 	local gunSwitchThread = nil
+	local charGeneration = 0
 	local cycleAllWeaponList = {}
 	local cycleAllConnections = {}
+	local charAddedConn = nil
+	local diedConn = nil
 
 	local function refreshCycleAllList()
 		local newList = {}
@@ -792,7 +794,7 @@ end)
 		for _, conn in ipairs(cycleAllConnections) do
 			pcall(function() conn:Disconnect() end)
 		end
-		cycleAllConnections = {}
+		table.clear(cycleAllConnections)
 	end
 
 	local function hookCycleAllContainers(char)
@@ -817,45 +819,64 @@ end)
 		refreshCycleAllList()
 	end
 
-	local function stopGunSwitch()
-		GunSwitchState.Enabled = false
+	local function cancelSwitchThread()
 		if gunSwitchThread then
 			pcall(task.cancel, gunSwitchThread)
 			gunSwitchThread = nil
 		end
-		local char = player.Character
+	end
+
+	local function stopGunSwitch(unequip)
+		GunSwitchState.Enabled = false
+		cancelSwitchThread()
+		if unequip then
+			local char = player.Character
+			local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health > 0 then
+				pcall(function() humanoid:UnequipTools() end)
+			end
+		end
+	end
+
+	local function bindCharacterDeath(char)
+		if diedConn then
+			diedConn:Disconnect()
+			diedConn = nil
+		end
 		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 		if humanoid then
-			pcall(function() humanoid:UnequipTools() end)
+			diedConn = humanoid.Died:Connect(function()
+				charGeneration += 1
+				cancelSwitchThread()
+			end)
 		end
 	end
 
 	local function startGunSwitch()
-		if gunSwitchThread then
-			pcall(task.cancel, gunSwitchThread)
-			gunSwitchThread = nil
-		end
+		cancelSwitchThread()
+		local myGen = charGeneration
 
 		gunSwitchThread = task.spawn(function()
-			while GunSwitchState.Enabled do
+			while GunSwitchState.Enabled and myGen == charGeneration do
 				local char = player.Character
 				local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-				if not char or not humanoid or humanoid.Health <= 0 then
-					task.wait()
+				if not char or not char.Parent or not humanoid or humanoid.Health <= 0 then
+					task.wait(0.15)
 					continue
 				end
 
 				local weaponList = GunSwitchState.CycleAll and cycleAllWeaponList or GunSwitchState.List
 				if not weaponList or #weaponList == 0 then
-					task.wait()
+					task.wait(0.15)
 					continue
 				end
 
 				local backpack = player:FindFirstChild("Backpack")
 				for _, weaponName in ipairs(weaponList) do
-					if not GunSwitchState.Enabled then break end
+					if not GunSwitchState.Enabled or myGen ~= charGeneration then break end
+					if not humanoid or humanoid.Health <= 0 then break end
 					local weapon = backpack and backpack:FindFirstChild(weaponName)
-					if weapon and weapon:IsA("Tool") then
+					if weapon and weapon:IsA("Tool") and weapon.Parent == backpack then
 						pcall(function() humanoid:EquipTool(weapon) end)
 					end
 					task.wait(GunSwitchState.Delay)
@@ -864,28 +885,36 @@ end)
 		end)
 	end
 
-	hookCycleAllContainers(player.Character)
+	if player.Character then
+		hookCycleAllContainers(player.Character)
+		bindCharacterDeath(player.Character)
+	end
 
-	player.CharacterAdded:Connect(function(char)
-		task.wait(0.1)
+	charAddedConn = player.CharacterAdded:Connect(function(char)
+		charGeneration += 1
+		cancelSwitchThread()
 		hookCycleAllContainers(char)
+		bindCharacterDeath(char)
 		if GunSwitchState.Enabled then
-			startGunSwitch()
+			task.delay(0.45, function()
+				if GunSwitchState.Enabled and player.Character == char then
+					startGunSwitch()
+				end
+			end)
 		end
 	end)
 
-	
 	-- ================= UI =================
 	pcall(function()
 		mainTab:CreateToggle({
 			Title = "Switch guns",
 			Default = false,
 			Callback = function(State)
-				GunSwitchState.Enabled = (State == true)
-				if GunSwitchState.Enabled then
+				if State == true then
+					GunSwitchState.Enabled = true
 					startGunSwitch()
 				else
-					stopGunSwitch()
+					stopGunSwitch(true)
 				end
 			end,
 		})
@@ -944,23 +973,8 @@ end)
 			end,
 		})
 	end)
-
-	
-	getgenv()._SWAT_SWITCHGUNS_CLEANUP = function()
-		pcall(function()
-			stopGunSwitch()
-			disconnectCycleAllConnections()
-		end)
-	end
-
-	getgenv()._SWAT_DELAYPOS_CLEANUP = function()
-		pcall(function()
-			if DelayPosition and DelayPosition.Set then
-				DelayPosition.Set(false)
-			end
-		end)
-	end
 end)
+
 	
 pcall(function()
 	local Players = game:GetService("Players")
