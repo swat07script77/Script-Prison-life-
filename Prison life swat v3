@@ -432,254 +432,7 @@ pcall(function()
 	end
 end)
 
-pcall(function()
-	local Players = game:GetService("Players")
-	local RunService = game:GetService("RunService")
-	local UserInputService = game:GetService("UserInputService")
-	local Workspace = game:GetService("Workspace")
 
-	local player = Players.LocalPlayer
-	local mainTab = MainTab or rawget(_G, "MainTab")
-	if not mainTab then return end
-	_G.MainTab = mainTab
-
-	local mainState = {
-		JumpInf = false,
-		Noclip = false,
-	}
-
-	local savedCharCollisions = {}
-	local savedWorldCollisions = {}
-
-	local function getRootPart(char)
-		if not char then return nil end
-		return char:FindFirstChild("HumanoidRootPart")
-			or char:FindFirstChild("Torso")
-			or char:FindFirstChild("UpperTorso")
-	end
-
-	local function restoreWorldNoclipParts()
-		pcall(function()
-			for part, wasCollidable in pairs(savedWorldCollisions) do
-				if part and part.Parent and part:IsA("BasePart") then
-					part.CanCollide = wasCollidable
-				end
-			end
-			table.clear(savedWorldCollisions)
-		end)
-	end
-
-	local function restoreCharNoclipParts()
-		pcall(function()
-			for part, wasCollidable in pairs(savedCharCollisions) do
-				if part and part.Parent and part:IsA("BasePart") then
-					part.CanCollide = wasCollidable
-				end
-			end
-			table.clear(savedCharCollisions)
-		end)
-	end
-
-			local function restoreAllNoclip()
-		pcall(function()
-			if type(restoreCharNoclipParts) == "function" then
-				restoreCharNoclipParts()
-			end
-			if type(restoreWorldNoclipParts) == "function" then
-				restoreWorldNoclipParts()
-			end
-		end)
-	end
-
-	local function isClimbLadder(part)
-		if not part or typeof(part) ~= "Instance" or not part:IsA("BasePart") then
-			return false
-		end
-
-		if part:IsA("TrussPart") then
-			return true
-		end
-
-		local nLower = string.lower(part.Name)
-		if string.find(nLower, "ladder", 1, true)
-			or string.find(nLower, "climb", 1, true)
-			or string.find(nLower, "truss", 1, true)
-			or string.find(nLower, "escada", 1, true) then
-			return true
-		end
-
-		local parent = part.Parent
-		if parent and parent ~= workspace then
-			local pLower = string.lower(parent.Name)
-			if string.find(pLower, "ladder", 1, true)
-				or string.find(pLower, "climb", 1, true)
-				or string.find(pLower, "truss", 1, true)
-				or string.find(pLower, "escada", 1, true) then
-				return true
-			end
-		end
-
-		return false
-	end
-
-		local function restoreAllNoclip()
-		pcall(function()
-			if type(restoreCharNoclipParts) == "function" then
-				restoreCharNoclipParts()
-			end
-			if type(restoreWorldNoclipParts) == "function" then
-				restoreWorldNoclipParts()
-			end
-		end)
-	end
-
-	local function isClimbLadder(part)
-		if not part or typeof(part) ~= "Instance" or not part:IsA("BasePart") then
-			return false
-		end
-
-		if part:IsA("TrussPart") then
-			return true
-		end
-
-		local nLower = string.lower(part.Name)
-		if string.find(nLower, "ladder", 1, true)
-			or string.find(nLower, "climb", 1, true)
-			or string.find(nLower, "truss", 1, true)
-			or string.find(nLower, "escada", 1, true) then
-			return true
-		end
-
-		local parent = part.Parent
-		if parent and parent ~= workspace then
-			local pLower = string.lower(parent.Name)
-			if string.find(pLower, "ladder", 1, true)
-				or string.find(pLower, "climb", 1, true)
-				or string.find(pLower, "truss", 1, true)
-				or string.find(pLower, "escada", 1, true) then
-				return true
-			end
-		end
-
-		return false
-	end
-
-	local function isFloorOrStair(part, myRootPos)
-		if not part or typeof(part) ~= "Instance" or not part:IsA("BasePart") or not myRootPos then
-			return false
-		end
-
-		if isClimbLadder(part) then
-			return true
-		end
-
-		local nLower = string.lower(part.Name)
-		if string.find(nLower, "baseplate", 1, true)
-			or string.find(nLower, "terrain", 1, true)
-			or string.find(nLower, "road", 1, true)
-			or string.find(nLower, "ground", 1, true)
-			or string.find(nLower, "stair", 1, true)
-			or string.find(nLower, "step", 1, true)
-			or string.find(nLower, "floor", 1, true)
-			or string.find(nLower, "ramp", 1, true)
-			or string.find(nLower, "hill", 1, true)
-			or string.find(nLower, "mountain", 1, true)
-			or string.find(nLower, "slope", 1, true) then
-			return true
-		end
-
-					local footY = myRootPos.Y - 3.2
-
-	-- altura real da peça, mesmo se ela estiver girada
-	local cf, size = part.CFrame, part.Size
-	local halfY = (math.abs(cf.RightVector.Y) * size.X
-		+ math.abs(cf.UpVector.Y) * size.Y
-		+ math.abs(cf.LookVector.Y) * size.Z) / 2
-	local partTopY = part.Position.Y + halfY
-
-	-- chão e degraus baixos
-	if partTopY <= (footY + 1.85) then
-		return true
-	end
-
-	-- rampas
-	local upDot = math.abs(cf.UpVector.Y)
-	if upDot > 0.5 and upDot < 0.97 and size.X > 3.5 and size.Z > 3.5 then
-		return true
-	end
-
-	local char = game:GetService("Players").LocalPlayer.Character
-	if not char or not char:FindFirstChild("HumanoidRootPart") then
-		return true
-	end
-
-	-- o que está debaixo do pé
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = {char}
-
-	local piso = workspace:Raycast(myRootPos, Vector3.new(0, -6, 0), rayParams)
-	if piso and piso.Instance == part then
-		return true
-	end
-
-	-- só atravessa o que está na frente e perto
-	local p = cf:PointToObjectSpace(myRootPos)
-	local perto = cf:PointToWorldSpace(Vector3.new(
-		math.clamp(p.X, -size.X / 2, size.X / 2),
-		math.clamp(p.Y, -size.Y / 2, size.Y / 2),
-		math.clamp(p.Z, -size.Z / 2, size.Z / 2)
-	))
-
-	local dir = Vector3.new(perto.X - myRootPos.X, 0, perto.Z - myRootPos.Z)
-	local look = char.HumanoidRootPart.CFrame.LookVector
-	local frente = Vector3.new(look.X, 0, look.Z)
-
-	if dir.Magnitude > 5 then
-		return true
-	end
-
-	if dir.Magnitude > 0.1 and frente.Magnitude > 0.01 and dir.Unit:Dot(frente.Unit) < 0.5 then
-		return true
-	end
-
-	return false
-end
-	local function applyNoclipStep(char)
-		if not char then return end
-		local myRoot = getRootPart(char)
-		local myRootPos = myRoot and myRoot.Position
-
-		for _, desc in ipairs(char:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				if savedCharCollisions[desc] == nil then
-					savedCharCollisions[desc] = desc.CanCollide
-				end
-				if desc.CanCollide then
-					desc.CanCollide = false
-				end
-			end
-		end
-
-		if myRoot and myRootPos then
-			local horizSpeed = Vector3.new(myRoot.AssemblyLinearVelocity.X, 0, myRoot.AssemblyLinearVelocity.Z).Magnitude
-			local radius = math.clamp(7 + (horizSpeed * 0.14), 7, 15)
-
-			local overlapParams = OverlapParams.new()
-			overlapParams.FilterType = Enum.RaycastFilterType.Exclude
-			overlapParams.FilterDescendantsInstances = { char }
-
-			local nearbyParts = Workspace:GetPartBoundsInRadius(myRootPos, radius, overlapParams)
-			for _, part in ipairs(nearbyParts) do
-				if part:IsA("BasePart") and part.CanCollide and not isFloorOrStair(part, myRootPos) then
-					if savedWorldCollisions[part] == nil then
-						savedWorldCollisions[part] = part.CanCollide
-					end
-					part.CanCollide = false
-				end
-			end
-		end
-	end
 
 pcall(function()
 	local Players = game:GetService("Players")
@@ -995,16 +748,8 @@ pcall(function()
 end)
 
 
-	-- 1ª função: Jump inf
-	pcall(function()
-		mainTab:CreateToggle({
-			Title = "Jump inf",
-			Default = false,
-			Callback = function(Value)
-				mainState.JumpInf = (Value == true)
-			end,
-		})
-	end)
+	
+	
 	
 pcall(function()
 	local Players = game:GetService("Players")
@@ -1083,25 +828,444 @@ pcall(function()
 	end)
 end)
 
-	-- 2ª função: noclip
+	pcall(function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local UserInputService = game:GetService("UserInputService")
+	local Workspace = game:GetService("Workspace")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local Teams = game:GetService("Teams")
+
+	local player = Players.LocalPlayer
+	local mainTab = MainTab or rawget(_G, "MainTab")
+	if not mainTab then return end
+	_G.MainTab = mainTab
+
+	local mainState = {
+		JumpInf = false,
+	}
+
+	-- ========== FAST RESPAWN ==========
+	local _FastRespawnMod = (function()
+		local LocalPlayer = Players.LocalPlayer
+
+		local FastRespawn = (function()
+			local DEATH_WINDOW   = 10
+			local HIDE_FRAMES    = 3
+			local FIGHT_TIME     = 0.1
+			local FIRE_INTERVAL  = 0.05
+			local TEAMS_POSITION = 1
+
+			local Enabled         = false
+			local lastAliveCFrame = nil
+			local lastAliveTime   = 0
+			local diedFired       = false
+
+			local neutralSpawnGuard = true
+			local wasOnTeamsMenu    = false
+
+			local HeartbeatConn      = nil
+			local CharacterAddedConn = nil
+			local HumanoidConns      = {}
+
+			local savedCFrameProvider = function() return nil end
+
+			local function getSavedCFrame()
+				local ok, result = pcall(savedCFrameProvider)
+				if ok and typeof(result) == "CFrame" then return result end
+				return nil
+			end
+
+			local teamsMenuReady = false
+			local teamsMenuCheck = function() return false end
+
+			task.spawn(function()
+				local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 60)
+				if not PlayerGui then return end
+
+				local HomeGui = PlayerGui:WaitForChild("Home", 60)
+				if not HomeGui then return end
+
+				local IntroFrame = HomeGui:WaitForChild("IntroFrame", 30)
+				if not IntroFrame then return end
+
+				local ContentBackground = IntroFrame:WaitForChild("ContentBackground", 30)
+				if not ContentBackground then return end
+
+				local MainMenuFrame = ContentBackground:WaitForChild("MainMenuFrame", 30)
+				if not MainMenuFrame then return end
+
+				local TeamsFrame = MainMenuFrame:WaitForChild("TeamsFrame", 30)
+				if not TeamsFrame then return end
+
+				local MenuNavigation
+				pcall(function()
+					MenuNavigation = require(
+						ReplicatedStorage.Scripts.UIController.Intro.MenuNavigation
+					)
+				end)
+
+				teamsMenuCheck = function()
+					if not IntroFrame.Visible then
+						return false
+					end
+					if MenuNavigation and MenuNavigation.getCurrentPosition then
+						local ok, pos = pcall(MenuNavigation.getCurrentPosition)
+						if ok and pos ~= nil then
+							return pos == TEAMS_POSITION
+						end
+					end
+					return TeamsFrame.Visible
+				end
+
+				teamsMenuReady = true
+			end)
+
+			local function isOnTeamsMenu()
+				return teamsMenuReady and teamsMenuCheck()
+			end
+
+			local RequestTeamChange
+			do
+				local Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+				RequestTeamChange = Remotes and Remotes:WaitForChild("RequestTeamChange", 10)
+			end
+
+			local function fireTeamChange(team)
+				if not RequestTeamChange then return end
+				task.spawn(function()
+					pcall(function()
+						RequestTeamChange:InvokeServer(team, 1)
+					end)
+				end)
+			end
+
+			local function switchUntil(team, timeout)
+				timeout = timeout or 5
+				local deadline = tick() + timeout
+				local nextFire = 0
+
+				while tick() < deadline do
+					if not Enabled then return LocalPlayer.Team == team end
+					if LocalPlayer.Team == team then return true end
+
+					local now = tick()
+					if now >= nextFire then
+						fireTeamChange(team)
+						nextFire = now + FIRE_INTERVAL
+					end
+					task.wait()
+				end
+				return LocalPlayer.Team == team
+			end
+
+			local function onDied()
+				if not Enabled then return end
+				if diedFired then return end
+				diedFired = true
+
+				local snapshot = lastAliveCFrame
+				if not snapshot then return end
+				local originalTeam = LocalPlayer.Team or Teams.Neutral
+
+				task.spawn(function()
+					if not switchUntil(Teams.Neutral, 3) then
+						return
+					end
+					if not Enabled then return end
+					if not switchUntil(originalTeam, 6) then
+						return
+					end
+				end)
+			end
+
+			local function teleportSeamless(character, root, target)
+				local hidden = {}
+				for _, d in ipairs(character:GetDescendants()) do
+					if d:IsA("BasePart") then
+						hidden[d] = d.LocalTransparencyModifier
+						d.LocalTransparencyModifier = 1
+					end
+				end
+				local addedConn = character.DescendantAdded:Connect(function(d)
+					if d:IsA("BasePart") then
+						hidden[d] = d.LocalTransparencyModifier
+						d.LocalTransparencyModifier = 1
+					end
+				end)
+
+				root.CFrame = target
+				root.AssemblyLinearVelocity  = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+
+				for _ = 1, HIDE_FRAMES do
+					root.CFrame = target
+					root.AssemblyLinearVelocity = Vector3.zero
+					RunService.RenderStepped:Wait()
+				end
+
+				for part, orig in pairs(hidden) do
+					if part.Parent then
+						part.LocalTransparencyModifier = orig
+					end
+				end
+				addedConn:Disconnect()
+
+				local deadline = tick() + FIGHT_TIME
+				while tick() < deadline do
+					if root.Parent then
+						root.CFrame = target
+					end
+					RunService.RenderStepped:Wait()
+				end
+			end
+
+			local function clearHumanoidConns()
+				for _, c in ipairs(HumanoidConns) do
+					pcall(function() c:Disconnect() end)
+				end
+				HumanoidConns = {}
+			end
+
+			local function bindHumanoid(character)
+				local humanoid = character:WaitForChild("Humanoid", 10)
+				if not humanoid then return end
+				table.insert(HumanoidConns, humanoid.HealthChanged:Connect(function(h)
+					if h <= 0 then onDied() end
+				end))
+				table.insert(HumanoidConns, humanoid.Died:Connect(onDied))
+			end
+
+			local function onCharacterAdded(character)
+				diedFired = false
+				bindHumanoid(character)
+
+				local root = character:WaitForChild("HumanoidRootPart", 10)
+				if not root then return end
+
+				if lastAliveCFrame and (tick() - lastAliveTime) < DEATH_WINDOW then
+					local target = lastAliveCFrame
+					task.spawn(teleportSeamless, character, root, target)
+				end
+			end
+
+			local function enable()
+				if Enabled then return end
+				Enabled        = true
+				diedFired      = false
+				wasOnTeamsMenu = false
+
+				HeartbeatConn = RunService.Heartbeat:Connect(function()
+					local char = LocalPlayer.Character
+					if not char then return end
+					local hum  = char:FindFirstChildOfClass("Humanoid")
+					local root = char:FindFirstChild("HumanoidRootPart")
+					if not (hum and root and hum.Health > 0) then return end
+
+					if neutralSpawnGuard then
+						if isOnTeamsMenu() then
+							lastAliveCFrame = nil
+							lastAliveTime   = 0
+							wasOnTeamsMenu  = true
+							return
+						end
+						if wasOnTeamsMenu then
+							wasOnTeamsMenu    = false
+							neutralSpawnGuard = false
+							lastAliveCFrame   = nil
+							lastAliveTime     = 0
+							return
+						end
+					end
+
+					local saved = getSavedCFrame()
+					lastAliveCFrame = saved or root.CFrame
+					lastAliveTime   = tick()
+				end)
+
+				if LocalPlayer.Character then
+					onCharacterAdded(LocalPlayer.Character)
+				end
+
+				CharacterAddedConn = LocalPlayer.CharacterAdded:Connect(function(char)
+					clearHumanoidConns()
+					onCharacterAdded(char)
+				end)
+			end
+
+			local function disable()
+				if not Enabled then return end
+				Enabled        = false
+				diedFired      = false
+				wasOnTeamsMenu = false
+
+				if HeartbeatConn then
+					HeartbeatConn:Disconnect()
+					HeartbeatConn = nil
+				end
+				if CharacterAddedConn then
+					CharacterAddedConn:Disconnect()
+					CharacterAddedConn = nil
+				end
+
+				clearHumanoidConns()
+				lastAliveCFrame = nil
+				lastAliveTime   = 0
+			end
+
+			return {
+				Set = function(v)
+					if v == true then enable() else disable() end
+					return Enabled
+				end,
+				Get = function() return Enabled end,
+				SetSavedCFrameProvider = function(fn)
+					if type(fn) == "function" then
+						savedCFrameProvider = fn
+					else
+						savedCFrameProvider = function() return nil end
+					end
+				end,
+			}
+		end)()
+
+		return { FastRespawn = FastRespawn }
+	end)()
+
+	-- ========== NO CLIP ==========
+	local _NoClipMod = (function()
+		local localp = Players.LocalPlayer
+		local noclipbool = false
+		local noclipConn = nil
+		local steppedConn = nil
+
+		local function getch()
+			return localp and localp.Character
+		end
+
+		local function setNoclipParts(char, canCollide)
+			if not char then return end
+			for _, v in pairs(char:GetDescendants()) do
+				if v:IsA("BasePart") then
+					v.CanCollide = canCollide
+				end
+			end
+		end
+
+		local function noclip()
+			pcall(function()
+				local scriptsFolder = ReplicatedStorage:FindFirstChild("Scripts")
+				if scriptsFolder then
+					local characterCollision = scriptsFolder:FindFirstChild("CharacterCollision")
+					if characterCollision then
+						characterCollision:Destroy()
+					end
+				end
+			end)
+
+			if noclipbool then return end
+			noclipbool = true
+
+			if steppedConn then
+				steppedConn:Disconnect()
+				steppedConn = nil
+			end
+			steppedConn = RunService.Stepped:Connect(function()
+				if not noclipbool then return end
+				local ch = getch()
+				if ch then
+					for _, v in pairs(ch:GetDescendants()) do
+						if v:IsA("BasePart") and v.CanCollide then
+							v.CanCollide = false
+						end
+					end
+				end
+			end)
+
+			if noclipConn then
+				noclipConn:Disconnect()
+				noclipConn = nil
+			end
+			noclipConn = localp.CharacterAdded:Connect(function(char)
+				task.wait(0.1)
+				if noclipbool then
+					setNoclipParts(char, false)
+				end
+			end)
+		end
+
+		local function unnoclip()
+			noclipbool = false
+
+			if steppedConn then
+				steppedConn:Disconnect()
+				steppedConn = nil
+			end
+			if noclipConn then
+				noclipConn:Disconnect()
+				noclipConn = nil
+			end
+
+			local ch = getch()
+			if ch then
+				if ch:FindFirstChild("Head") then ch.Head.CanCollide = true end
+				if ch:FindFirstChild("Torso") then ch.Torso.CanCollide = true end
+				if ch:FindFirstChild("UpperTorso") then ch.UpperTorso.CanCollide = true end
+				if ch:FindFirstChild("LowerTorso") then ch.LowerTorso.CanCollide = true end
+				if ch:FindFirstChild("HumanoidRootPart") then ch.HumanoidRootPart.CanCollide = true end
+				setNoclipParts(ch, true)
+			end
+		end
+
+		getgenv().noclip = noclip
+		getgenv().unnoclip = unnoclip
+		getgenv().noclipbool = function() return noclipbool end
+
+		return {
+			Set = function(state)
+				if state then noclip() else unnoclip() end
+			end
+		}
+	end)()
+
+	-- ========== TOGGLES ==========
 	pcall(function()
 		mainTab:CreateToggle({
-			Title = "noclip",
+			Title = "Jump inf",
 			Default = false,
 			Callback = function(Value)
-				mainState.Noclip = (Value == true)
-				if not mainState.Noclip then
-					restoreAllNoclip()
+				mainState.JumpInf = (Value == true)
+			end,
+		})
+	end)
+
+	pcall(function()
+		mainTab:CreateToggle({
+			Title = "Fast Respawn",
+			Default = false,
+			Callback = function(State)
+				if _FastRespawnMod and _FastRespawnMod.FastRespawn and _FastRespawnMod.FastRespawn.Set then
+					_FastRespawnMod.FastRespawn.Set(State == true)
 				end
 			end,
 		})
 	end)
 
+	pcall(function()
+		mainTab:CreateToggle({
+			Title = "No Clip",
+			Default = false,
+			Callback = function(State)
+				if _NoClipMod and _NoClipMod.Set then
+					_NoClipMod.Set(State == true)
+				end
+			end,
+		})
+	end)
+
+	-- ========== JUMP INF LOOP ==========
 	if _G.SwatMainJumpConn then
 		pcall(function() _G.SwatMainJumpConn:Disconnect() end)
-	end
-	if _G.SwatMainStepConn then
-		pcall(function() _G.SwatMainStepConn:Disconnect() end)
 	end
 	if _G.SwatMainCharConn then
 		pcall(function() _G.SwatMainCharConn:Disconnect() end)
@@ -1119,24 +1283,25 @@ end)
 	end)
 
 	_G.SwatMainCharConn = player.CharacterAdded:Connect(function()
-		table.clear(savedCharCollisions)
-		table.clear(savedWorldCollisions)
+		-- nada a limpar (noclip agora usa Stepped, não guarda colisões)
 	end)
 
-	_G.SwatMainStepConn = RunService.Stepped:Connect(function()
+	getgenv()._GS_PLAYERLIST_FAST_RESPAWN_CLEANUP = function()
 		pcall(function()
-			local char = player.Character
-			if not char then return end
-
-			if mainState.Noclip then
-				applyNoclipStep(char)
-			elseif next(savedCharCollisions) ~= nil or next(savedWorldCollisions) ~= nil then
-				restoreAllNoclip()
+			if _FastRespawnMod and _FastRespawnMod.FastRespawn and _FastRespawnMod.FastRespawn.Set then
+				_FastRespawnMod.FastRespawn.Set(false)
 			end
 		end)
-	end)
-end)
+	end
 
+	getgenv()._GS_PLAYERLIST_NOCLIP_CLEANUP = function()
+		pcall(function()
+			if _NoClipMod and _NoClipMod.Set then
+				_NoClipMod.Set(false)
+			end
+		end)
+	end
+end)
 pcall(function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -15804,3 +15969,1536 @@ end)
 		end
 	end)
 end)   
+local VisualTab = Window:CreateTab("Visual", "eye")
+
+pcall(function()
+	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local Workspace = game:GetService("Workspace")
+	local TweenService = game:GetService("TweenService")
+	local CoreGui = game:GetService("CoreGui")
+
+	local LocalPlayer = Players.LocalPlayer
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+
+	if env._SWAT_KILLFEED_CLEANUP then
+		pcall(env._SWAT_KILLFEED_CLEANUP)
+	end
+
+	local CONFIG = {
+		MaxEntries = 6,
+		EntryLifetime = 5.0,
+		FadeTime = 0.3,
+		AccentColor = Color3.fromRGB(235, 235, 235),
+		MutedColor = Color3.fromRGB(165, 165, 165),
+	}
+
+	local POSITIONS = {
+		["Top Right"]    = { Position = UDim2.new(1, -376, 0, 24),   Align = Enum.TextXAlignment.Right,  Vertical = Enum.VerticalAlignment.Top },
+		["Top Left"]     = { Position = UDim2.new(0, 16, 0, 24),     Align = Enum.TextXAlignment.Left,   Vertical = Enum.VerticalAlignment.Top },
+		["Bottom Right"] = { Position = UDim2.new(1, -376, 1, -284), Align = Enum.TextXAlignment.Right,  Vertical = Enum.VerticalAlignment.Bottom },
+		["Bottom Left"]  = { Position = UDim2.new(0, 16, 1, -284),   Align = Enum.TextXAlignment.Left,   Vertical = Enum.VerticalAlignment.Bottom },
+		["Center Top"]   = { Position = UDim2.new(0.5, -180, 0, 24), Align = Enum.TextXAlignment.Center, Vertical = Enum.VerticalAlignment.Top },
+	}
+
+	local POSITION_ORDER = { "Top Right", "Top Left", "Bottom Right", "Bottom Left", "Center Top" }
+
+	local currentPositionName = "Top Right"
+	local killFeedEnabled = false
+	local entryCounter = 0
+	local seenEntries = {}
+	local watchConns = {}
+	local destroyed = false
+
+	local ScreenGui = Instance.new("ScreenGui")
+	ScreenGui.Name = "SwatKillFeedGui"
+	ScreenGui.ResetOnSpawn = false
+	ScreenGui.Enabled = false
+	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	if not pcall(function() ScreenGui.Parent = CoreGui end) then
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if pg then ScreenGui.Parent = pg end
+	end
+
+	local FeedContainer = Instance.new("Frame")
+	FeedContainer.Size = UDim2.fromOffset(360, 260)
+	FeedContainer.Position = POSITIONS[currentPositionName].Position
+	FeedContainer.BackgroundTransparency = 1
+	FeedContainer.Parent = ScreenGui
+
+	local FeedLayout = Instance.new("UIListLayout")
+	FeedLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	FeedLayout.Padding = UDim.new(0, 4)
+	FeedLayout.VerticalAlignment = POSITIONS[currentPositionName].Vertical
+	FeedLayout.Parent = FeedContainer
+
+	local function applyKillFeedPosition(posName)
+		local preset = POSITIONS[posName]
+		if not preset then return end
+		currentPositionName = posName
+		FeedContainer.Position = preset.Position
+		FeedLayout.VerticalAlignment = preset.Vertical
+		for _, child in ipairs(FeedContainer:GetChildren()) do
+			if child:IsA("TextLabel") then
+				child.TextXAlignment = preset.Align
+			end
+		end
+	end
+
+	local function clearFeedEntries()
+		for _, child in ipairs(FeedContainer:GetChildren()) do
+			if child:IsA("TextLabel") then child:Destroy() end
+		end
+	end
+
+	local function pushKillFeed(killerDisplay, victimDisplay, weaponName)
+		if not killFeedEnabled or destroyed then return end
+		entryCounter += 1
+
+		local children = {}
+		for _, child in ipairs(FeedContainer:GetChildren()) do
+			if child:IsA("TextLabel") then table.insert(children, child) end
+		end
+		table.sort(children, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+		while #children >= CONFIG.MaxEntries do
+			local oldest = table.remove(children, 1)
+			if oldest then oldest:Destroy() end
+		end
+
+		local preset = POSITIONS[currentPositionName] or POSITIONS["Top Right"]
+		local label = Instance.new("TextLabel")
+		label.Name = "KillText"
+		label.Size = UDim2.new(1, 0, 0, 20)
+		label.BackgroundTransparency = 1
+		label.RichText = true
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 13
+		label.TextXAlignment = preset.Align
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.TextStrokeTransparency = 0.45
+		label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+		label.TextTransparency = 1
+		label.LayoutOrder = entryCounter
+		label.Text = string.format(
+			"<font color='rgb(%d,%d,%d)'>%s</font> <font color='rgb(%d,%d,%d)'>[%s] &gt;</font> <font color='rgb(%d,%d,%d)'>%s</font>",
+			math.floor(CONFIG.AccentColor.R * 255), math.floor(CONFIG.AccentColor.G * 255), math.floor(CONFIG.AccentColor.B * 255), killerDisplay,
+			math.floor(CONFIG.MutedColor.R * 255), math.floor(CONFIG.MutedColor.G * 255), math.floor(CONFIG.MutedColor.B * 255), weaponName,
+			math.floor(CONFIG.AccentColor.R * 255), math.floor(CONFIG.AccentColor.G * 255), math.floor(CONFIG.AccentColor.B * 255), victimDisplay
+		)
+		label.Parent = FeedContainer
+
+		TweenService:Create(label, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 0 }):Play()
+		task.delay(CONFIG.EntryLifetime, function()
+			if not label.Parent or destroyed then return end
+			local tw = TweenService:Create(label, TweenInfo.new(CONFIG.FadeTime), { TextTransparency = 1, TextStrokeTransparency = 1 })
+			tw:Play()
+			tw.Completed:Wait()
+			if label.Parent then label:Destroy() end
+		end)
+	end
+
+	local function onKillFeedEntry(entry)
+		if not killFeedEnabled or destroyed or not entry or not entry:IsA("IntValue") or seenEntries[entry] then return end
+		local killerDisplay, _, victimDisplay, weapon = entry.Name:match("^(.-)%s*%(@(.-)%)%s*killed%s+(.-)%s+with%s+(.+)$")
+		if not killerDisplay or not victimDisplay or not weapon then return end
+		seenEntries[entry] = true
+		pushKillFeed(killerDisplay, victimDisplay, weapon)
+	end
+
+	local function disconnectWatchers()
+		for i = #watchConns, 1, -1 do
+			pcall(function() watchConns[i]:Disconnect() end)
+			watchConns[i] = nil
+		end
+	end
+
+	local function watchContainer(container)
+		for _, desc in ipairs(container:GetDescendants()) do
+			if desc:IsA("IntValue") then onKillFeedEntry(desc) end
+		end
+		table.insert(watchConns, container.DescendantAdded:Connect(function(desc)
+			if killFeedEnabled and not destroyed and desc:IsA("IntValue") then
+				task.defer(onKillFeedEntry, desc)
+			end
+		end))
+	end
+
+	local function setKillFeedEnabled(state)
+		killFeedEnabled = state == true
+		ScreenGui.Enabled = killFeedEnabled
+		disconnectWatchers()
+		if killFeedEnabled then
+			watchContainer(ReplicatedStorage)
+			watchContainer(Workspace)
+		else
+			clearFeedEntries()
+		end
+	end
+
+	VisualTab:CreateToggle({
+		Title = "Kill feedback",
+		Default = false,
+		Callback = function(state)
+			setKillFeedEnabled(state == true)
+		end,
+	})
+
+	if VisualTab.CreateDropdown then
+		VisualTab:CreateDropdown({
+			Title = "Kill Feed Position",
+			Options = POSITION_ORDER,
+			Values = POSITION_ORDER,
+			List = POSITION_ORDER,
+			Items = POSITION_ORDER,
+			Default = currentPositionName,
+			Callback = function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				applyKillFeedPosition(tostring(picked))
+			end
+		})
+	elseif VisualTab.AddDropdown then
+		VisualTab:AddDropdown("Kill Feed Position", POSITION_ORDER, currentPositionName, function(v)
+			local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+			applyKillFeedPosition(tostring(picked))
+		end)
+	end
+
+	env._SWAT_KILLFEED_CLEANUP = function()
+		destroyed = true
+		setKillFeedEnabled(false)
+		table.clear(seenEntries)
+		if ScreenGui then ScreenGui:Destroy() end
+	end
+end)
+pcall(function()
+	local Players = game:GetService("Players")
+	local Workspace = game:GetService("Workspace")
+	local RunService = game:GetService("RunService")
+
+	local LocalPlayer = Players.LocalPlayer
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+
+	if env._SWAT_BACKFIRE_CLEANUP then
+		pcall(env._SWAT_BACKFIRE_CLEANUP)
+	end
+
+	local EFFECTS = {
+		["Fire"] = {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 180)),
+				ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 110, 20)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 10, 0)),
+			}),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.35),
+				NumberSequenceKeypoint.new(0.55, 0.9),
+				NumberSequenceKeypoint.new(1, 0),
+			}),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.15),
+				NumberSequenceKeypoint.new(0.7, 0.55),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Lifetime = NumberRange.new(0.28, 0.55),
+			Rate = 48,
+			Speed = NumberRange.new(2.5, 6.5),
+			SpreadAngle = Vector2.new(28, 28),
+			LightEmission = 0.85,
+			LightInfluence = 0.15,
+			Drag = 2,
+		},
+		["Ice"] = {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(230, 250, 255)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(120, 200, 255)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 90, 160)),
+			}),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.1),
+				NumberSequenceKeypoint.new(0.5, 0.7),
+				NumberSequenceKeypoint.new(1, 0),
+			}),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.2),
+				NumberSequenceKeypoint.new(0.8, 0.6),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Lifetime = NumberRange.new(0.4, 0.8),
+			Rate = 30,
+			Speed = NumberRange.new(1.5, 4),
+			SpreadAngle = Vector2.new(20, 20),
+			LightEmission = 0.6,
+			LightInfluence = 0.2,
+			Drag = 3,
+		},
+		["Smoke"] = {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 120, 120)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(70, 70, 70)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 20, 20)),
+			}),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.6),
+				NumberSequenceKeypoint.new(0.5, 2.4),
+				NumberSequenceKeypoint.new(1, 3.2),
+			}),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.4),
+				NumberSequenceKeypoint.new(0.5, 0.6),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Lifetime = NumberRange.new(0.9, 1.6),
+			Rate = 22,
+			Speed = NumberRange.new(1, 2.5),
+			SpreadAngle = Vector2.new(35, 35),
+			LightEmission = 0,
+			LightInfluence = 0.5,
+			Drag = 1,
+		},
+		["Electric"] = {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 200)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 220, 0)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 80, 0)),
+			}),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.8),
+				NumberSequenceKeypoint.new(0.5, 0.4),
+				NumberSequenceKeypoint.new(1, 0),
+			}),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0),
+				NumberSequenceKeypoint.new(0.6, 0.2),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Lifetime = NumberRange.new(0.12, 0.3),
+			Rate = 90,
+			Speed = NumberRange.new(3, 7),
+			SpreadAngle = Vector2.new(60, 60),
+			LightEmission = 1,
+			LightInfluence = 0,
+			Drag = 0,
+		},
+		["Poison"] = {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(180, 255, 120)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(80, 200, 40)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 60, 10)),
+			}),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.2),
+				NumberSequenceKeypoint.new(0.5, 1.8),
+				NumberSequenceKeypoint.new(1, 2.4),
+			}),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.3),
+				NumberSequenceKeypoint.new(0.6, 0.5),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Lifetime = NumberRange.new(0.7, 1.3),
+			Rate = 30,
+			Speed = NumberRange.new(1, 3),
+			SpreadAngle = Vector2.new(30, 30),
+			LightEmission = 0.4,
+			LightInfluence = 0.2,
+			Drag = 2,
+		},
+		["Shadow"] = {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 0, 80)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(15, 0, 30)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
+			}),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.8),
+				NumberSequenceKeypoint.new(0.5, 2.2),
+				NumberSequenceKeypoint.new(1, 2.8),
+			}),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.2),
+				NumberSequenceKeypoint.new(0.5, 0.5),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Lifetime = NumberRange.new(0.8, 1.4),
+			Rate = 26,
+			Speed = NumberRange.new(1.2, 2.8),
+			SpreadAngle = Vector2.new(25, 25),
+			LightEmission = 0,
+			LightInfluence = 0,
+			Drag = 1.5,
+		},
+	}
+
+	local EFFECT_ORDER = { "Fire", "Ice", "Smoke", "Electric", "Poison", "Shadow" }
+
+	local backFireEnabled = false
+	local currentEffectName = "Fire"
+
+	local fireAnchor = nil
+	local fireAttachment = nil
+	local fireEmitter = nil
+	local fireStepConn = nil
+	local fireCharConn = nil
+	local destroyed = false
+
+	local function applyEffectToEmitter(effectName)
+		local cfg = EFFECTS[effectName]
+		if not cfg or not fireEmitter then return end
+		fireEmitter.Color = cfg.Color
+		fireEmitter.Size = cfg.Size
+		fireEmitter.Transparency = cfg.Transparency
+		fireEmitter.Lifetime = cfg.Lifetime
+		fireEmitter.Rate = cfg.Rate
+		fireEmitter.Speed = cfg.Speed
+		fireEmitter.SpreadAngle = cfg.SpreadAngle
+		fireEmitter.LightEmission = cfg.LightEmission
+		fireEmitter.LightInfluence = cfg.LightInfluence
+		fireEmitter.Drag = cfg.Drag
+	end
+
+	local function destroyBackFire()
+		if fireStepConn then pcall(function() fireStepConn:Disconnect() end) fireStepConn = nil end
+		if fireEmitter then pcall(function() fireEmitter:Destroy() end) fireEmitter = nil end
+		if fireAttachment then pcall(function() fireAttachment:Destroy() end) fireAttachment = nil end
+		if fireAnchor then pcall(function() fireAnchor:Destroy() end) fireAnchor = nil end
+	end
+
+	local function ensureBackFireRig()
+		if fireAnchor and fireAnchor.Parent and fireEmitter and fireEmitter.Parent then
+			return
+		end
+		destroyBackFire()
+
+		local anchor = Instance.new("Part")
+		anchor.Name = "SwatBackFireAnchor"
+		anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+		anchor.Transparency = 1
+		anchor.Anchored = true
+		anchor.CanCollide = false
+		anchor.CanQuery = false
+		anchor.CanTouch = false
+		anchor.Massless = true
+		anchor.Parent = Workspace
+
+		local att = Instance.new("Attachment")
+		att.Name = "BackFireAttachment"
+		att.Parent = anchor
+
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Name = "BackFireEmitter"
+		emitter.Parent = att
+		emitter.Enabled = false
+		emitter.EmissionDirection = Enum.NormalId.Top
+		emitter.RotSpeed = NumberRange.new(-90, 90)
+		emitter.Rotation = NumberRange.new(0, 360)
+
+		fireAnchor = anchor
+		fireAttachment = att
+		fireEmitter = emitter
+
+		applyEffectToEmitter(currentEffectName)
+	end
+
+	local function setBackFireEffect(effectName)
+		if not EFFECTS[effectName] then return end
+		currentEffectName = effectName
+		if fireEmitter then
+			applyEffectToEmitter(effectName)
+		end
+	end
+
+	local function setBackFireEnabled(state)
+		backFireEnabled = state == true
+		if not backFireEnabled then
+			if fireCharConn then
+				pcall(function() fireCharConn:Disconnect() end)
+				fireCharConn = nil
+			end
+			destroyBackFire()
+			return
+		end
+
+		ensureBackFireRig()
+		if not fireCharConn then
+			fireCharConn = LocalPlayer.CharacterAdded:Connect(function()
+				if backFireEnabled then
+					task.defer(ensureBackFireRig)
+				end
+			end)
+		end
+
+		if fireStepConn then
+			pcall(function() fireStepConn:Disconnect() end)
+			fireStepConn = nil
+		end
+
+		fireStepConn = RunService.RenderStepped:Connect(function()
+			if not backFireEnabled or destroyed then return end
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+
+			if not hum or not root or hum.Health <= 0 then
+				if fireEmitter then fireEmitter.Enabled = false end
+				return
+			end
+
+			local isMoving = hum.MoveDirection.Magnitude > 0.08 or root.AssemblyLinearVelocity.Magnitude > 1.5
+			ensureBackFireRig()
+			fireAnchor.CFrame = root.CFrame * CFrame.new(0, 0.15, 0.72)
+			fireEmitter.Enabled = isMoving
+		end)
+	end
+
+	VisualTab:CreateToggle({
+		Title = "Back Fire (Walk)",
+		Default = false,
+		Callback = function(state)
+			setBackFireEnabled(state == true)
+		end,
+	})
+
+	if VisualTab.CreateDropdown then
+		VisualTab:CreateDropdown({
+			Title = "Back Fire Effect",
+			Options = EFFECT_ORDER,
+			Values = EFFECT_ORDER,
+			List = EFFECT_ORDER,
+			Items = EFFECT_ORDER,
+			Default = currentEffectName,
+			Callback = function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				setBackFireEffect(tostring(picked))
+			end
+		})
+	elseif VisualTab.AddDropdown then
+		VisualTab:AddDropdown("Back Fire Effect", EFFECT_ORDER, currentEffectName, function(v)
+			local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+			setBackFireEffect(tostring(picked))
+		end)
+	end
+
+	env._SWAT_BACKFIRE_CLEANUP = function()
+		destroyed = true
+		backFireEnabled = false
+		if fireCharConn then
+			pcall(function() fireCharConn:Disconnect() end)
+			fireCharConn = nil
+		end
+		destroyBackFire()
+	end
+end)
+pcall(function()
+	local Players = game:GetService("Players")
+	local Workspace = game:GetService("Workspace")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+	local LocalPlayer = Players.LocalPlayer
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+
+	if env._SWAT_TRACER_CLEANUP then
+		pcall(env._SWAT_TRACER_CLEANUP)
+	end
+
+	local tracerEnabled = false
+	local currentColor = Color3.fromRGB(255, 200, 60)
+	local tracked = {}
+	local conns = {}
+	local running = true
+
+	local NAME_KEYS = {
+		"tracer", "bullet", "muzzle", "flash", "beam", "spark",
+		"shot", "ray", "laser", "slug", "shell", "trail", "impact"
+	}
+
+	local PRESET_COLORS = {
+		["Gold"]   = Color3.fromRGB(255, 200, 60),
+		["Red"]    = Color3.fromRGB(255, 60, 60),
+		["Blue"]   = Color3.fromRGB(60, 140, 255),
+		["Green"]  = Color3.fromRGB(80, 255, 120),
+		["Purple"] = Color3.fromRGB(180, 80, 255),
+		["Cyan"]   = Color3.fromRGB(60, 255, 255),
+		["Pink"]   = Color3.fromRGB(255, 90, 200),
+		["White"]  = Color3.fromRGB(255, 255, 255),
+	}
+	local COLOR_ORDER = { "Gold", "Red", "Blue", "Green", "Purple", "Cyan", "Pink", "White" }
+
+	local function buildSequence(color)
+		local r, g, b = color.R, color.G, color.B
+		local core = Color3.new(math.min(1, r * 0.45 + 0.55), math.min(1, g * 0.45 + 0.55), math.min(1, b * 0.45 + 0.55))
+		local tail = Color3.new(r * 0.4, g * 0.4, b * 0.4)
+		return ColorSequence.new({
+			ColorSequenceKeypoint.new(0, core),
+			ColorSequenceKeypoint.new(0.5, color),
+			ColorSequenceKeypoint.new(1, tail),
+		})
+	end
+
+	local function hasShotKeyword(obj)
+		local n = string.lower(obj.Name)
+		for _, k in ipairs(NAME_KEYS) do
+			if n:find(k, 1, true) then return true end
+		end
+		local p = obj.Parent
+		if p and p ~= Workspace then
+			local pn = string.lower(p.Name)
+			for _, k in ipairs(NAME_KEYS) do
+				if pn:find(k, 1, true) then return true end
+			end
+		end
+		return false
+	end
+
+	local function isShotEffect(obj)
+		if obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("ParticleEmitter") then
+			return true
+		end
+		if obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+			return hasShotKeyword(obj) or (obj.Parent and obj.Parent:IsA("BasePart") and obj.Parent.Name == "Muzzle")
+		end
+		if obj:IsA("BasePart") then
+			if obj.Material == Enum.Material.Neon and (obj.Size.Z > 1.5 or hasShotKeyword(obj)) then
+				return true
+			end
+			return hasShotKeyword(obj)
+		end
+		return false
+	end
+
+	local function applyColorToObject(obj, color)
+		if not obj or not obj.Parent then return end
+		pcall(function()
+			if obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("ParticleEmitter") then
+				obj.Color = buildSequence(color)
+			elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+				obj.Color = color
+			elseif obj:IsA("BasePart") then
+				obj.Color = color
+			end
+		end)
+	end
+
+	local function registerEffect(obj)
+		if not tracerEnabled or not isShotEffect(obj) then return end
+		if tracked[obj] == nil then
+			local orig = nil
+			pcall(function() orig = obj.Color end)
+			if orig == nil then return end
+			tracked[obj] = orig
+		end
+		applyColorToObject(obj, currentColor)
+	end
+
+	local function watchRoot(root)
+		if not root then return end
+		for _, desc in ipairs(root:GetDescendants()) do
+			registerEffect(desc)
+		end
+		table.insert(conns, root.DescendantAdded:Connect(function(desc)
+			if tracerEnabled then
+				registerEffect(desc)
+				task.defer(registerEffect, desc)
+			end
+		end))
+	end
+
+	local function restoreColors()
+		for obj, orig in pairs(tracked) do
+			if obj and obj.Parent and orig ~= nil then
+				pcall(function() obj.Color = orig end)
+			end
+			tracked[obj] = nil
+		end
+	end
+
+	local function setTracerColor(color)
+		if typeof(color) ~= "Color3" then return end
+		currentColor = color
+		if not tracerEnabled then return end
+		for obj in pairs(tracked) do
+			if obj and obj.Parent then
+				applyColorToObject(obj, currentColor)
+			else
+				tracked[obj] = nil
+			end
+		end
+	end
+
+	local function setTracerEnabled(state)
+		tracerEnabled = state == true
+		if tracerEnabled then
+			watchRoot(Workspace)
+			if Workspace.CurrentCamera then watchRoot(Workspace.CurrentCamera) end
+			if LocalPlayer.Character then watchRoot(LocalPlayer.Character) end
+			local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+			if bp then watchRoot(bp) end
+		else
+			restoreColors()
+		end
+	end
+
+	table.insert(conns, Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		if tracerEnabled and Workspace.CurrentCamera then
+			watchRoot(Workspace.CurrentCamera)
+		end
+	end))
+
+	table.insert(conns, LocalPlayer.CharacterAdded:Connect(function(char)
+		if tracerEnabled then watchRoot(char) end
+	end))
+
+	task.spawn(function()
+		while running do
+			if tracerEnabled then
+				for obj in pairs(tracked) do
+					if not obj or not obj.Parent then
+						tracked[obj] = nil
+					else
+						applyColorToObject(obj, currentColor)
+					end
+				end
+			end
+			task.wait(0.25)
+		end
+	end)
+
+	VisualTab:CreateToggle({
+		Title = "Shot Color",
+		Default = false,
+		Callback = function(state)
+			setTracerEnabled(state == true)
+		end,
+	})
+
+	if VisualTab.CreateDropdown then
+		VisualTab:CreateDropdown({
+			Title = "Shot Color Preset",
+			Options = COLOR_ORDER,
+			Values = COLOR_ORDER,
+			List = COLOR_ORDER,
+			Items = COLOR_ORDER,
+			Default = "Gold",
+			Callback = function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				local c = PRESET_COLORS[tostring(picked)]
+				if c then setTracerColor(c) end
+			end
+		})
+	elseif VisualTab.AddDropdown then
+		VisualTab:AddDropdown("Shot Color Preset", COLOR_ORDER, "Gold", function(v)
+			local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+			local c = PRESET_COLORS[tostring(picked)]
+			if c then setTracerColor(c) end
+		end)
+	end
+
+	if VisualTab.CreateColorpicker then
+		pcall(function()
+			VisualTab:CreateColorpicker({
+				Title = "Shot Color Custom",
+				Default = currentColor,
+				Callback = function(color)
+					setTracerColor(color)
+				end,
+			})
+		end)
+	elseif VisualTab.AddColorPicker then
+		pcall(function()
+			VisualTab:AddColorPicker("Shot Color Custom", currentColor, function(color)
+				setTracerColor(color)
+			end)
+		end)
+	end
+
+	env._SWAT_TRACER_CLEANUP = function()
+		running = false
+		tracerEnabled = false
+		restoreColors()
+		for _, c in ipairs(conns) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(conns)
+	end
+end)
+pcall(function()
+	local Players = game:GetService("Players")
+	local Workspace = game:GetService("Workspace")
+	local RunService = game:GetService("RunService")
+	local TweenService = game:GetService("TweenService")
+	local CoreGui = game:GetService("CoreGui")
+
+	local LocalPlayer = Players.LocalPlayer
+	local Camera = Workspace.CurrentCamera
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+
+	if env._SWAT_DAMAGE_CLEANUP then
+		pcall(env._SWAT_DAMAGE_CLEANUP)
+	end
+
+	local damageEnabled = false
+	local damageColor = Color3.fromRGB(80, 170, 255)
+	local destroyed = false
+	local trackedHumans = {}
+	local conns = {}
+
+	local PRESET_COLORS = {
+		["Blue"]   = Color3.fromRGB(80, 170, 255),
+		["Cyan"]   = Color3.fromRGB(60, 255, 255),
+		["Red"]    = Color3.fromRGB(255, 70, 70),
+		["Green"]  = Color3.fromRGB(80, 255, 120),
+		["Yellow"] = Color3.fromRGB(255, 220, 60),
+		["Purple"] = Color3.fromRGB(190, 90, 255),
+		["Pink"]   = Color3.fromRGB(255, 100, 200),
+		["White"]  = Color3.fromRGB(255, 255, 255),
+	}
+	local COLOR_ORDER = { "Blue", "Cyan", "Red", "Green", "Yellow", "Purple", "Pink", "White" }
+
+	local ScreenGui = Instance.new("ScreenGui")
+	ScreenGui.Name = "SwatDamageGui"
+	ScreenGui.ResetOnSpawn = false
+	ScreenGui.Enabled = false
+	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	if not pcall(function() ScreenGui.Parent = CoreGui end) then
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if pg then ScreenGui.Parent = pg end
+	end
+
+	local function spawnDamagePopup(position, amount)
+		if not damageEnabled or destroyed then return end
+		local label = Instance.new("TextLabel")
+		label.Name = "DamagePopup"
+		label.Size = UDim2.fromOffset(80, 30)
+		label.BackgroundTransparency = 1
+		label.AnchorPoint = Vector2.new(0.5, 0.5)
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 22
+		label.TextColor3 = damageColor
+		label.TextStrokeTransparency = 0.3
+		label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+		label.TextTransparency = 0
+		label.Text = "-" .. tostring(math.floor(amount + 0.5))
+		label.Parent = ScreenGui
+
+		local function updatePos()
+			if not label.Parent then return end
+			local cam = Workspace.CurrentCamera
+			if not cam then return end
+			local screenPos, onScreen = cam:WorldToViewportPoint(position)
+			if onScreen then
+				label.Position = UDim2.fromOffset(screenPos.X, screenPos.Y)
+				label.Visible = true
+			else
+				label.Visible = false
+			end
+		end
+
+		updatePos()
+		local updateConn = RunService.RenderStepped:Connect(updatePos)
+
+		local upTween = TweenService:Create(label, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = label.Position - UDim2.fromOffset(0, 40),
+			TextTransparency = 1,
+			TextStrokeTransparency = 1,
+		})
+		upTween:Play()
+		upTween.Completed:Connect(function()
+			if updateConn then updateConn:Disconnect() end
+			if label and label.Parent then label:Destroy() end
+		end)
+	end
+
+	local function bindHumanoid(hum)
+		if not hum or trackedHumans[hum] then return end
+		trackedHumans[hum] = true
+		local lastHealth = hum.Health
+		table.insert(conns, hum.HealthChanged:Connect(function(newHealth)
+			if not damageEnabled or destroyed then return end
+			local diff = lastHealth - newHealth
+			lastHealth = newHealth
+			if diff > 0.5 then
+				local char = hum.Parent
+				local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+				if head then
+					spawnDamagePopup(head.Position + Vector3.new(0, 2, 0), diff)
+				end
+			end
+		end))
+	end
+
+	local function scanCharacter(char)
+		if not char then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then bindHumanoid(hum) end
+	end
+
+	local function setDamageEnabled(state)
+		damageEnabled = state == true
+		ScreenGui.Enabled = damageEnabled
+		if damageEnabled then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				scanCharacter(plr.Character)
+			end
+		end
+	end
+
+	local function setDamageColor(color)
+		if typeof(color) == "Color3" then
+			damageColor = color
+		end
+	end
+
+	table.insert(conns, Players.PlayerAdded:Connect(function(plr)
+		table.insert(conns, plr.CharacterAdded:Connect(function(char)
+			task.defer(scanCharacter, char)
+		end))
+	end))
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		table.insert(conns, plr.CharacterAdded:Connect(function(char)
+			task.defer(scanCharacter, char)
+		end))
+		scanCharacter(plr.Character)
+	end
+
+	VisualTab:CreateToggle({
+		Title = "Damage Numbers",
+		Default = false,
+		Callback = function(state)
+			setDamageEnabled(state == true)
+		end,
+	})
+
+	if VisualTab.CreateDropdown then
+		VisualTab:CreateDropdown({
+			Title = "Damage Color",
+			Options = COLOR_ORDER,
+			Values = COLOR_ORDER,
+			List = COLOR_ORDER,
+			Items = COLOR_ORDER,
+			Default = "Blue",
+			Callback = function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				local c = PRESET_COLORS[tostring(picked)]
+				if c then setDamageColor(c) end
+			end
+		})
+	elseif VisualTab.AddDropdown then
+		VisualTab:AddDropdown("Damage Color", COLOR_ORDER, "Blue", function(v)
+			local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+			local c = PRESET_COLORS[tostring(picked)]
+			if c then setDamageColor(c) end
+		end)
+	end
+
+	if VisualTab.CreateColorpicker then
+		pcall(function()
+			VisualTab:CreateColorpicker({
+				Title = "Damage Color Custom",
+				Default = damageColor,
+				Callback = function(color)
+					setDamageColor(color)
+				end,
+			})
+		end)
+	elseif VisualTab.AddColorPicker then
+		pcall(function()
+			VisualTab:AddColorPicker("Damage Color Custom", damageColor, function(color)
+				setDamageColor(color)
+			end)
+		end)
+	end
+
+	env._SWAT_DAMAGE_CLEANUP = function()
+		destroyed = true
+		damageEnabled = false
+		ScreenGui.Enabled = false
+		for _, c in ipairs(conns) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(conns)
+		table.clear(trackedHumans)
+		if ScreenGui then ScreenGui:Destroy() end
+	end
+end)
+pcall(function()
+	local Players = game:GetService("Players")
+	local Workspace = game:GetService("Workspace")
+	local RunService = game:GetService("RunService")
+	local TweenService = game:GetService("TweenService")
+	local Debris = game:GetService("Debris")
+
+	local LocalPlayer = Players.LocalPlayer
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+
+	if env._SWAT_KILLFX_CLEANUP then
+		pcall(env._SWAT_KILLFX_CLEANUP)
+	end
+
+	local killFxEnabled = false
+	local currentEffect = "Black Hole"
+	local destroyed = false
+	local conns = {}
+	local activeEffects = {}
+
+	local EFFECT_ORDER = { "Black Hole", "Nova", "Vortex", "Shatter", "Lightning", "Soul Fire", "Frost" }
+
+	local function trackEffect(part, lifetime)
+		activeEffects[part] = true
+		Debris:AddItem(part, lifetime)
+		task.delay(lifetime, function()
+			activeEffects[part] = nil
+		end)
+	end
+
+	local function makePart(parent, size, cframe, color, material, transparency)
+		local p = Instance.new("Part")
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.Size = size
+		p.CFrame = cframe
+		p.Color = color
+		p.Material = material or Enum.Material.Neon
+		p.Transparency = transparency or 0
+		p.Parent = parent
+		return p
+	end
+
+	local function makeSphere(parent, position, radius, color, transparency)
+		local s = Instance.new("Part")
+		s.Shape = Enum.PartType.Ball
+		s.Anchored = true
+		s.CanCollide = false
+		s.CanQuery = false
+		s.CanTouch = false
+		s.Massless = true
+		s.Size = Vector3.new(radius * 2, radius * 2, radius * 2)
+		s.Position = position
+		s.Color = color
+		s.Material = Enum.Material.Neon
+		s.Transparency = transparency or 0
+		s.Parent = parent
+		return s
+	end
+
+	local function effect_BlackHole(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_BlackHole"
+		root.Parent = Workspace
+
+		local core = makeSphere(root, position, 0.5, Color3.fromRGB(10, 0, 30), 0)
+		local ring = Instance.new("Part")
+		ring.Shape = Enum.PartType.Ball
+		ring.Anchored = true
+		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
+		ring.Massless = true
+		ring.Size = Vector3.new(1, 1, 1)
+		ring.Position = position
+		ring.Color = Color3.fromRGB(120, 60, 255)
+		ring.Material = Enum.Material.Neon
+		ring.Transparency = 0.1
+		ring.Parent = root
+
+		local att = Instance.new("Attachment")
+		att.Parent = core
+
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Parent = att
+		emitter.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(180, 120, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(90, 40, 200)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 0, 30)),
+		})
+		emitter.LightEmission = 1
+		emitter.LightInfluence = 0
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.4),
+			NumberSequenceKeypoint.new(0.5, 0.9),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.7, 0.4),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.6, 1.2)
+		emitter.Rate = 80
+		emitter.Speed = NumberRange.new(6, 14)
+		emitter.SpreadAngle = Vector2.new(180, 180)
+		emitter.Drag = -2
+		emitter.RotSpeed = NumberRange.new(-200, 200)
+		emitter.Rotation = NumberRange.new(0, 360)
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(120, 60, 255)
+		light.Range = 14
+		light.Brightness = 4
+		light.Parent = core
+
+		TweenService:Create(core, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Size = Vector3.new(8, 8, 8),
+		}):Play()
+		TweenService:Create(ring, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Size = Vector3.new(10, 10, 10),
+			Transparency = 1,
+		}):Play()
+		TweenService:Create(light, TweenInfo.new(0.9), { Brightness = 0 }):Play()
+
+		task.delay(0.9, function()
+			emitter.Enabled = false
+			TweenService:Create(core, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+			TweenService:Create(ring, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+			task.delay(0.45, function()
+				if root and root.Parent then root:Destroy() end
+			end)
+		end)
+
+		trackEffect(root, 2)
+	end
+
+	local function effect_Nova(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_Nova"
+		root.Parent = Workspace
+
+		local core = makeSphere(root, position, 0.6, Color3.fromRGB(255, 200, 80), 0)
+		local shell = makeSphere(root, position, 0.6, Color3.fromRGB(255, 120, 30), 0.4)
+
+		local att = Instance.new("Attachment")
+		att.Parent = core
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Parent = att
+		emitter.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 200)),
+			ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 160, 40)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 40, 0)),
+		})
+		emitter.LightEmission = 1
+		emitter.LightInfluence = 0
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.9),
+			NumberSequenceKeypoint.new(0.5, 0.6),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.7, 0.3),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.4, 0.8)
+		emitter.Rate = 0
+		emitter.Speed = NumberRange.new(12, 24)
+		emitter.SpreadAngle = Vector2.new(180, 180)
+		emitter.Drag = 4
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 180, 60)
+		light.Range = 18
+		light.Brightness = 5
+		light.Parent = core
+
+		emitter:Emit(80)
+
+		TweenService:Create(core, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(14, 14, 14),
+			Transparency = 1,
+		}):Play()
+		TweenService:Create(shell, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(18, 18, 18),
+			Transparency = 1,
+		}):Play()
+		TweenService:Create(light, TweenInfo.new(0.7), { Brightness = 0 }):Play()
+
+		task.delay(1, function()
+			if root and root.Parent then root:Destroy() end
+		end)
+		trackEffect(root, 1.2)
+	end
+
+	local function effect_Vortex(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_Vortex"
+		root.Parent = Workspace
+
+		local center = makePart(root, Vector3.new(0.1, 0.1, 0.1), CFrame.new(position), Color3.fromRGB(120, 0, 255), Enum.Material.Neon, 1)
+
+		for i = 1, 3 do
+			local ring = makeSphere(root, position, 0.8 + i * 0.5, Color3.fromRGB(140 - i * 20, 40, 255), 0.2)
+			ring.Material = Enum.Material.ForceField
+			ring.Shape = Enum.PartType.Ball
+			TweenService:Create(ring, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = Vector3.new(12, 12, 12),
+				Transparency = 1,
+			}):Play()
+		end
+
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Parent = center
+		emitter.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(200, 140, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 0, 120)),
+		})
+		emitter.LightEmission = 1
+		emitter.LightInfluence = 0
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.5, 1)
+		emitter.Rate = 120
+		emitter.Speed = NumberRange.new(4, 10)
+		emitter.SpreadAngle = Vector2.new(180, 180)
+		emitter.Drag = -1
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(140, 40, 255)
+		light.Range = 16
+		light.Brightness = 4
+		light.Parent = center
+
+		task.delay(1.1, function()
+			emitter.Enabled = false
+			TweenService:Create(light, TweenInfo.new(0.5), { Brightness = 0 }):Play()
+		end)
+
+		task.delay(1.6, function()
+			if root and root.Parent then root:Destroy() end
+		end)
+		trackEffect(root, 1.8)
+	end
+
+	local function effect_Shatter(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_Shatter"
+		root.Parent = Workspace
+
+		for i = 1, 14 do
+			local offset = Vector3.new(
+				math.random(-3, 3),
+				math.random(-1, 4),
+				math.random(-3, 3)
+			)
+			local shard = makePart(root, Vector3.new(0.4, 0.4, 0.4), CFrame.new(position), Color3.fromRGB(200, 230, 255), Enum.Material.Glass, 0.2)
+			shard.Size = Vector3.new(math.random(2, 5) / 10, math.random(2, 5) / 10, math.random(6, 12) / 10)
+			shard.CFrame = CFrame.new(position + offset) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
+
+			TweenService:Create(shard, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				CFrame = CFrame.new(position + offset * 4),
+				Transparency = 1,
+			}):Play()
+		end
+
+		local flash = makeSphere(root, position, 0.5, Color3.fromRGB(180, 220, 255), 0)
+		TweenService:Create(flash, TweenInfo.new(0.4), { Size = Vector3.new(8, 8, 8), Transparency = 1 }):Play()
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(180, 220, 255)
+		light.Range = 14
+		light.Brightness = 4
+		light.Parent = flash
+		TweenService:Create(light, TweenInfo.new(0.4), { Brightness = 0 }):Play()
+
+		task.delay(1, function()
+			if root and root.Parent then root:Destroy() end
+		end)
+		trackEffect(root, 1.2)
+	end
+
+	local function effect_Lightning(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_Lightning"
+		root.Parent = Workspace
+
+		local flash = makeSphere(root, position, 0.4, Color3.fromRGB(255, 255, 220), 0)
+		TweenService:Create(flash, TweenInfo.new(0.3), { Size = Vector3.new(6, 6, 6), Transparency = 1 }):Play()
+
+		for i = 1, 5 do
+			local att = Instance.new("Attachment")
+			att.Parent = flash
+			local beam = Instance.new("Beam")
+			beam.Parent = att
+			beam.Attachment0 = att
+			beam.Attachment1 = att
+			beam.Width0 = 0.4
+			beam.Width1 = 0.1
+			beam.FaceCamera = true
+			beam.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 220, 80)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 120, 0)),
+			})
+			beam.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			beam.LightEmission = 1
+			beam.LightInfluence = 0
+
+			local target = position + Vector3.new(
+				math.random(-6, 6),
+				math.random(2, 8),
+				math.random(-6, 6)
+			)
+			local ray = Instance.new("Attachment")
+			ray.Parent = root
+			ray.WorldPosition = target
+			beam.Attachment1 = ray
+			beam.Enabled = true
+
+			task.delay(0.25, function()
+				if beam and beam.Parent then beam.Enabled = false end
+			end)
+			task.delay(0.6, function()
+				if ray and ray.Parent then ray:Destroy() end
+			end)
+		end
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 230, 120)
+		light.Range = 16
+		light.Brightness = 5
+		light.Parent = flash
+		TweenService:Create(light, TweenInfo.new(0.4), { Brightness = 0 }):Play()
+
+		task.delay(0.8, function()
+			if root and root.Parent then root:Destroy() end
+		end)
+		trackEffect(root, 1)
+	end
+
+	local function effect_SoulFire(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_SoulFire"
+		root.Parent = Workspace
+
+		local core = makeSphere(root, position, 0.4, Color3.fromRGB(80, 255, 180), 0)
+
+		local att = Instance.new("Attachment")
+		att.Parent = core
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Parent = att
+		emitter.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(200, 255, 220)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(60, 255, 180)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 80, 60)),
+		})
+		emitter.LightEmission = 1
+		emitter.LightInfluence = 0
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.6),
+			NumberSequenceKeypoint.new(0.6, 1),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.6, 0.4),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.7, 1.3)
+		emitter.Rate = 70
+		emitter.Speed = NumberRange.new(2, 6)
+		emitter.SpreadAngle = Vector2.new(30, 30)
+		emitter.EmissionDirection = Enum.NormalId.Top
+		emitter.Drag = 2
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(80, 255, 180)
+		light.Range = 14
+		light.Brightness = 4
+		light.Parent = core
+
+		TweenService:Create(core, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(7, 7, 7),
+			Transparency = 1,
+		}):Play()
+		TweenService:Create(light, TweenInfo.new(1.1), { Brightness = 0 }):Play()
+
+		task.delay(1.2, function()
+			emitter.Enabled = false
+			if root and root.Parent then root:Destroy() end
+		end)
+		trackEffect(root, 1.4)
+	end
+
+	local function effect_Frost(position)
+		local root = Instance.new("Folder")
+		root.Name = "SwatKillFX_Frost"
+		root.Parent = Workspace
+
+		local core = makeSphere(root, position, 0.5, Color3.fromRGB(200, 240, 255), 0)
+
+		local att = Instance.new("Attachment")
+		att.Parent = core
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Parent = att
+		emitter.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 220, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(60, 120, 200)),
+		})
+		emitter.LightEmission = 0.9
+		emitter.LightInfluence = 0.1
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.1),
+			NumberSequenceKeypoint.new(0.6, 0.7),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.7, 0.4),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.6, 1.1)
+		emitter.Rate = 60
+		emitter.Speed = NumberRange.new(4, 9)
+		emitter.SpreadAngle = Vector2.new(180, 180)
+		emitter.Drag = 3
+		emitter.RotSpeed = NumberRange.new(-120, 120)
+
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(180, 230, 255)
+		light.Range = 14
+		light.Brightness = 3.5
+		light.Parent = core
+
+		TweenService:Create(core, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(9, 9, 9),
+			Transparency = 1,
+		}):Play()
+		TweenService:Create(light, TweenInfo.new(0.9), { Brightness = 0 }):Play()
+
+		task.delay(1, function()
+			emitter.Enabled = false
+			if root and root.Parent then root:Destroy() end
+		end)
+		trackEffect(root, 1.2)
+	end
+
+	local EFFECT_FUNCS = {
+		["Black Hole"] = effect_BlackHole,
+		["Nova"]       = effect_Nova,
+		["Vortex"]     = effect_Vortex,
+		["Shatter"]    = effect_Shatter,
+		["Lightning"]  = effect_Lightning,
+		["Soul Fire"]  = effect_SoulFire,
+		["Frost"]      = effect_Frost,
+	}
+
+	local function spawnKillFX(position)
+		if not killFxEnabled or destroyed then return end
+		local fn = EFFECT_FUNCS[currentEffect]
+		if fn then
+			pcall(fn, position)
+		end
+	end
+
+	local trackedHumans = {}
+
+	local function bindHumanoid(hum)
+		if not hum or trackedHumans[hum] then return end
+		trackedHumans[hum] = true
+		table.insert(conns, hum.Died:Connect(function()
+			if not killFxEnabled or destroyed then return end
+			local char = hum.Parent
+			local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+			if not root then return end
+
+			local cam = Workspace.CurrentCamera
+			local myChar = LocalPlayer.Character
+			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+			if not cam or not myRoot then return end
+
+			local dist = (root.Position - myRoot.Position).Magnitude
+			if dist > 250 then return end
+
+			local screenPos, onScreen = cam:WorldToViewportPoint(root.Position)
+			if not onScreen then return end
+
+			spawnKillFX(root.Position)
+		end))
+	end
+
+	local function scanCharacter(char)
+		if not char then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then bindHumanoid(hum) end
+	end
+
+	local function setKillFxEnabled(state)
+		killFxEnabled = state == true
+		if killFxEnabled then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				scanCharacter(plr.Character)
+			end
+		end
+	end
+
+	local function setKillFxEffect(effectName)
+		if EFFECT_FUNCS[effectName] then
+			currentEffect = effectName
+		end
+	end
+
+	table.insert(conns, Players.PlayerAdded:Connect(function(plr)
+		table.insert(conns, plr.CharacterAdded:Connect(function(char)
+			task.defer(scanCharacter, char)
+		end))
+	end))
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		table.insert(conns, plr.CharacterAdded:Connect(function(char)
+			task.defer(scanCharacter, char)
+		end))
+		scanCharacter(plr.Character)
+	end
+
+	VisualTab:CreateToggle({
+		Title = "Kill Effect",
+		Default = false,
+		Callback = function(state)
+			setKillFxEnabled(state == true)
+		end,
+	})
+
+	if VisualTab.CreateDropdown then
+		VisualTab:CreateDropdown({
+			Title = "Kill Effect Type",
+			Options = EFFECT_ORDER,
+			Values = EFFECT_ORDER,
+			List = EFFECT_ORDER,
+			Items = EFFECT_ORDER,
+			Default = currentEffect,
+			Callback = function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				setKillFxEffect(tostring(picked))
+			end
+		})
+	elseif VisualTab.AddDropdown then
+		VisualTab:AddDropdown("Kill Effect Type", EFFECT_ORDER, currentEffect, function(v)
+			local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+			setKillFxEffect(tostring(picked))
+		end)
+	end
+
+	env._SWAT_KILLFX_CLEANUP = function()
+		destroyed = true
+		killFxEnabled = false
+		for _, c in ipairs(conns) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(conns)
+		table.clear(trackedHumans)
+		for part in pairs(activeEffects) do
+			pcall(function() if part and part.Parent then part:Destroy() end end)
+		end
+		table.clear(activeEffects)
+	end
+end)
