@@ -748,8 +748,219 @@ pcall(function()
 end)
 
 
+	pcall(function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+
+	local player = Players.LocalPlayer
+	local mainTab = MainTab or rawget(_G, "MainTab")
+	if not mainTab then return end
+	_G.MainTab = mainTab
+
+	-- ================= SWITCH GUNS =================
+	local GunSwitchState = {
+		Enabled = false,
+		CycleAll = false,
+		Delay = 0.15,
+		List = {},
+	}
+	local GunSwitchWeaponNames = { "M9", "Revolver", "MP5", "AK-47", "M4A1", "FAL", "Remington 870", "M700" }
+
+	local gunSwitchThread = nil
+	local cycleAllWeaponList = {}
+	local cycleAllConnections = {}
+
+	local function refreshCycleAllList()
+		local newList = {}
+		local backpack = player and player:FindFirstChild("Backpack")
+		if backpack then
+			for _, tool in ipairs(backpack:GetChildren()) do
+				if tool:IsA("Tool") and table.find(GunSwitchWeaponNames, tool.Name) then
+					table.insert(newList, tool.Name)
+				end
+			end
+		end
+		local char = player and player.Character
+		local equipped = char and char:FindFirstChildOfClass("Tool")
+		if equipped and table.find(GunSwitchWeaponNames, equipped.Name) and not table.find(newList, equipped.Name) then
+			table.insert(newList, equipped.Name)
+		end
+		cycleAllWeaponList = newList
+	end
+
+	local function disconnectCycleAllConnections()
+		for _, conn in ipairs(cycleAllConnections) do
+			pcall(function() conn:Disconnect() end)
+		end
+		cycleAllConnections = {}
+	end
+
+	local function hookCycleAllContainers(char)
+		disconnectCycleAllConnections()
+		local backpack = player:FindFirstChild("Backpack")
+		if backpack then
+			table.insert(cycleAllConnections, backpack.ChildAdded:Connect(function(child)
+				if child:IsA("Tool") then refreshCycleAllList() end
+			end))
+			table.insert(cycleAllConnections, backpack.ChildRemoved:Connect(function(child)
+				if child:IsA("Tool") then refreshCycleAllList() end
+			end))
+		end
+		if char then
+			table.insert(cycleAllConnections, char.ChildAdded:Connect(function(child)
+				if child:IsA("Tool") then refreshCycleAllList() end
+			end))
+			table.insert(cycleAllConnections, char.ChildRemoved:Connect(function(child)
+				if child:IsA("Tool") then refreshCycleAllList() end
+			end))
+		end
+		refreshCycleAllList()
+	end
+
+	local function stopGunSwitch()
+		GunSwitchState.Enabled = false
+		if gunSwitchThread then
+			pcall(task.cancel, gunSwitchThread)
+			gunSwitchThread = nil
+		end
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			pcall(function() humanoid:UnequipTools() end)
+		end
+	end
+
+	local function startGunSwitch()
+		if gunSwitchThread then
+			pcall(task.cancel, gunSwitchThread)
+			gunSwitchThread = nil
+		end
+
+		gunSwitchThread = task.spawn(function()
+			while GunSwitchState.Enabled do
+				local char = player.Character
+				local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+				if not char or not humanoid or humanoid.Health <= 0 then
+					task.wait()
+					continue
+				end
+
+				local weaponList = GunSwitchState.CycleAll and cycleAllWeaponList or GunSwitchState.List
+				if not weaponList or #weaponList == 0 then
+					task.wait()
+					continue
+				end
+
+				local backpack = player:FindFirstChild("Backpack")
+				for _, weaponName in ipairs(weaponList) do
+					if not GunSwitchState.Enabled then break end
+					local weapon = backpack and backpack:FindFirstChild(weaponName)
+					if weapon and weapon:IsA("Tool") then
+						pcall(function() humanoid:EquipTool(weapon) end)
+					end
+					task.wait(GunSwitchState.Delay)
+				end
+			end
+		end)
+	end
+
+	hookCycleAllContainers(player.Character)
+
+	player.CharacterAdded:Connect(function(char)
+		task.wait(0.1)
+		hookCycleAllContainers(char)
+		if GunSwitchState.Enabled then
+			startGunSwitch()
+		end
+	end)
+
 	
+	-- ================= UI =================
+	pcall(function()
+		mainTab:CreateToggle({
+			Title = "Switch guns",
+			Default = false,
+			Callback = function(State)
+				GunSwitchState.Enabled = (State == true)
+				if GunSwitchState.Enabled then
+					startGunSwitch()
+				else
+					stopGunSwitch()
+				end
+			end,
+		})
+	end)
+
+	pcall(function()
+		mainTab:CreateToggle({
+			Title = "Cycle all guns",
+			Default = false,
+			Callback = function(State)
+				GunSwitchState.CycleAll = (State == true)
+				if GunSwitchState.CycleAll then
+					refreshCycleAllList()
+				end
+			end,
+		})
+	end)
+
+	if mainTab.CreateDropdown then
+		pcall(function()
+			mainTab:CreateDropdown({
+				Title = "Switch guns list",
+				Options = GunSwitchWeaponNames,
+				Values = GunSwitchWeaponNames,
+				List = GunSwitchWeaponNames,
+				Items = GunSwitchWeaponNames,
+				Default = "M9",
+				Callback = function(v)
+					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+					if picked then
+						GunSwitchState.List = { tostring(picked) }
+					end
+				end,
+			})
+		end)
+	elseif mainTab.AddDropdown then
+		pcall(function()
+			mainTab:AddDropdown("Switch guns list", GunSwitchWeaponNames, "M9", function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				if picked then
+					GunSwitchState.List = { tostring(picked) }
+				end
+			end)
+		end)
+	end
+
+	pcall(function()
+		mainTab:CreateSlider({
+			Title = "Switch guns delay",
+			Min = 0.01,
+			Max = 2,
+			Default = 0.15,
+			Increment = 0.01,
+			Callback = function(Value)
+				GunSwitchState.Delay = tonumber(Value) or 0.15
+			end,
+		})
+	end)
+
 	
+	getgenv()._SWAT_SWITCHGUNS_CLEANUP = function()
+		pcall(function()
+			stopGunSwitch()
+			disconnectCycleAllConnections()
+		end)
+	end
+
+	getgenv()._SWAT_DELAYPOS_CLEANUP = function()
+		pcall(function()
+			if DelayPosition and DelayPosition.Set then
+				DelayPosition.Set(false)
+			end
+		end)
+	end
+end)
 	
 pcall(function()
 	local Players = game:GetService("Players")
@@ -1573,38 +1784,163 @@ pcall(function()
 		end
 	end)
 end)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
 
-	-- 2. Sliders diretos (sem botão de ativar/desativar): WalkSpeed (16 a 70) e JumpPower (16 a 70)
-	pcall(function()
-		MainTab:CreateSlider({
-			Title = "WalkSpeed",
-			Min = 16,
-			Max = 150,
-			Default = 16,
-			Callback = function(value)
-				mainState.WalkSpeed = math.clamp(value, 16, 70)
-			end,
-		})
-	end)
+do
+    local active = false
+    local value = 16
+    local original = nil
+    local wsLoop = nil
+    local wsCharConn = nil
+    local wsHeartbeat = nil
 
-	pcall(function()
-		MainTab:CreateSlider({
-			Title = "JumpPower",
-			Min = 16,
-			Max = 150,
-			Default = 50,
-			Callback = function(value)
-				mainState.JumpPower = math.clamp(value, 16, 70)
-				pcall(function()
-					local hum = getHumanoid()
-					if hum then
-						hum.UseJumpPower = true
-						hum.JumpPower = mainState.JumpPower
-					end
-				end)
-			end,
-		})
-	end)
+    local function forceWalkSpeed()
+        if not active then return end
+        local char = player.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.WalkSpeed ~= value then hum.WalkSpeed = value end
+        end
+    end
+
+    local function setupWalkSpeedLoop()
+        if wsLoop then wsLoop:Disconnect(); wsLoop = nil end
+        if wsHeartbeat then wsHeartbeat:Disconnect(); wsHeartbeat = nil end
+        local char = player.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        wsHeartbeat = RunService.Heartbeat:Connect(forceWalkSpeed)
+        wsLoop = hum:GetPropertyChangedSignal("WalkSpeed"):Connect(forceWalkSpeed)
+    end
+
+    pcall(function()
+        MainTab:CreateToggle({
+            Title = "WalkSpeed Enable",
+            Default = false,
+            Callback = function(v)
+                active = (v == true)
+                if active then
+                    local char = player.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum then original = hum.WalkSpeed; hum.WalkSpeed = value end
+                    end
+                    setupWalkSpeedLoop()
+                else
+                    if wsLoop then wsLoop:Disconnect(); wsLoop = nil end
+                    if wsHeartbeat then wsHeartbeat:Disconnect(); wsHeartbeat = nil end
+                    local char = player.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum and original then hum.WalkSpeed = original else if hum then hum.WalkSpeed = 16 end end
+                    end
+                end
+            end,
+        })
+    end)
+
+    pcall(function()
+        MainTab:CreateSlider({
+            Title = "WalkSpeed",
+            Min = 16,
+            Max = 200,
+            Default = 16,
+            Callback = function(v)
+                local num = tonumber(v)
+                if not num then return end
+                value = math.clamp(math.floor(num + 0.5), 16, 200)
+                if active then forceWalkSpeed() end
+            end,
+        })
+    end)
+
+    wsCharConn = player.CharacterAdded:Connect(function()
+        if active then task.wait(0.3); setupWalkSpeedLoop() end
+    end)
+end
+
+do
+    local active = false
+    local value = 50
+    local original = nil
+    local jumpLoop = nil
+    local jumpCharConn = nil
+    local jumpHeartbeat = nil
+
+    local function setJumpValue(hum, val)
+        if hum.UseJumpPower then hum.JumpPower = val else hum.JumpHeight = val end
+    end
+    local function getJumpValue(hum)
+        if hum.UseJumpPower then return hum.JumpPower else return hum.JumpHeight end
+    end
+    local function forceJump()
+        if not active then return end
+        local char = player.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and getJumpValue(hum) ~= value then setJumpValue(hum, value) end
+        end
+    end
+    local function setupJumpLoop()
+        if jumpLoop then jumpLoop:Disconnect(); jumpLoop = nil end
+        if jumpHeartbeat then jumpHeartbeat:Disconnect(); jumpHeartbeat = nil end
+        local char = player.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        jumpHeartbeat = RunService.Heartbeat:Connect(forceJump)
+        jumpLoop = hum:GetPropertyChangedSignal("JumpPower"):Connect(forceJump)
+    end
+
+    pcall(function()
+        MainTab:CreateToggle({
+            Title = "JumpPower Enable",
+            Default = false,
+            Callback = function(v)
+                active = (v == true)
+                if active then
+                    local char = player.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum then original = getJumpValue(hum); setJumpValue(hum, value) end
+                    end
+                    setupJumpLoop()
+                else
+                    if jumpLoop then jumpLoop:Disconnect(); jumpLoop = nil end
+                    if jumpHeartbeat then jumpHeartbeat:Disconnect(); jumpHeartbeat = nil end
+                    local char = player.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum and original then setJumpValue(hum, original) else if hum then setJumpValue(hum, 50) end end
+                    end
+                end
+            end,
+        })
+    end)
+
+    pcall(function()
+        MainTab:CreateSlider({
+            Title = "JumpPower",
+            Min = 50,
+            Max = 200,
+            Default = 50,
+            Callback = function(v)
+                local num = tonumber(v)
+                if not num then return end
+                value = math.clamp(math.floor(num + 0.5), 50, 200)
+                if active then forceJump() end
+            end,
+        })
+    end)
+
+    jumpCharConn = player.CharacterAdded:Connect(function()
+        if active then task.wait(0.3); setupJumpLoop() end
+    end)
+end
+
 
 	-- 3. Duas Toggles + Slider para correr ao apertar o botão de correr
 	pcall(function()
@@ -6285,6 +6621,8 @@ setAutoRejoin(false)
 			end
 		end)
 	end)
+
+
 -- ================= ANTI LOOP =================
 pcall(function()
 	local Players = game:GetService("Players")
