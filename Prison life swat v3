@@ -5597,6 +5597,15 @@ local function setAntiKick(val)
         end)
     else
         _disableSeatProtection()
+        -- CRÍTICO: força simulation radius de volta ao padrão IMEDIATAMENTE
+        pcall(function()
+            if type(setsimulationradius) == "function" then
+                setsimulationradius(1000)
+            elseif type(sethiddenproperty) == "function" then
+                sethiddenproperty(player, "SimulationRadius", 1000)
+                sethiddenproperty(player, "MaximumSimulationRadius", 1000)
+            end
+        end)
     end
 end
 
