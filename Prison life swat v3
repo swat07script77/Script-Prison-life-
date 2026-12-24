@@ -3752,7 +3752,6 @@ pcall(function()
 		end
 	end)
 end)
-
 -- ================= AUTO SHOOT HEAD =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -4197,6 +4196,7 @@ pcall(function()
 		end)
 	end)
 end)
+
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
 	local _csStorage = (cloneref and cloneref(game:GetService("ReplicatedStorage"))) or game:GetService("ReplicatedStorage")
