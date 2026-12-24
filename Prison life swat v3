@@ -18052,17 +18052,25 @@ pcall(function()
         return false
     end
 
-    -- ========== POSITION PRESETS ==========
+    -- ========== POSITION PRESETS (12 modos) ==========
     local POSITION_PRESETS = {
-        Normal = Vector3.new(0, 0, 0),
-        Orbit  = Vector3.new(3, 0, 3),
-        Under  = Vector3.new(0, -6, 0),
-        Front  = Vector3.new(0, 0, -3),
-        Behind = Vector3.new(0, 0, 3),
-        Above  = Vector3.new(0, 4, 0),
-        Random = Vector3.new(2, 0, -2),
+        Normal    = Vector3.new(0, 0, 0),
+        Orbit     = Vector3.new(3, 0, 3),
+        Under     = Vector3.new(0, -6, 0),
+        Front     = Vector3.new(0, 0, -3),
+        Behind    = Vector3.new(0, 0, 3),
+        Above     = Vector3.new(0, 4, 0),
+        Random    = Vector3.new(2, 0, -2),
+        BlackHole = Vector3.new(0, -3, 0),
+        Void      = Vector3.new(0, -20, 0),
+        Spin      = Vector3.new(0, 0, 0),
+        Wave      = Vector3.new(0, 0, 0),
+        Teleport  = Vector3.new(0, 0, 0),
     }
-    local POSITION_NAMES = { "Normal", "Orbit", "Under", "Front", "Behind", "Above", "Random" }
+    local POSITION_NAMES = {
+        "Normal", "Orbit", "Under", "Front", "Behind", "Above", "Random",
+        "BlackHole", "Void", "Spin", "Wave", "Teleport"
+    }
 
     local ALT = {
         Enabled = false,
@@ -18078,7 +18086,7 @@ pcall(function()
         AutoSwitch = true,
         Teams = { Inmates = false, Guards = true, Criminals = true },
         PositionMode = "Normal",
-        NoAttackPlayers = {},   -- lista de players imunes (UserIds)
+        NoAttackPlayers = {},
     }
 
     local STICK_OFFSET = Vector3.new(0, 0, 0)
@@ -18102,6 +18110,9 @@ pcall(function()
     local charAddedConn = nil
     local targetDropdown = nil
     local respawnBusy = false
+    local teleportCounter = 0
+    local waveCounter = 0
+    local spinCounter = 0
 
     -- ========== NO ATTACK STATES ==========
     local NO_ATTACK_SLOTS = 5
@@ -18325,7 +18336,29 @@ pcall(function()
         elseif n:find("crimin") then return "Criminals" end
     end
 
-    -- ========== FILTROS (com no-attack) ==========
+    -- ========== FILTRO CORRIGIDO PARA SHOOT ==========
+    -- Shoot: ataca QUALQUER um que NÃO seja do meu time (independente de ALT.Teams)
+    local function isShootAllowed(other)
+        if not other or other == player then return false end
+        if other == ALT.TargetPlayer then return false end
+        if isNoAttackImmune(other) then return false end
+        -- Se tem time, ataca quem não é do mesmo time
+        if player.Team and other.Team then
+            return player.Team ~= other.Team
+        end
+        -- Sem time: ataca todo mundo
+        return true
+    end
+
+    -- Juice: qualquer pessoa, exceto TargetPlayer e No Attack
+    local function isJuiceAllowed(other)
+        if not other or other == player then return false end
+        if other == ALT.TargetPlayer then return false end
+        if isNoAttackImmune(other) then return false end
+        return true
+    end
+
+    -- Arrest: só inimigos do time + range + policial
     local function isTeamAllowed(other)
         if not other or other == player then return false end
         if other == ALT.TargetPlayer then return false end
@@ -18333,13 +18366,6 @@ pcall(function()
         local k = normalizeTeam(other.Team)
         if k and ALT.Teams[k] ~= nil then return ALT.Teams[k] == true end
         if player.Team and other.Team then return player.Team ~= other.Team end
-        return true
-    end
-
-    local function isJuiceAllowed(other)
-        if not other or other == player then return false end
-        if other == ALT.TargetPlayer then return false end
-        if isNoAttackImmune(other) then return false end
         return true
     end
 
@@ -18646,7 +18672,7 @@ pcall(function()
         savedFireRateValues = {}
     end
 
-    -- ========== SHOOT / JUICE / ARREST ==========
+    -- ========== SHOOT (FILTRO CORRIGIDO) ==========
     local function getClosestEnemyForShoot()
         local myChar = player.Character
         local myRoot = getRoot(myChar)
@@ -18654,29 +18680,16 @@ pcall(function()
         local bestPlayer, bestHead = nil, nil
         local shortest = math.huge
         for _, other in ipairs(Players:GetPlayers()) do
-            if other ~= player and other ~= ALT.TargetPlayer and isAlive(other) then
-                if isNoAttackImmune(other) then
-                    -- pula imunes
-                else
-                    local k = normalizeTeam(other.Team)
-                    local allowed = true
-                    if k and ALT.Teams[k] ~= nil then
-                        allowed = ALT.Teams[k] == true
-                    elseif player.Team and other.Team then
-                        allowed = player.Team ~= other.Team
-                    end
-                    if allowed then
-                        local oChar = other.Character
-                        local oRoot = getRoot(oChar)
-                        local oHead = getHead(oChar) or oRoot
-                        if oRoot and oHead then
-                            local dist = (oRoot.Position - myRoot.Position).Magnitude
-                            if dist < shortest then
-                                shortest = dist
-                                bestPlayer = other
-                                bestHead = oHead
-                            end
-                        end
+            if isShootAllowed(other) and isAlive(other) then
+                local oChar = other.Character
+                local oRoot = getRoot(oChar)
+                local oHead = getHead(oChar) or oRoot
+                if oRoot and oHead then
+                    local dist = (oRoot.Position - myRoot.Position).Magnitude
+                    if dist < shortest then
+                        shortest = dist
+                        bestPlayer = other
+                        bestHead = oHead
                     end
                 end
             end
@@ -18731,7 +18744,46 @@ pcall(function()
         end
     end
 
-    -- ========== STICK TO TARGET + ATTACH ==========
+    -- ========== STICK TO TARGET + ATTACH + MODOS DE POSIÇÃO ==========
+    local function getPositionOffset()
+        local mode = ALT.PositionMode
+        local base = POSITION_PRESETS[mode] or Vector3.new(0, 0, 0)
+
+        if mode == "Orbit" then
+            local t = os.clock()
+            return Vector3.new(math.cos(t * 2) * 3, 0, math.sin(t * 2) * 3)
+        elseif mode == "Random" then
+            return Vector3.new(math.random(-4, 4), math.random(-2, 2), math.random(-4, 4))
+        elseif mode == "BlackHole" then
+            -- Puxa para dentro do alvo com espiral
+            local t = os.clock()
+            local r = math.abs(math.sin(t * 3)) * 4
+            return Vector3.new(math.cos(t * 5) * r, -3 + math.sin(t * 4) * 2, math.sin(t * 5) * r)
+        elseif mode == "Void" then
+            -- Fica bem abaixo do alvo (no void)
+            return Vector3.new(0, -20 + math.sin(os.clock() * 2) * 3, 0)
+        elseif mode == "Spin" then
+            -- Gira ao redor do alvo rapidamente
+            local t = os.clock() * 5
+            return Vector3.new(math.cos(t) * 2, 0, math.sin(t) * 2)
+        elseif mode == "Wave" then
+            -- Onda senoidal
+            local t = os.clock()
+            return Vector3.new(math.sin(t * 3) * 4, math.cos(t * 3) * 2, 0)
+        elseif mode == "Teleport" then
+            -- Teleporta para posições aleatórias ao redor
+            teleportCounter = teleportCounter + 1
+            if teleportCounter % 3 == 0 then
+                local angle = math.random() * math.pi * 2
+                local radius = math.random(5, 15)
+                return Vector3.new(math.cos(angle) * radius, math.random(-3, 3), math.sin(angle) * radius)
+            end
+            return Vector3.new(0, 0, 0)
+        end
+
+        return base
+    end
+
     local function startStickToTarget()
         if stickConn then stickConn:Disconnect(); stickConn = nil end
         stickConn = RunService.Heartbeat:Connect(function()
@@ -18748,27 +18800,9 @@ pcall(function()
             if myHum.Health <= 0 then return end
 
             pcall(function()
-                -- Offset baseado no modo de posição
-                local baseOffset = POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0)
-                -- Orbit: usa rotação pra circular
-                local currentOffset = baseOffset
-                if ALT.PositionMode == "Orbit" then
-                    local t = os.clock()
-                    currentOffset = Vector3.new(
-                        math.cos(t * 2) * 3,
-                        0,
-                        math.sin(t * 2) * 3
-                    )
-                elseif ALT.PositionMode == "Random" then
-                    currentOffset = Vector3.new(
-                        math.random(-4, 4),
-                        math.random(-2, 2),
-                        math.random(-4, 4)
-                    )
-                end
-
+                local offset = getPositionOffset()
                 local targetCFrame = tRoot.CFrame
-                local targetPosition = targetCFrame:PointToWorldSpace(currentOffset)
+                local targetPosition = targetCFrame:PointToWorldSpace(offset)
                 myRoot.AssemblyLinearVelocity = Vector3.zero
                 myRoot.AssemblyAngularVelocity = Vector3.zero
                 myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
@@ -18908,9 +18942,9 @@ pcall(function()
 
         _G.SwatIsTeleporting = true
         pcall(function()
-            local baseOffset = POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0)
+            local offset = POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0)
             local targetCFrame = tRoot.CFrame
-            local targetPosition = targetCFrame:PointToWorldSpace(baseOffset)
+            local targetPosition = targetCFrame:PointToWorldSpace(offset)
             myRoot.AssemblyLinearVelocity = Vector3.zero
             myRoot.AssemblyAngularVelocity = Vector3.zero
             myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
@@ -19029,7 +19063,6 @@ pcall(function()
                 end
             end)
         end
-        -- Atualiza também os dropdowns de no-attack
         refreshAllNoAttackDropdowns()
     end
 
@@ -19082,7 +19115,26 @@ pcall(function()
         end)
     end
 
-    -- ========== UI: TARGET DROPDOWN ==========
+    -- ============================================================
+    -- ========== UI (ORDEM CORRIGIDA) ===========================
+    -- ============================================================
+
+    -- 1) ALT TOGGLE (TOPO)
+    pcall(function()
+        ALT_Tab:CreateToggle({
+            Title = "ALT",
+            Default = false,
+            Callback = function(Value)
+                if Value then
+                    activateALT()
+                else
+                    stopALT()
+                end
+            end,
+        })
+    end)
+
+    -- 2) TARGET DROPDOWN + REFRESH
     pcall(function()
         local initialList = getPlayerList()
         ALT.SelectedPlayerName = initialList[1]
@@ -19101,7 +19153,16 @@ pcall(function()
         })
     end)
 
-    -- ========== UI: POSITION DROPDOWN ==========
+    pcall(function()
+        ALT_Tab:CreateButton({
+            Title = "Refresh Player List (ALT)",
+            Callback = function()
+                refreshTargetList()
+            end,
+        })
+    end)
+
+    -- 3) POSITION DROPDOWN
     pcall(function()
         ALT_Tab:CreateDropdown({
             Title = "Position Mode",
@@ -19119,7 +19180,7 @@ pcall(function()
         })
     end)
 
-    -- ========== UI: NO ATTACK DROPDOWNS (5) ==========
+    -- 4) NO ATTACK (5 pares: dropdown + toggle logo abaixo)
     for i = 1, NO_ATTACK_SLOTS do
         pcall(function()
             local initialList = getNoAttackPlayerList()
@@ -19134,10 +19195,7 @@ pcall(function()
                 end,
             })
         end)
-    end
 
-    -- ========== UI: TOGGLES NO ATTACK (5) ==========
-    for i = 1, NO_ATTACK_SLOTS do
         pcall(function()
             ALT_Tab:CreateToggle({
                 Title = "No Attack " .. i .. " [ON]",
@@ -19149,36 +19207,12 @@ pcall(function()
         end)
     end
 
-    -- ========== UI: REFRESH BUTTONS ==========
-    pcall(function()
-        ALT_Tab:CreateButton({
-            Title = "Refresh Player List (ALT)",
-            Callback = function()
-                refreshTargetList()
-            end,
-        })
-    end)
-
+    -- 5) REFRESH NO ATTACK (no final)
     pcall(function()
         ALT_Tab:CreateButton({
             Title = "Refresh No Attack Lists",
             Callback = function()
                 refreshAllNoAttackDropdowns()
-            end,
-        })
-    end)
-
-    -- ========== UI: ALT TOGGLE ==========
-    pcall(function()
-        ALT_Tab:CreateToggle({
-            Title = "ALT",
-            Default = false,
-            Callback = function(Value)
-                if Value then
-                    activateALT()
-                else
-                    stopALT()
-                end
             end,
         })
     end)
