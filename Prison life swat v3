@@ -534,8 +534,6 @@ pcall(function()
 	end
 end)
 
-
-
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -552,150 +550,44 @@ pcall(function()
 		FAL = false,
 	}
 
+	-- Posições um pouco mais para baixo (-1.5 no Y)
 	local GUN_CONFIG = {
 		MP5 = {
 			Names = { "mp5" },
-			Pos = Vector3.new(813.9, 100.9, 2229.1),
+			Pos = Vector3.new(813.9, 99.4, 2229.1),
 		},
 		Dozer = {
 			Names = { "remington", "shotgun", "dozer", "m870" },
-			Pos = Vector3.new(820.8, 100.7, 2229.4),
+			Pos = Vector3.new(820.8, 99.2, 2229.4),
 		},
 		AK47 = {
 			Names = { "ak-47", "ak47", "ak" },
-			Pos = Vector3.new(-931.3, 94.4, 2039.6),
+			Pos = Vector3.new(-931.3, 92.9, 2039.6),
 		},
 		M4A1 = {
 			Names = { "m4a1", "m4" },
-			Pos = Vector3.new(847.8, 101.0, 2229.2),
+			Pos = Vector3.new(847.8, 99.5, 2229.2),
 		},
 		M700 = {
 			Names = { "m700", "sniper" },
-			Pos = Vector3.new(835.3, 100.9, 2228.8),
+			Pos = Vector3.new(835.3, 99.4, 2228.8),
 		},
 		FAL = {
 			Names = { "fal" },
-			Pos = Vector3.new(-900.7, 94.1, 2046.1),
+			Pos = Vector3.new(-900.7, 92.6, 2046.1),
 		},
 	}
 
 	local lastAutoCheckClock = 0
+	local isGrabbingGun = false
 
-	-- ================= INVISIBLE BYPASS =================
+	-- ================= INVISIBLE BYPASS (OTIMIZADO) =================
 	local manualBypassEnabled = false
 	local bypassEnabled = false
 	local bypassParts = {}
 	local bypassHumanoid = nil
-	local lastNormalOffset = Vector3.zero
-	local isRunningStep = false
+	local bypassThread = nil
 
-	local function applyVisualTransparency(active)
-		pcall(function()
-			for _, v in ipairs(bypassParts) do
-				if v and v.Parent then
-					pcall(function()
-						v.Transparency = active and 0.5 or 0
-					end)
-				end
-			end
-		end)
-	end
-
-	local function updateCharacterData(char)
-		pcall(function()
-			local character = char or player.Character
-			if not character then return end
-
-			bypassHumanoid = character:FindFirstChildOfClass("Humanoid") or character:FindFirstChild("Humanoid")
-			if bypassHumanoid and not isRunningStep then
-				lastNormalOffset = bypassHumanoid.CameraOffset
-			end
-
-			bypassParts = {}
-			for _, v in ipairs(character:GetDescendants()) do
-				if v:IsA("BasePart") and v.Transparency == 0 then
-					table.insert(bypassParts, v)
-				end
-			end
-		end)
-	end
-
-	local function setBypass(state, isManualToggle)
-		pcall(function()
-			local active = (state == true)
-			if isManualToggle then
-				manualBypassEnabled = active
-			end
-			bypassEnabled = active
-
-			local char = player.Character
-			local hum = char and (char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid"))
-
-			if bypassEnabled then
-				updateCharacterData(char)
-				applyVisualTransparency(true)
-			else
-				isRunningStep = false
-				applyVisualTransparency(false)
-				if bypassHumanoid and bypassHumanoid.Parent then
-					bypassHumanoid.CameraOffset = Vector3.zero
-				end
-				if hum then
-					hum.CameraOffset = Vector3.zero
-				end
-			end
-		end)
-	end
-
-	_G.SwatSetBypass = function(state, isManualToggle)
-		setBypass(state, isManualToggle)
-	end
-
-	_G.SwatGetManualBypass = function()
-		return manualBypassEnabled
-	end
-
-	updateCharacterData(player.Character)
-
-	if _G.SwatBypassHeartConn then
-		pcall(function() _G.SwatBypassHeartConn:Disconnect() end)
-	end
-
-	_G.SwatBypassHeartConn = RunService.Heartbeat:Connect(function()
-		if not bypassEnabled or isRunningStep then return end
-
-		pcall(function()
-			local char = player.Character
-			if not char then return end
-
-			local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
-			local root = char:FindFirstChild("HumanoidRootPart")
-			bypassHumanoid = hum
-
-			if root and hum and hum.Health > 0 then
-				isRunningStep = true
-				local oldCF = root.CFrame
-				local oldOffset = hum.CameraOffset
-				lastNormalOffset = oldOffset
-
-				local hideCF = oldCF * CFrame.new(0, -6, 0)
-				root.CFrame = hideCF
-				hum.CameraOffset = hideCF:ToObjectSpace(CFrame.new(oldCF.Position)).Position
-
-				RunService.RenderStepped:Wait()
-
-				if root and root.Parent then
-					root.CFrame = oldCF
-				end
-				if hum and hum.Parent then
-					hum.CameraOffset = oldOffset
-				end
-				isRunningStep = false
-			end
-		end)
-	end)
-
-	-- ================= FUNÇÕES DE ARMA =================
 	local function getRootPart(char)
 		if not char then return nil end
 		return char:FindFirstChild("HumanoidRootPart")
@@ -708,25 +600,122 @@ pcall(function()
 		return char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
 	end
 
+	local function applyVisualTransparency(active)
+		local char = player.Character
+		if not char then return end
+		if active then
+			bypassParts = {}
+			for _, v in ipairs(char:GetChildren()) do
+				if v:IsA("BasePart") and v.Name ~= "HumanoidRootPart" then
+					table.insert(bypassParts, v)
+				end
+			end
+		end
+		for _, v in ipairs(bypassParts) do
+			if v and v.Parent then
+				pcall(function()
+					v.LocalTransparencyModifier = active and 0.5 or 0
+					v.Transparency = active and 0.5 or 0
+				end)
+			end
+		end
+	end
+
+	local function stopBypassThread()
+		bypassEnabled = false
+		if bypassThread then
+			task.cancel(bypassThread)
+			bypassThread = nil
+		end
+	end
+
+	local function setBypass(state, isManualToggle)
+		local active = (state == true)
+		if isManualToggle then
+			manualBypassEnabled = active
+		end
+
+		stopBypassThread()
+		bypassEnabled = active
+
+		local char = player.Character
+		local hum = getHumanoid(char)
+		bypassHumanoid = hum
+
+		if not active then
+			applyVisualTransparency(false)
+			if hum then
+				pcall(function() hum.CameraOffset = Vector3.zero end)
+			end
+			return
+		end
+
+		applyVisualTransparency(true)
+
+		bypassThread = task.spawn(function()
+			while bypassEnabled do
+				local c = player.Character
+				local h = getHumanoid(c)
+				local root = c and c:FindFirstChild("HumanoidRootPart")
+				if c and h and root and h.Health > 0 and not isGrabbingGun then
+					pcall(function()
+						local oldCF = root.CFrame
+						local oldOffset = h.CameraOffset
+						local hideCF = oldCF * CFrame.new(0, -6, 0)
+
+						root.CFrame = hideCF
+						h.CameraOffset = hideCF:ToObjectSpace(CFrame.new(oldCF.Position)).Position
+
+						task.wait(0.06)
+
+						if root and root.Parent and not isGrabbingGun then
+							root.CFrame = oldCF
+						end
+						if h and h.Parent then
+							h.CameraOffset = oldOffset
+						end
+					end)
+				else
+					task.wait(0.18)
+				end
+				task.wait(0.05)
+			end
+		end)
+	end
+
+	_G.SwatSetBypass = function(state, isManualToggle)
+		setBypass(state, isManualToggle)
+	end
+
+	_G.SwatGetManualBypass = function()
+		return manualBypassEnabled
+	end
+
+	if _G.SwatBypassHeartConn then
+		pcall(function() _G.SwatBypassHeartConn:Disconnect() end)
+		_G.SwatBypassHeartConn = nil
+	end
+
+	-- ================= FUNÇÕES DE ARMA =================
+	local function matchesGunName(tool, cfg)
+		if not tool or not tool:IsA("Tool") then return false end
+		local tName = string.lower(tool.Name)
+		for _, alias in ipairs(cfg.Names) do
+			if string.find(tName, alias, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
 	local function hasGun(gunKey)
 		local cfg = GUN_CONFIG[gunKey]
 		if not cfg then return false end
 
-		local function matchesTool(tool)
-			if not tool or not tool:IsA("Tool") then return false end
-			local tName = string.lower(tool.Name)
-			for _, alias in ipairs(cfg.Names) do
-				if string.find(tName, alias, 1, true) then
-					return true
-				end
-			end
-			return false
-		end
-
 		local char = player.Character
 		if char then
 			for _, item in ipairs(char:GetChildren()) do
-				if matchesTool(item) then
+				if matchesGunName(item, cfg) then
 					return true
 				end
 			end
@@ -735,7 +724,7 @@ pcall(function()
 		local backpack = player:FindFirstChildOfClass("Backpack")
 		if backpack then
 			for _, item in ipairs(backpack:GetChildren()) do
-				if matchesTool(item) then
+				if matchesGunName(item, cfg) then
 					return true
 				end
 			end
@@ -745,6 +734,51 @@ pcall(function()
 	end
 
 	_G.SwatHasGun = hasGun
+
+	local function ownGrabGun(gunKey)
+		local cfg = GUN_CONFIG[gunKey]
+		if not cfg or isGrabbingGun then return false end
+
+		local char = player.Character
+		local root = getRootPart(char)
+		local hum = getHumanoid(char)
+		if not char or not root or not hum or hum.Health <= 0 then return false end
+		if hasGun(gunKey) then return true end
+
+		isGrabbingGun = true
+		_G.SwatGunBusy = true
+
+		local ok = false
+		pcall(function()
+			local savedCF = root.CFrame
+
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = CFrame.new(cfg.Pos + Vector3.new(0, 1.5, 0))
+
+			for _, obj in ipairs(workspace:GetChildren()) do
+				if obj:IsA("Tool") and matchesGunName(obj, cfg) then
+					pcall(function() hum:EquipTool(obj) end)
+					break
+				end
+			end
+
+			task.wait(0.08)
+
+			local curRoot = getRootPart(player.Character)
+			if curRoot then
+				curRoot.AssemblyLinearVelocity = Vector3.zero
+				curRoot.AssemblyAngularVelocity = Vector3.zero
+				curRoot.CFrame = savedCF
+			end
+
+			ok = hasGun(gunKey)
+		end)
+
+		_G.SwatGunBusy = false
+		isGrabbingGun = false
+		return ok
+	end
 
 	-- ================= TOGGLES NA MAINTAB =================
 	pcall(function()
@@ -763,6 +797,7 @@ pcall(function()
 			Default = false,
 			Callback = function(state)
 				autoGunState.MP5 = (state == true)
+				if autoGunState.MP5 then task.spawn(ownGrabGun, "MP5") end
 			end,
 		})
 	end)
@@ -773,6 +808,7 @@ pcall(function()
 			Default = false,
 			Callback = function(state)
 				autoGunState.Dozer = (state == true)
+				if autoGunState.Dozer then task.spawn(ownGrabGun, "Dozer") end
 			end,
 		})
 	end)
@@ -783,6 +819,7 @@ pcall(function()
 			Default = false,
 			Callback = function(state)
 				autoGunState.AK47 = (state == true)
+				if autoGunState.AK47 then task.spawn(ownGrabGun, "AK47") end
 			end,
 		})
 	end)
@@ -793,6 +830,7 @@ pcall(function()
 			Default = false,
 			Callback = function(state)
 				autoGunState.M4A1 = (state == true)
+				if autoGunState.M4A1 then task.spawn(ownGrabGun, "M4A1") end
 			end,
 		})
 	end)
@@ -803,6 +841,7 @@ pcall(function()
 			Default = false,
 			Callback = function(state)
 				autoGunState.M700 = (state == true)
+				if autoGunState.M700 then task.spawn(ownGrabGun, "M700") end
 			end,
 		})
 	end)
@@ -813,6 +852,7 @@ pcall(function()
 			Default = false,
 			Callback = function(state)
 				autoGunState.FAL = (state == true)
+				if autoGunState.FAL then task.spawn(ownGrabGun, "FAL") end
 			end,
 		})
 	end)
@@ -822,32 +862,26 @@ pcall(function()
 	end
 
 	_G.SwatAutoGunConn = RunService.Heartbeat:Connect(function()
-		if rawget(_G, "SwatIsTeleporting") then return end
+		if isGrabbingGun then return end
 		local now = os.clock()
-		if (now - lastAutoCheckClock) < 0.5 then return end
+		if (now - lastAutoCheckClock) < 0.55 then return end
 
 		local char = player.Character
 		local hum = getHumanoid(char)
 		local root = getRootPart(char)
 		if not char or not hum or not root or hum.Health <= 0 then return end
 
-		local tpFn = rawget(_G, "SwatTeleportAndReturn")
-		if type(tpFn) ~= "function" then return end
-
 		for _, key in ipairs({ "MP5", "Dozer", "AK47", "M4A1", "M700", "FAL" }) do
 			if autoGunState[key] and not hasGun(key) then
 				lastAutoCheckClock = now
-				task.spawn(function()
-					local gotIt = tpFn(GUN_CONFIG[key].Pos, key)
-					if not gotIt and not hasGun(key) then
-						task.wait(0.8)
-					end
-				end)
+				task.spawn(ownGrabGun, key)
 				break
 			end
 		end
 	end)
 end)
+
+
 
 
 pcall(function()
@@ -1089,7 +1123,7 @@ pcall(function()
 end)
 
 
-	
+
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -18015,6 +18049,7 @@ pcall(function()
 		table.clear(activeEffects)
 	end
 end)
+
 -- ================= TAB: ALT =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -18052,7 +18087,7 @@ pcall(function()
 		return false
 	end
 
-	-- ========== INVISIBLE BYPASS ==========
+	-- ========== INVISIBLE BYPASS (ISOLADO) ==========
 	local manualBypassEnabled = false
 	local bypassEnabled = false
 	local bypassParts = {}
@@ -18224,11 +18259,10 @@ pcall(function()
 	local switchConn = nil
 	local reloadConn = nil
 	local charAddedConn = nil
+	local teamConn = nil
 	local targetDropdown = nil
 	local respawnBusy = false
 	local teleportCounter = 0
-	local waveCounter = 0
-	local spinCounter = 0
 
 	-- ========== NO ATTACK STATES ==========
 	local NO_ATTACK_SLOTS = 5
@@ -18339,7 +18373,6 @@ pcall(function()
 
 	local function setCharacterInvisible(enabled)
 		if not ALT.InvisibleWhenUnder then
-			setBypass(false, false)
 			return
 		end
 		setBypass(enabled == true, false)
@@ -18598,12 +18631,11 @@ pcall(function()
 		local root = getRoot(char)
 		local hum = getHum(char)
 		if not root or not hum or hum.Health <= 0 then return false end
+		if hasForceField(char) then return false end
 		if hasWeapon(weaponKey) then
 			equipWeapon(weaponKey)
 			return true
 		end
-
-		waitForForceFieldToEnd(char)
 
 		_G.SwatIsTeleporting = true
 		local ok = false
@@ -18612,7 +18644,7 @@ pcall(function()
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
 			root.CFrame = CFrame.new(cfg.Pos + Vector3.new(0, 3, 0))
-			task.wait(0.3)
+			task.wait(0.08)
 
 			local function tryGrab()
 				for _, obj in ipairs(workspace:GetDescendants()) do
@@ -18634,10 +18666,10 @@ pcall(function()
 			end
 
 			if not hasWeapon(weaponKey) then
-				for i = 1, 8 do
+				for i = 1, 3 do
 					if hasWeapon(weaponKey) then break end
 					tryGrab()
-					task.wait(0.25)
+					task.wait(0.05)
 				end
 			end
 
@@ -18649,21 +18681,30 @@ pcall(function()
 			end
 			ok = hasWeapon(weaponKey)
 		end)
-		task.wait(0.1)
 		_G.SwatIsTeleporting = false
 		if ok then equipWeapon(weaponKey) end
 		return ok
 	end
 
 	local function grabAllWeapons()
+		local char = player.Character
+		if char and hasForceField(char) then
+			waitForForceFieldToEnd(char)
+		end
+
 		local gotMP5, gotAK = false, false
 		local attempts = 0
 		while (not gotMP5 or not gotAK) and attempts < 50 do
+			if not ALT.Enabled then break end
+			char = player.Character
+			if char and hasForceField(char) then
+				waitForForceFieldToEnd(char)
+			end
 			attempts = attempts + 1
 			if not gotMP5 then gotMP5 = teleportAndGrab("MP5") end
 			if not gotAK then gotAK = teleportAndGrab("AK47") end
 			if not gotMP5 or not gotAK then
-				task.wait(0.2)
+				task.wait(0.1)
 			end
 		end
 		equipBestWeapon()
@@ -18678,15 +18719,20 @@ pcall(function()
 		local root = getRoot(char)
 		local hum = getHum(char)
 		if not root or not hum then return false end
-		waitForForceFieldToEnd(char)
 		_G.SwatIsTeleporting = true
 		local originalCF = root.CFrame
 		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
 			root.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
-			task.wait(0.35)
-			root.CFrame = originalCF
+			task.wait(0.08)
+			local curRoot = getRoot(player.Character)
+			if curRoot then
+				curRoot.AssemblyLinearVelocity = Vector3.zero
+				curRoot.AssemblyAngularVelocity = Vector3.zero
+				curRoot.CFrame = originalCF
+			end
 		end)
-		task.wait(0.15)
 		_G.SwatIsTeleporting = false
 		return true
 	end
@@ -18933,7 +18979,7 @@ pcall(function()
 			if myHum.Health <= 0 then return end
 
 			pcall(function()
-				local offset = bypassEnabled and Vector3.zero or getPositionOffset()
+				local offset = getPositionOffset()
 				local targetCFrame = tRoot.CFrame
 				local targetPosition = targetCFrame:PointToWorldSpace(offset)
 				myRoot.AssemblyLinearVelocity = Vector3.zero
@@ -18952,7 +18998,9 @@ pcall(function()
 
 	local function stopStickToTarget()
 		if stickConn then stickConn:Disconnect(); stickConn = nil end
-		setCharacterInvisible(false)
+		if ALT.InvisibleWhenUnder then
+			setBypass(false, false)
+		end
 	end
 
 	-- ========== SWITCH GUNS ==========
@@ -19074,26 +19122,63 @@ pcall(function()
 		local myHum = getHum(myChar)
 		local tRoot = getRoot(target.Character)
 		if not (myRoot and myHum and tRoot) then return false end
-
-		waitForForceFieldToEnd(myChar)
+		if hasForceField(myChar) then
+			waitForForceFieldToEnd(myChar)
+		end
+		if not ALT.Enabled or not isAlive(target) then return false end
+		myChar = player.Character
+		myRoot = getRoot(myChar)
+		myHum = getHum(myChar)
+		tRoot = getRoot(target.Character)
+		if not (myRoot and myHum and tRoot) then return false end
 
 		_G.SwatIsTeleporting = true
 		pcall(function()
-			local offset = bypassEnabled and Vector3.zero or (POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0))
+			local offset = POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0)
 			local targetCFrame = tRoot.CFrame
 			local targetPosition = targetCFrame:PointToWorldSpace(offset)
 			myRoot.AssemblyLinearVelocity = Vector3.zero
 			myRoot.AssemblyAngularVelocity = Vector3.zero
 			myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
 		end)
-		task.wait(0.15)
+		task.wait(0.08)
 		_G.SwatIsTeleporting = false
 		return true
 	end
 
-	-- ========== RE-SPAWN ==========
+	local function syncTargetToCurrentCharacter()
+		if not ALT.Enabled then return end
+		local target = ALT.TargetPlayer
+		if not target or not isAlive(target) then return end
+		local char = player.Character
+		if not char then return end
+		task.spawn(function()
+			if not ALT.Enabled then return end
+			if hasForceField(player.Character) then
+				waitForForceFieldToEnd(player.Character)
+			end
+			if not ALT.Enabled then return end
+			teleportToTarget(target)
+			local myRoot = getRoot(player.Character)
+			local tRoot = getRoot(target.Character)
+			if myRoot and tRoot then
+				attach(myRoot, tRoot)
+				attachedPart = myRoot
+				attachedTarget = tRoot
+			end
+		end)
+	end
+
+	-- ========== RE-SPAWN & TEAM FF ==========
 	local function bindCharacterRespawn()
 		if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
+		if teamConn then teamConn:Disconnect(); teamConn = nil end
+
+		teamConn = player:GetPropertyChangedSignal("Team"):Connect(function()
+			if not ALT.Enabled then return end
+			syncTargetToCurrentCharacter()
+		end)
+
 		charAddedConn = player.CharacterAdded:Connect(function(newChar)
 			if not ALT.Enabled then return end
 			if respawnBusy then return end
@@ -19119,20 +19204,23 @@ pcall(function()
 					waited = waited + 0.1
 				end
 
-				local backpack = player:WaitForChild("Backpack", 10)
-				task.wait(0.8)
+				player:WaitForChild("Backpack", 10)
+				task.wait(0.5)
 
 				waitForForceFieldToEnd(newChar)
+				if not ALT.Enabled then
+					respawnBusy = false
+					return
+				end
+
 				grabAllWeapons()
 				applyFireRateToAll()
 				equipBestWeapon()
 
-				waitForForceFieldToEnd(newChar)
-
 				local target = ALT.TargetPlayer
 				if target and isAlive(target) then
 					teleportToTarget(target)
-					task.wait(0.1)
+					task.wait(0.08)
 					local myRoot = getRoot(player.Character)
 					local tRoot = getRoot(target.Character)
 					if myRoot and tRoot then
@@ -19219,6 +19307,7 @@ pcall(function()
 		if switchConn then switchConn:Disconnect(); switchConn = nil end
 		if reloadConn then reloadConn:Disconnect(); reloadConn = nil end
 		if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
+		if teamConn then teamConn:Disconnect(); teamConn = nil end
 		if attachedPart then
 			pcall(detach, attachedPart)
 			attachedPart = nil
@@ -19235,15 +19324,18 @@ pcall(function()
 
 		task.spawn(function()
 			updateCharacterData(player.Character)
-			waitForForceFieldToEnd(player.Character)
+			if player.Character and hasForceField(player.Character) then
+				waitForForceFieldToEnd(player.Character)
+			end
+			if not ALT.Enabled then return end
+
 			grabAllWeapons()
 			applyFireRateToAll()
 			equipBestWeapon()
 
-			waitForForceFieldToEnd(player.Character)
 			teleportToTarget(target)
 
-			task.wait(0.1)
+			task.wait(0.08)
 			local myRoot = getRoot(player.Character)
 			local tRoot = getRoot(target.Character)
 			if myRoot and tRoot then
@@ -19287,7 +19379,7 @@ pcall(function()
 			Callback = function(Value)
 				ALT.InvisibleWhenUnder = (Value == true)
 				if not ALT.InvisibleWhenUnder then
-					setCharacterInvisible(false)
+					setBypass(false, false)
 				end
 			end,
 		})
@@ -19306,6 +19398,13 @@ pcall(function()
 					ALT.SelectedPlayerName = Value[1]
 				else
 					ALT.SelectedPlayerName = Value
+				end
+				if ALT.Enabled then
+					local resolved = resolveSelectedPlayer()
+					if resolved then
+						ALT.TargetPlayer = resolved
+						syncTargetToCurrentCharacter()
+					end
 				end
 			end,
 		})
@@ -19372,4 +19471,5 @@ pcall(function()
 		})
 	end)
 end)
+
 
