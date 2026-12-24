@@ -18015,3 +18015,1032 @@ pcall(function()
 		table.clear(activeEffects)
 	end
 end)
+-- ================= TAB: ALT =================
+pcall(function()
+    local Players = game:GetService("Players")
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local RunService = game:GetService("RunService")
+
+    local player = Players.LocalPlayer
+    local ALT_Tab = Window:CreateTab("ALT", "user")
+
+    -- ========== ATTACH / DETACH (copiado EXATAMENTE do seu código) ==========
+    local InstanceHandle = (getfenv and getfenv().InstanceHandle)
+        or (getgenv and getgenv().InstanceHandle)
+        or (syn and syn.InstanceHandle)
+        or nil
+
+    local function attach(Part, TargetPart)
+        if not Part then return false end
+        if sethiddenproperty and InstanceHandle then
+            local ok = pcall(function()
+                sethiddenproperty(Part, "PhysicsRepRootRef", InstanceHandle.new(TargetPart or Part))
+            end)
+            return ok
+        end
+        return false
+    end
+
+    local function detach(Part)
+        if not Part then return false end
+        if sethiddenproperty then
+            local ok = pcall(function()
+                sethiddenproperty(Part, "PhysicsRepRootRef", nil)
+            end)
+            return ok
+        end
+        return false
+    end
+
+    local ALT = {
+        Enabled = false,
+        SelectedPlayerName = nil,
+        TargetPlayer = nil,
+        MaxDistance = 120,
+        ArrestRange = 7,
+        JuiceRange = 8,
+        FireRateDelay = 0.001,
+        SpamInterval = 0.02,
+        SwitchDelay = 0.15,
+        AutoSpam = true,
+        AutoSwitch = true,
+        Teams = { Inmates = false, Guards = true, Criminals = true },
+    }
+
+    local STICK_OFFSET = Vector3.new(0, 0, 0)
+    local STICK_ROTATION = CFrame.new()
+
+    local lastShotTick, lastJuiceTick, lastArrestTick = 0, 0, 0
+    local lastSpamTick = 0
+    local lastSwitchTick = 0
+    local lastReloadTick = 0
+    local switchIndex = 1
+    local SHOT_CD, JUICE_CD, ARREST_CD = 0.02, 0.08, 0.12
+    local savedFireRateValues = {}
+    local attachedPart = nil
+    local attachedTarget = nil
+    local mainLoopConn = nil
+    local reapplyConn = nil
+    local stickConn = nil
+    local equipConn = nil
+    local switchConn = nil
+    local reloadConn = nil
+    local charAddedConn = nil
+    local targetDropdown = nil
+    local respawnBusy = false
+
+    local function getRoot(c)
+        return c and (c:FindFirstChild("HumanoidRootPart")
+            or c:FindFirstChild("Torso")
+            or c:FindFirstChild("UpperTorso"))
+    end
+
+    local function getHead(c)
+        return c and c:FindFirstChild("Head")
+    end
+
+    local function getHum(c)
+        return c and (c:FindFirstChildOfClass("Humanoid") or c:FindFirstChild("Humanoid"))
+    end
+
+    local function findShootEvent()
+        local gr = ReplicatedStorage:FindFirstChild("GunRemotes")
+        return (gr and gr:FindFirstChild("ShootEvent"))
+            or ReplicatedStorage:FindFirstChild("ShootEvent", true)
+    end
+
+    local function findMeleeEvent()
+        return ReplicatedStorage:FindFirstChild("meleeEvent")
+            or ReplicatedStorage:FindFirstChild("meleeEvent", true)
+    end
+
+    local function findArrestRemote()
+        local r = ReplicatedStorage:FindFirstChild("Remotes")
+        return r and r:FindFirstChild("ArrestPlayer")
+    end
+
+    local function findReloadRemote()
+        local gr = ReplicatedStorage:FindFirstChild("GunRemotes")
+        if gr then
+            for _, child in ipairs(gr:GetChildren()) do
+                if (child:IsA("RemoteEvent") or child:IsA("RemoteFunction"))
+                    and string.find(string.lower(child.Name), "reload") then
+                    return child
+                end
+            end
+        end
+        for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+            if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction"))
+                and string.find(string.lower(desc.Name), "reload") then
+                return desc
+            end
+        end
+        return nil
+    end
+
+    local AMMO_KEYS = {
+        "Ammo", "ammo", "CurrentAmmo", "currentAmmo", "Mag", "mag",
+        "Magazine", "magazine", "Clip", "clip", "Bullets", "bullets"
+    }
+    local MAX_AMMO_KEYS = {
+        "MaxAmmo", "maxAmmo", "MagSize", "magSize", "MagazineSize",
+        "ClipSize", "Capacity", "MaxClip"
+    }
+
+    local function isWeaponEmpty(tool)
+        if not tool then return false end
+        for _, key in ipairs(AMMO_KEYS) do
+            local obj = tool:FindFirstChild(key)
+            if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) and obj.Value <= 0 then
+                return true
+            end
+            local attr = tool:GetAttribute(key)
+            if type(attr) == "number" and attr <= 0 then
+                return true
+            end
+        end
+        for _, desc in ipairs(tool:GetDescendants()) do
+            if desc:IsA("NumberValue") or desc:IsA("IntValue") then
+                for _, key in ipairs(AMMO_KEYS) do
+                    if string.lower(desc.Name) == string.lower(key) and desc.Value <= 0 then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function refillAmmoObjects(tool)
+        if not tool then return end
+        local maxVal = nil
+        for _, mKey in ipairs(MAX_AMMO_KEYS) do
+            local mObj = tool:FindFirstChild(mKey)
+            if mObj and (mObj:IsA("NumberValue") or mObj:IsA("IntValue")) then
+                maxVal = mObj.Value
+                break
+            end
+            local mAttr = tool:GetAttribute(mKey)
+            if type(mAttr) == "number" then
+                maxVal = mAttr
+                break
+            end
+        end
+        local targetFill = (type(maxVal) == "number" and maxVal > 0) and maxVal or 30
+        for _, key in ipairs(AMMO_KEYS) do
+            local obj = tool:FindFirstChild(key)
+            if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) then
+                obj.Value = targetFill
+            end
+            if type(tool:GetAttribute(key)) == "number" then
+                tool:SetAttribute(key, targetFill)
+            end
+        end
+        for _, desc in ipairs(tool:GetDescendants()) do
+            if desc:IsA("NumberValue") or desc:IsA("IntValue") then
+                for _, key in ipairs(AMMO_KEYS) do
+                    if string.lower(desc.Name) == string.lower(key) then
+                        desc.Value = targetFill
+                    end
+                end
+            end
+        end
+    end
+
+    local function triggerAutoReload(tool)
+        local now = os.clock()
+        if (now - lastReloadTick) < 0.35 then return end
+        lastReloadTick = now
+        pcall(function()
+            local reloadRemote = findReloadRemote()
+            if reloadRemote then
+                if reloadRemote:IsA("RemoteEvent") then
+                    pcall(function() reloadRemote:FireServer(tool) end)
+                    pcall(function() reloadRemote:FireServer() end)
+                elseif reloadRemote:IsA("RemoteFunction") then
+                    pcall(function() reloadRemote:InvokeServer(tool) end)
+                    pcall(function() reloadRemote:InvokeServer() end)
+                end
+            end
+            if tool then
+                for _, desc in ipairs(tool:GetDescendants()) do
+                    if desc:IsA("RemoteEvent") and string.find(string.lower(desc.Name), "reload") then
+                        pcall(function() desc:FireServer() end)
+                    end
+                end
+                refillAmmoObjects(tool)
+            end
+        end)
+    end
+
+    local function normalizeTeam(t)
+        if not t then return nil end
+        local n = string.lower(t.Name)
+        if n:find("inmate") or n:find("prison") then return "Inmates"
+        elseif n:find("guard") or n:find("police") or n:find("cop") then return "Guards"
+        elseif n:find("crimin") then return "Criminals" end
+    end
+
+    local function isTeamAllowed(other)
+        if not other or other == player then return false end
+        if other == ALT.TargetPlayer then return false end
+        local k = normalizeTeam(other.Team)
+        if k and ALT.Teams[k] ~= nil then return ALT.Teams[k] == true end
+        if player.Team and other.Team then return player.Team ~= other.Team end
+        return true
+    end
+
+    local function isJuiceAllowed(other)
+        if not other or other == player then return false end
+        if other == ALT.TargetPlayer then return false end
+        return true
+    end
+
+    local function isAlive(other)
+        local c = other.Character
+        local h = getHum(c)
+        return c and h and h.Health > 0
+    end
+
+    local function hasGun(char)
+        if not char then return false end
+        for _, c in ipairs(char:GetChildren()) do
+            if c:IsA("Tool") then
+                local n = string.lower(c.Name)
+                if not n:find("handcuff") and not n:find("key") and not n:find("punch") then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local WEAPONS = {
+        MP5  = { Pos = Vector3.new(813.9, 100.9, 2229.1), Names = { "mp5" } },
+        AK47 = { Pos = Vector3.new(-931.3, 94.4, 2039.6), Names = { "ak-47", "ak47", "ak" } },
+    }
+
+    _G.SwatIsTeleporting = _G.SwatIsTeleporting or false
+
+    local function hasWeapon(key)
+        local cfg = WEAPONS[key]
+        if not cfg then return false end
+        local function match(tool)
+            if not tool or not tool:IsA("Tool") then return false end
+            local n = string.lower(tool.Name)
+            for _, alias in ipairs(cfg.Names) do
+                if string.find(n, alias, 1, true) then return true end
+            end
+            return false
+        end
+        local char = player.Character
+        if char then
+            for _, c in ipairs(char:GetChildren()) do
+                if match(c) then return true end
+            end
+        end
+        local bp = player:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, c in ipairs(bp:GetChildren()) do
+                if match(c) then return true end
+            end
+        end
+        return false
+    end
+
+    local function equipWeapon(key)
+        local cfg = WEAPONS[key]
+        if not cfg then return false end
+        local char = player.Character
+        local hum = getHum(char)
+        if not hum or hum.Health <= 0 then return false end
+        local function match(tool)
+            if not tool or not tool:IsA("Tool") then return false end
+            local n = string.lower(tool.Name)
+            for _, alias in ipairs(cfg.Names) do
+                if string.find(n, alias, 1, true) then return true end
+            end
+            return false
+        end
+        local bp = player:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, c in ipairs(bp:GetChildren()) do
+                if match(c) then
+                    pcall(function() hum:EquipTool(c) end)
+                    return true
+                end
+            end
+        end
+        if char then
+            for _, c in ipairs(char:GetChildren()) do
+                if match(c) then return true end
+            end
+        end
+        return false
+    end
+
+    local function equipBestWeapon()
+        if hasWeapon("AK47") then
+            equipWeapon("AK47")
+            return true
+        elseif hasWeapon("MP5") then
+            equipWeapon("MP5")
+            return true
+        end
+        return false
+    end
+
+    -- ===== PICKUP DIRETO (sem teleportar) — tenta pegar sem sair do lugar =====
+    local function pickupWeaponAtPosition(weaponKey)
+        local cfg = WEAPONS[weaponKey]
+        if not cfg then return false end
+        local char = player.Character
+        local hum = getHum(char)
+        if not hum or hum.Health <= 0 then return false end
+
+        -- 1) Tenta pegar direto no workspace (Tool que já está solta)
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("Tool") then
+                local n = string.lower(obj.Name)
+                for _, alias in ipairs(cfg.Names) do
+                    if string.find(n, alias, 1, true) then
+                        pcall(function() hum:EquipTool(obj) end)
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function teleportAndGrab(weaponKey)
+        local cfg = WEAPONS[weaponKey]
+        if not cfg then return false end
+        local char = player.Character
+        local root = getRoot(char)
+        local hum = getHum(char)
+        if not root or not hum or hum.Health <= 0 then return false end
+        if hasWeapon(weaponKey) then
+            equipWeapon(weaponKey)
+            return true
+        end
+
+        _G.SwatIsTeleporting = true
+        local ok = false
+        pcall(function()
+            local originalCF = root.CFrame
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = CFrame.new(cfg.Pos + Vector3.new(0, 3, 0))
+            task.wait(0.3)
+
+            local function tryGrab()
+                for _, obj in ipairs(workspace:GetDescendants()) do
+                    if obj:IsA("Tool") then
+                        local n = string.lower(obj.Name)
+                        for _, alias in ipairs(cfg.Names) do
+                            if string.find(n, alias, 1, true) then
+                                local hrp = getRoot(player.Character)
+                                local hum2 = getHum(player.Character)
+                                if hrp and hum2 then
+                                    pcall(function() hum2:EquipTool(obj) end)
+                                end
+                                return true
+                            end
+                        end
+                    end
+                end
+                return false
+            end
+
+            if not hasWeapon(weaponKey) then
+                for i = 1, 8 do
+                    if hasWeapon(weaponKey) then break end
+                    tryGrab()
+                    task.wait(0.25)
+                end
+            end
+
+            local curRoot = getRoot(player.Character)
+            if curRoot then
+                curRoot.AssemblyLinearVelocity = Vector3.zero
+                curRoot.AssemblyAngularVelocity = Vector3.zero
+                curRoot.CFrame = originalCF
+            end
+            ok = hasWeapon(weaponKey)
+        end)
+        task.wait(0.1)
+        _G.SwatIsTeleporting = false
+        if ok then equipWeapon(weaponKey) end
+        return ok
+    end
+
+    local function grabAllWeapons()
+        local gotMP5, gotAK = false, false
+        local attempts = 0
+        while (not gotMP5 or not gotAK) and attempts < 50 do
+            attempts = attempts + 1
+            if not gotMP5 then gotMP5 = teleportAndGrab("MP5") end
+            if not gotAK then gotAK = teleportAndGrab("AK47") end
+            if not gotMP5 or not gotAK then
+                task.wait(0.2)
+            end
+        end
+        equipBestWeapon()
+        return gotMP5 and gotAK
+    end
+
+    _G.SwatTeleportAndReturn = function(pos, weaponKey)
+        if weaponKey and WEAPONS[weaponKey] then
+            return teleportAndGrab(weaponKey)
+        end
+        local char = player.Character
+        local root = getRoot(char)
+        local hum = getHum(char)
+        if not root or not hum then return false end
+        _G.SwatIsTeleporting = true
+        local originalCF = root.CFrame
+        pcall(function()
+            root.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+            task.wait(0.35)
+            root.CFrame = originalCF
+        end)
+        task.wait(0.15)
+        _G.SwatIsTeleporting = false
+        return true
+    end
+
+    -- ========== FIRE RATE ==========
+    local FIRE_KEYS = {
+        "firedelay", "firerate", "shootdelay", "shootcooldown",
+        "cooldown", "delay", "firetime", "shotdelay", "rateoffire",
+        "timebetweenshots", "autofirerate", "attackdelay", "attackcooldown"
+    }
+    local RELOAD_KEYS = { "reloadtime", "reloaddelay", "reloadspeed", "reload" }
+
+    local function matchKey(name, list)
+        local n = string.lower(tostring(name))
+        for _, k in ipairs(list) do
+            if n == k or string.find(n, k, 1, true) then return true end
+        end
+        return false
+    end
+
+    local function getAllTools()
+        local list = {}
+        local char = player.Character
+        if char then
+            for _, c in ipairs(char:GetChildren()) do
+                if c:IsA("Tool") then table.insert(list, c) end
+            end
+        end
+        local bp = player:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, c in ipairs(bp:GetChildren()) do
+                if c:IsA("Tool") then table.insert(list, c) end
+            end
+        end
+        return list
+    end
+
+    local function applyFireRateToTool(tool)
+        if not tool then return end
+        for _, v in ipairs(tool:GetDescendants()) do
+            if v:IsA("NumberValue") or v:IsA("IntValue") then
+                if matchKey(v.Name, FIRE_KEYS) then
+                    if savedFireRateValues[v] == nil then savedFireRateValues[v] = v.Value end
+                    v.Value = ALT.FireRateDelay
+                elseif matchKey(v.Name, RELOAD_KEYS) then
+                    if savedFireRateValues[v] == nil then savedFireRateValues[v] = v.Value end
+                    v.Value = 0
+                end
+            end
+        end
+        for name, val in pairs(tool:GetAttributes()) do
+            if type(val) == "number" then
+                if matchKey(name, FIRE_KEYS) then
+                    local key = tool.Name .. "|" .. name
+                    if savedFireRateValues[key] == nil then savedFireRateValues[key] = val end
+                    tool:SetAttribute(name, ALT.FireRateDelay)
+                elseif matchKey(name, RELOAD_KEYS) then
+                    local key = tool.Name .. "|" .. name
+                    if savedFireRateValues[key] == nil then savedFireRateValues[key] = val end
+                    tool:SetAttribute(name, 0)
+                end
+            end
+        end
+        for _, v in ipairs(tool:GetDescendants()) do
+            if v:IsA("ModuleScript") then
+                local key = tostring(v)
+                local ok, data = pcall(require, v)
+                if ok and type(data) == "table" then
+                    for k, val in pairs(data) do
+                        if type(val) == "number" and type(k) == "string" then
+                            if matchKey(k, FIRE_KEYS) then
+                                local sk = key .. "|" .. k
+                                if savedFireRateValues[sk] == nil then
+                                    savedFireRateValues[sk] = { tbl = data, key = k, val = val }
+                                end
+                                data[k] = ALT.FireRateDelay
+                            elseif matchKey(k, RELOAD_KEYS) then
+                                local sk = key .. "|" .. k
+                                if savedFireRateValues[sk] == nil then
+                                    savedFireRateValues[sk] = { tbl = data, key = k, val = val }
+                                end
+                                data[k] = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function applyFireRateToAll()
+        for _, tool in ipairs(getAllTools()) do
+            pcall(applyFireRateToTool, tool)
+        end
+    end
+
+    local function restoreFireRate()
+        for obj, val in pairs(savedFireRateValues) do
+            pcall(function()
+                if type(val) == "table" and val.tbl then
+                    val.tbl[val.key] = val.val
+                elseif typeof(obj) == "Instance" and obj.Parent then
+                    obj.Value = val
+                elseif type(obj) == "string" then
+                    local toolName, attrName = string.match(obj, "^(.-)|(.+)$")
+                    if toolName and attrName then
+                        for _, t in ipairs(getAllTools()) do
+                            if t.Name == toolName then t:SetAttribute(attrName, val) end
+                        end
+                    end
+                end
+            end)
+        end
+        savedFireRateValues = {}
+    end
+
+    local function getClosestEnemyForShoot()
+        local myChar = player.Character
+        local myRoot = getRoot(myChar)
+        if not myRoot then return nil, nil end
+        local bestPlayer, bestHead = nil, nil
+        local shortest = math.huge
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player and other ~= ALT.TargetPlayer and isAlive(other) then
+                local k = normalizeTeam(other.Team)
+                local allowed = true
+                if k and ALT.Teams[k] ~= nil then
+                    allowed = ALT.Teams[k] == true
+                elseif player.Team and other.Team then
+                    allowed = player.Team ~= other.Team
+                end
+                if allowed then
+                    local oChar = other.Character
+                    local oRoot = getRoot(oChar)
+                    local oHead = getHead(oChar) or oRoot
+                    if oRoot and oHead then
+                        local dist = (oRoot.Position - myRoot.Position).Magnitude
+                        if dist < shortest then
+                            shortest = dist
+                            bestPlayer = other
+                            bestHead = oHead
+                        end
+                    end
+                end
+            end
+        end
+        return bestPlayer, bestHead
+    end
+
+    local function doShoot(now)
+        if (now - lastShotTick) < SHOT_CD then return end
+        local myChar = player.Character
+        local myHead = getHead(myChar) or getRoot(myChar)
+        if not myHead then return end
+        local equippedTool = myChar:FindFirstChildOfClass("Tool")
+        if equippedTool and isWeaponEmpty(equippedTool) then
+            triggerAutoReload(equippedTool)
+            return
+        end
+        local _, targetHead = getClosestEnemyForShoot()
+        if not targetHead then return end
+        local se = findShootEvent()
+        if not se then return end
+
+        lastShotTick = now
+        pcall(function()
+            se:FireServer({ { myHead.Position, targetHead.Position, targetHead } })
+        end)
+    end
+
+    local function doJuice(target, now)
+        if (now - lastJuiceTick) < JUICE_CD then return end
+        local me = findMeleeEvent()
+        if me then
+            lastJuiceTick = now
+            pcall(function()
+                me:FireServer(target, 1, 1)
+            end)
+        end
+    end
+
+    local function doArrest(target, now)
+        if (now - lastArrestTick) < ARREST_CD then return end
+        local myRoot = getRoot(player.Character)
+        local tRoot = getRoot(target.Character)
+        if not (myRoot and tRoot) then return end
+        if (tRoot.Position - myRoot.Position).Magnitude > ALT.ArrestRange then return end
+        local tn = player.Team and string.lower(player.Team.Name) or ""
+        if not (tn:find("guard") or tn:find("police") or tn:find("cop") or tn:find("swat")) then return end
+        local ar = findArrestRemote()
+        if ar and ar:IsA("RemoteFunction") then
+            lastArrestTick = now
+            task.spawn(function() pcall(function() ar:InvokeServer(target, 1) end) end)
+        end
+    end
+
+    -- ========== STICK TO TARGET + ATTACH ==========
+    local function startStickToTarget()
+        if stickConn then stickConn:Disconnect(); stickConn = nil end
+        stickConn = RunService.Heartbeat:Connect(function()
+            if not ALT.Enabled then return end
+            -- Se está teleportando (pegando armas), NÃO gruda no alvo
+            if _G.SwatIsTeleporting then return end
+
+            local target = ALT.TargetPlayer
+            if not target or not isAlive(target) then return end
+            local myChar = player.Character
+            local myRoot = getRoot(myChar)
+            local myHum = getHum(myChar)
+            local tRoot = getRoot(target.Character)
+            if not (myRoot and myHum and tRoot) then return end
+            if myHum.Health <= 0 then return end
+
+            pcall(function()
+                local targetCFrame = tRoot.CFrame
+                local targetPosition = targetCFrame:PointToWorldSpace(STICK_OFFSET)
+                myRoot.AssemblyLinearVelocity = Vector3.zero
+                myRoot.AssemblyAngularVelocity = Vector3.zero
+                myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
+
+                -- Reaplica attach a cada frame (não só quando muda)
+                if attachedPart ~= myRoot then
+                    if attachedPart then pcall(detach, attachedPart) end
+                    attachedPart = myRoot
+                end
+                attach(myRoot, tRoot)
+                attachedTarget = tRoot
+            end)
+        end)
+    end
+
+    local function stopStickToTarget()
+        if stickConn then stickConn:Disconnect(); stickConn = nil end
+    end
+
+    -- ========== SWITCH GUNS ==========
+    local function startSwitchLoop()
+        if switchConn then switchConn:Disconnect(); switchConn = nil end
+        switchConn = RunService.Heartbeat:Connect(function()
+            if not ALT.Enabled or not ALT.AutoSwitch then return end
+            if _G.SwatIsTeleporting then return end
+            local now = os.clock()
+            if (now - lastSwitchTick) < ALT.SwitchDelay then return end
+            lastSwitchTick = now
+
+            pcall(function()
+                local char = player.Character
+                local hum = getHum(char)
+                if not hum or hum.Health <= 0 then return end
+                local available = {}
+                if hasWeapon("MP5") then table.insert(available, "MP5") end
+                if hasWeapon("AK47") then table.insert(available, "AK47") end
+                if #available == 0 then return end
+                switchIndex = switchIndex + 1
+                if switchIndex > #available then switchIndex = 1 end
+                equipWeapon(available[switchIndex])
+            end)
+        end)
+    end
+
+    local function startReloadLoop()
+        if reloadConn then reloadConn:Disconnect(); reloadConn = nil end
+        reloadConn = RunService.Heartbeat:Connect(function()
+            if not ALT.Enabled then return end
+            if _G.SwatIsTeleporting then return end
+            pcall(function()
+                local char = player.Character
+                if not char then return end
+                local equipped = char:FindFirstChildOfClass("Tool")
+                if equipped and isWeaponEmpty(equipped) then
+                    triggerAutoReload(equipped)
+                end
+            end)
+        end)
+    end
+
+    local function startMainLoop()
+        if mainLoopConn then mainLoopConn:Disconnect(); mainLoopConn = nil end
+        mainLoopConn = RunService.Heartbeat:Connect(function()
+            if not ALT.Enabled then return end
+            if _G.SwatIsTeleporting then return end
+            pcall(function()
+                local myChar = player.Character
+                local myHum = getHum(myChar)
+                if not myHum or myHum.Health <= 0 then return end
+                local now = os.clock()
+
+                doShoot(now)
+
+                for _, other in ipairs(Players:GetPlayers()) do
+                    if isJuiceAllowed(other) and isAlive(other) then
+                        local tRoot = getRoot(other.Character)
+                        local myRoot = getRoot(myChar)
+                        if tRoot and myRoot then
+                            local dist = (tRoot.Position - myRoot.Position).Magnitude
+                            if dist <= ALT.JuiceRange then doJuice(other, now) end
+                        end
+                    end
+                end
+
+                for _, other in ipairs(Players:GetPlayers()) do
+                    if isTeamAllowed(other) and isAlive(other) then
+                        local tRoot = getRoot(other.Character)
+                        local myRoot = getRoot(myChar)
+                        if tRoot and myRoot then
+                            local dist = (tRoot.Position - myRoot.Position).Magnitude
+                            if dist <= ALT.ArrestRange then doArrest(other, now) end
+                        end
+                    end
+                end
+            end)
+        end)
+    end
+
+    local function startReapplyFireRate()
+        if reapplyConn then reapplyConn:Disconnect(); reapplyConn = nil end
+        reapplyConn = RunService.Heartbeat:Connect(function()
+            if not ALT.Enabled then return end
+            if _G.SwatIsTeleporting then return end
+            local char = player.Character
+            if not char then return end
+            for _, c in ipairs(char:GetChildren()) do
+                if c:IsA("Tool") then
+                    pcall(applyFireRateToTool, c)
+                end
+            end
+        end)
+    end
+
+    local function startEquipLoop()
+        if equipConn then equipConn:Disconnect(); equipConn = nil end
+        equipConn = RunService.Heartbeat:Connect(function()
+            if not ALT.Enabled then return end
+            if _G.SwatIsTeleporting then return end
+            pcall(function()
+                local char = player.Character
+                local hum = getHum(char)
+                if not hum or hum.Health <= 0 then return end
+                local equipped = char:FindFirstChildOfClass("Tool")
+                if not equipped then
+                    equipBestWeapon()
+                end
+            end)
+        end)
+    end
+
+    local function teleportToTarget(target)
+        if not target or not isAlive(target) then return false end
+        local myChar = player.Character
+        local myRoot = getRoot(myChar)
+        local myHum = getHum(myChar)
+        local tRoot = getRoot(target.Character)
+        if not (myRoot and myHum and tRoot) then return false end
+
+        _G.SwatIsTeleporting = true
+        pcall(function()
+            local targetCFrame = tRoot.CFrame
+            local targetPosition = targetCFrame:PointToWorldSpace(STICK_OFFSET)
+            myRoot.AssemblyLinearVelocity = Vector3.zero
+            myRoot.AssemblyAngularVelocity = Vector3.zero
+            myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
+        end)
+        task.wait(0.15)
+        _G.SwatIsTeleporting = false
+        return true
+    end
+
+    -- ========== RE-SPAWN: PARA o stick, pega armas, DEPOIS volta pro alvo ==========
+    local function bindCharacterRespawn()
+        if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
+        charAddedConn = player.CharacterAdded:Connect(function(newChar)
+            if not ALT.Enabled then return end
+            if respawnBusy then return end
+            respawnBusy = true
+
+            -- 1) PARA o stick imediatamente para poder pegar as armas
+            stopStickToTarget()
+
+            task.spawn(function()
+                local hum = newChar:WaitForChild("Humanoid", 10)
+                local root = newChar:WaitForChild("HumanoidRootPart", 10)
+                if not hum or not root then
+                    respawnBusy = false
+                    return
+                end
+
+                -- 2) Espera o Humanoid estar vivo
+                local waited = 0
+                while hum.Health <= 0 and waited < 5 do
+                    task.wait(0.1)
+                    waited = waited + 0.1
+                end
+
+                -- 3) Espera o Backpack existir
+                local backpack = player:WaitForChild("Backpack", 10)
+                task.wait(0.8)
+
+                -- 4) PRIMEIRO: pega as armas (stick está PARADO, então funciona)
+                grabAllWeapons()
+                applyFireRateToAll()
+                equipBestWeapon()
+
+                -- 5) SÓ DEPOIS: teleporta pro alvo + attach + reinicia stick
+                local target = ALT.TargetPlayer
+                if target and isAlive(target) then
+                    teleportToTarget(target)
+                    task.wait(0.1)
+                    local myRoot = getRoot(player.Character)
+                    local tRoot = getRoot(target.Character)
+                    if myRoot and tRoot then
+                        attach(myRoot, tRoot)
+                        attachedPart = myRoot
+                        attachedTarget = tRoot
+                    end
+                end
+
+                -- 6) Re-inicia loops (stick volta a rodar)
+                startStickToTarget()
+                startSwitchLoop()
+                startReloadLoop()
+                startEquipLoop()
+                startMainLoop()
+                startReapplyFireRate()
+
+                respawnBusy = false
+            end)
+        end)
+    end
+
+    local function getPlayerList()
+        local list = {}
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player then
+                table.insert(list, other.DisplayName .. " (@" .. other.Name .. ")")
+            end
+        end
+        table.sort(list)
+        return list
+    end
+
+    local function resolveSelectedPlayer()
+        local sel = ALT.SelectedPlayerName
+        if type(sel) == "table" then sel = sel[1] end
+        if not sel or sel == "" then return nil end
+        local usernameMatch = string.match(tostring(sel), "@([^%)]+)")
+        if usernameMatch then
+            local found = Players:FindFirstChild(usernameMatch)
+            if found and found ~= player then return found end
+        end
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player then
+                local label = other.DisplayName .. " (@" .. other.Name .. ")"
+                if label == sel or other.Name == sel or other.DisplayName == sel then
+                    return other
+                end
+            end
+        end
+        return nil
+    end
+
+    local function refreshTargetList()
+        local list = getPlayerList()
+        local currentSel = ALT.SelectedPlayerName
+        if type(currentSel) == "table" then currentSel = currentSel[1] end
+        local stillValid = false
+        if currentSel then
+            for _, item in ipairs(list) do
+                if item == currentSel then stillValid = true; break end
+            end
+        end
+        if not stillValid then ALT.SelectedPlayerName = list[1] end
+        if targetDropdown then
+            pcall(function()
+                if type(targetDropdown.Update) == "function" then
+                    targetDropdown:Update({ Options = list, Values = list })
+                elseif type(targetDropdown.Set) == "function" then
+                    targetDropdown:Set({ Options = list, Values = list })
+                elseif type(targetDropdown.Refresh) == "function" then
+                    targetDropdown:Refresh(list)
+                end
+            end)
+        end
+    end
+
+    local function stopALT()
+        ALT.Enabled = false
+        stopStickToTarget()
+        if mainLoopConn then mainLoopConn:Disconnect(); mainLoopConn = nil end
+        if reapplyConn then reapplyConn:Disconnect(); reapplyConn = nil end
+        if equipConn then equipConn:Disconnect(); equipConn = nil end
+        if switchConn then switchConn:Disconnect(); switchConn = nil end
+        if reloadConn then reloadConn:Disconnect(); reloadConn = nil end
+        if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
+        if attachedPart then
+            pcall(detach, attachedPart)
+            attachedPart = nil
+            attachedTarget = nil
+        end
+        restoreFireRate()
+    end
+
+    local function activateALT()
+        local target = resolveSelectedPlayer()
+        if not target then return end
+        ALT.TargetPlayer = target
+        ALT.Enabled = true
+
+        task.spawn(function()
+            -- 1) PRIMEIRO pega armas (stick ainda NÃO está rodando)
+            grabAllWeapons()
+            applyFireRateToAll()
+            equipBestWeapon()
+
+            -- 2) DEPOIS teleporta pro alvo
+            teleportToTarget(target)
+
+            -- 3) DEPOIS attach
+            task.wait(0.1)
+            local myRoot = getRoot(player.Character)
+            local tRoot = getRoot(target.Character)
+            if myRoot and tRoot then
+                attach(myRoot, tRoot)
+                attachedPart = myRoot
+                attachedTarget = tRoot
+            end
+
+            -- 4) Agora inicia os loops (stick começa a rodar)
+            bindCharacterRespawn()
+            startStickToTarget()
+            startSwitchLoop()
+            startReloadLoop()
+            startEquipLoop()
+            startMainLoop()
+            startReapplyFireRate()
+        end)
+    end
+
+    pcall(function()
+        local initialList = getPlayerList()
+        ALT.SelectedPlayerName = initialList[1]
+        targetDropdown = ALT_Tab:CreateDropdown({
+            Title = "Target Player",
+            Options = initialList,
+            Values = initialList,
+            Default = ALT.SelectedPlayerName,
+            Callback = function(Value)
+                if type(Value) == "table" then
+                    ALT.SelectedPlayerName = Value[1]
+                else
+                    ALT.SelectedPlayerName = Value
+                end
+            end,
+        })
+    end)
+
+    pcall(function()
+        ALT_Tab:CreateButton({
+            Title = "Refresh Player List",
+            Callback = function()
+                refreshTargetList()
+            end,
+        })
+    end)
+
+    pcall(function()
+        ALT_Tab:CreateToggle({
+            Title = "ALT",
+            Default = false,
+            Callback = function(Value)
+                if Value then
+                    activateALT()
+                else
+                    stopALT()
+                end
+            end,
+        })
+    end)
+end)
