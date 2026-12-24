@@ -10,99 +10,94 @@ pcall(function()
 
 	local MainTab = Window:CreateTab("Main", "user")
 
-	local mainState = {
-		RespawnAtDeathPos = false,
-		WalkSpeed = 16,
-		JumpPower = 50,
-		SprintKeyToggle = false,
-		SprintSpeedToggle = false,
-		SprintKey = Enum.KeyCode.LeftShift,
-		SprintSpeed = 45
-	}
-
 	local deathPositionCFrame = nil
-	local lastKnownCFrame = nil
-	local isHoldingSprintKey = false
+local lastKnownCFrame = nil
+local isHoldingSprintKey = false
+local respawnAtDeathPos = false
 
-	local function getHumanoid(char)
-		if not char then
-			char = player.Character
+local function getHumanoid(char)
+	if not char then
+		char = player.Character
+	end
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot(char)
+	if not char then
+		char = player.Character
+	end
+	return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
+end
+
+local function bindCharacter(char)
+	if not char then return end
+	pcall(function()
+		local root = getRoot(char)
+		if root then
+			lastKnownCFrame = root.CFrame
 		end
-		return char and char:FindFirstChildOfClass("Humanoid")
-	end
 
-	local function getRoot(char)
-		if not char then
-			char = player.Character
-		end
-		return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
-	end
-
-	local function bindCharacter(char)
-		if not char then return end
-		pcall(function()
-			local root = getRoot(char)
-			if root then
-				lastKnownCFrame = root.CFrame
-			end
-
-			local hum = char:WaitForChild("Humanoid", 5)
-			if hum then
-				hum.Died:Connect(function()
-					pcall(function()
-						local r = getRoot(char)
-						if r then
-							deathPositionCFrame = r.CFrame
-						elseif lastKnownCFrame then
-							deathPositionCFrame = lastKnownCFrame
-						end
-					end)
-				end)
-			end
-		end)
-	end
-
-	if player.Character then
-		bindCharacter(player.Character)
-	end
-
-	if _G.SwatMainCharAdded then
-		pcall(function()
-			_G.SwatMainCharAdded:Disconnect()
-		end)
-	end
-
-	_G.SwatMainCharAdded = player.CharacterAdded:Connect(function(newChar)
-		bindCharacter(newChar)
-		if mainState.RespawnAtDeathPos and deathPositionCFrame then
-			task.spawn(function()
+		local hum = char:WaitForChild("Humanoid", 5)
+		if hum then
+			hum.Died:Connect(function()
 				pcall(function()
-					local root = newChar:WaitForChild("HumanoidRootPart", 8)
-					local hum = newChar:WaitForChild("Humanoid", 8)
-					if root then
-						task.wait(0.15)
-						if hum then
-							hum.Sit = false
-						end
-						root.AssemblyLinearVelocity = Vector3.zero
-						root.AssemblyAngularVelocity = Vector3.zero
-						root.CFrame = deathPositionCFrame + Vector3.new(0, 2, 0)
+					local r = getRoot(char)
+					if r then
+						deathPositionCFrame = r.CFrame
+					elseif lastKnownCFrame then
+						deathPositionCFrame = lastKnownCFrame
 					end
 				end)
 			end)
 		end
 	end)
+end
 
-	-- 1. Toggle: Renascer na posição onde morreu
+if player.Character then
+	bindCharacter(player.Character)
+end
+
+if _G.SwatMainCharAdded then
 	pcall(function()
-		MainTab:CreateToggle({
-			Title = "Respawn Where You Died",
-			Default = false,
-			Callback = function(state)
-				mainState.RespawnAtDeathPos = state
-			end,
-		})
+		_G.SwatMainCharAdded:Disconnect()
 	end)
+end
+
+_G.SwatMainCharAdded = player.CharacterAdded:Connect(function(newChar)
+	bindCharacter(newChar)
+	if respawnAtDeathPos and deathPositionCFrame then
+		local targetCF = deathPositionCFrame
+		deathPositionCFrame = nil
+		task.spawn(function()
+			pcall(function()
+				local root = newChar:WaitForChild("HumanoidRootPart", 8)
+				local hum = newChar:WaitForChild("Humanoid", 8)
+				if root then
+					task.wait(0.15)
+					if hum then
+						hum.Sit = false
+					end
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.AssemblyAngularVelocity = Vector3.zero
+					root.CFrame = targetCF + Vector3.new(0, 2, 0)
+				end
+			end)
+		end)
+	end
+end)
+
+-- 1. Toggle: Renascer na posição onde morreu
+pcall(function()
+	MainTab:CreateToggle({
+		Title = "Respawn Where You Died",
+		Default = false,
+		Callback = function(state)
+			respawnAtDeathPos = (state == true)
+		end,
+	})
+end)
+
+	
 	pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -1064,8 +1059,7 @@ pcall(function()
 		end
 	end)
 end)
-
-	pcall(function()
+pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
 	local UserInputService = game:GetService("UserInputService")
@@ -1274,6 +1268,9 @@ end)
 			end
 
 			local function onCharacterAdded(character)
+				-- 🔥 CORREÇÃO: NÃO faz nada se o módulo estiver desligado
+				if not Enabled then return end
+
 				diedFired = false
 				bindHumanoid(character)
 
@@ -1539,6 +1536,7 @@ end)
 		end)
 	end
 end)
+	
 pcall(function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -1812,6 +1810,8 @@ pcall(function()
 end)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 
 do
@@ -1861,7 +1861,7 @@ do
                     local char = player.Character
                     if char then
                         local hum = char:FindFirstChildOfClass("Humanoid")
-                        if hum and original then hum.WalkSpeed = original else if hum then hum.WalkSpeed = 16 end end
+                        if hum and original then hum.WalkSpeed = original elseif hum then hum.WalkSpeed = 16 end
                     end
                 end
             end,
@@ -1883,6 +1883,7 @@ do
         })
     end)
 
+    if wsCharConn then pcall(function() wsCharConn:Disconnect() end) end
     wsCharConn = player.CharacterAdded:Connect(function()
         if active then task.wait(0.3); setupWalkSpeedLoop() end
     end)
@@ -1917,8 +1918,9 @@ do
         if not char then return end
         local hum = char:FindFirstChildOfClass("Humanoid")
         if not hum then return end
+        local prop = hum.UseJumpPower and "JumpPower" or "JumpHeight"
         jumpHeartbeat = RunService.Heartbeat:Connect(forceJump)
-        jumpLoop = hum:GetPropertyChangedSignal("JumpPower"):Connect(forceJump)
+        jumpLoop = hum:GetPropertyChangedSignal(prop):Connect(forceJump)
     end
 
     pcall(function()
@@ -1940,7 +1942,7 @@ do
                     local char = player.Character
                     if char then
                         local hum = char:FindFirstChildOfClass("Humanoid")
-                        if hum and original then setJumpValue(hum, original) else if hum then setJumpValue(hum, 50) end end
+                        if hum and original then setJumpValue(hum, original) elseif hum then setJumpValue(hum, 50) end
                     end
                 end
             end,
@@ -1962,186 +1964,181 @@ do
         })
     end)
 
+    if jumpCharConn then pcall(function() jumpCharConn:Disconnect() end) end
     jumpCharConn = player.CharacterAdded:Connect(function()
         if active then task.wait(0.3); setupJumpLoop() end
     end)
 end
 
-
-	-- 3. Duas Toggles + Slider para correr ao apertar o botão de correr
-	pcall(function()
-		MainTab:CreateToggle({
-			Title = "Sprint Button Mode (Shift)",
-			Default = false,
-			Callback = function(state)
-				mainState.SprintKeyToggle = state
-				if not state then
-					isHoldingSprintKey = false
-				end
-			end,
-		})
-	end)
-	
-	pcall(function()
-	local Players = game:GetService("Players")
-	local ReplicatedStorage = game:GetService("ReplicatedStorage")
-	local RunService = game:GetService("RunService")
-
-	local player = Players.LocalPlayer
-	local autoArrestEnabled = false
-	local maxArrestDistance = 7
-	local lastArrestTick = 0
-	local arrestCooldown = 0.12
-
-	local function getRootPart(char)
-		if not char then return nil end
-		return char:FindFirstChild("HumanoidRootPart")
-			or char:FindFirstChild("Torso")
-			or char:FindFirstChild("UpperTorso")
-	end
-
-	local function getClosestPlayerWithinRange(maxDist)
-		local myChar = player.Character
-		local myRoot = getRootPart(myChar)
-		if not myRoot then return nil end
-
-		local closestPlayer = nil
-		local shortestDist = maxDist
-
-		for _, other in ipairs(Players:GetPlayers()) do
-			if other ~= player then
-				local oChar = other.Character
-				local oRoot = getRootPart(oChar)
-				local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
-
-				if oRoot and oHum and oHum.Health > 0 then
-					local dist = (oRoot.Position - myRoot.Position).Magnitude
-					if dist <= shortestDist then
-						shortestDist = dist
-						closestPlayer = other
-					end
-				end
-			end
-		end
-
-		return closestPlayer
-	end
-
-	pcall(function()
-		MainTab:CreateToggle({
-			Title = "Auto Arrest",
-			Default = false,
-			Callback = function(Value)
-				autoArrestEnabled = (Value == true)
-			end,
-		})
-	end)
-
-	if _G.SwatAutoArrestConn then
-		pcall(function()
-			_G.SwatAutoArrestConn:Disconnect()
-		end)
-	end
-
-	_G.SwatAutoArrestConn = RunService.Heartbeat:Connect(function()
-		if not autoArrestEnabled then return end
-
-		local now = os.clock()
-		if (now - lastArrestTick) < arrestCooldown then return end
-
-		pcall(function()
-			local target = getClosestPlayerWithinRange(maxArrestDistance)
-			if target then
-				local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
-				local arrestRemote = remotesFolder and remotesFolder:FindFirstChild("ArrestPlayer")
-				if arrestRemote and arrestRemote:IsA("RemoteFunction") then
-					lastArrestTick = now
-					arrestRemote:InvokeServer(target, 1)
-				end
-			end
-		end)
-	end)
+-- 3. Duas Toggles + Slider para correr ao apertar o botão de correr
+pcall(function()
+    MainTab:CreateToggle({
+        Title = "Sprint Button Mode (Shift)",
+        Default = false,
+        Callback = function(state)
+            if mainState then mainState.SprintKeyToggle = state end
+            if not state then
+                isHoldingSprintKey = false
+            end
+        end,
+    })
 end)
 
+pcall(function()
+    local autoArrestEnabled = false
+    local maxArrestDistance = 7
+    local lastArrestTick = 0
+    local arrestCooldown = 0.12
 
+    local function getRootPart(char)
+        if not char then return nil end
+        return char:FindFirstChild("HumanoidRootPart")
+            or char:FindFirstChild("Torso")
+            or char:FindFirstChild("UpperTorso")
+    end
 
-	pcall(function()
-		MainTab:CreateToggle({
-			Title = "Sprint Speed Boost",
-			Default = false,
-			Callback = function(state)
-				mainState.SprintSpeedToggle = state
-			end,
-		})
-	end)
+    local function getClosestPlayerWithinRange(maxDist)
+        local myChar = player.Character
+        local myRoot = getRootPart(myChar)
+        if not myRoot then return nil end
 
-	pcall(function()
-		MainTab:CreateSlider({
-			Title = "Sprint Speed",
-			Min = 16,
-			Max = 70,
-			Default = 45,
-			Callback = function(value)
-				mainState.SprintSpeed = math.clamp(value, 16, 70)
-			end,
-		})
-	end)
+        local closestPlayer = nil
+        local shortestDist = maxDist
 
-	if _G.SwatMainSprintInputBegan then
-		pcall(function()
-			_G.SwatMainSprintInputBegan:Disconnect()
-		end)
-	end
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player then
+                local oChar = other.Character
+                local oRoot = getRootPart(oChar)
+                local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
 
-	if _G.SwatMainSprintInputEnded then
-		pcall(function()
-			_G.SwatMainSprintInputEnded:Disconnect()
-		end)
-	end
+                if oRoot and oHum and oHum.Health > 0 then
+                    local dist = (oRoot.Position - myRoot.Position).Magnitude
+                    if dist <= shortestDist then
+                        shortestDist = dist
+                        closestPlayer = other
+                    end
+                end
+            end
+        end
 
-	_G.SwatMainSprintInputBegan = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if gameProcessed then return end
-		if input.KeyCode == mainState.SprintKey then
-			isHoldingSprintKey = true
-		end
-	end)
+        return closestPlayer
+    end
 
-	_G.SwatMainSprintInputEnded = UserInputService.InputEnded:Connect(function(input)
-		if input.KeyCode == mainState.SprintKey then
-			isHoldingSprintKey = false
-		end
-	end)
+    pcall(function()
+        MainTab:CreateToggle({
+            Title = "Auto Arrest",
+            Default = false,
+            Callback = function(Value)
+                autoArrestEnabled = (Value == true)
+            end,
+        })
+    end)
 
-	if _G.SwatMainLoop then
-		pcall(function()
-			_G.SwatMainLoop:Disconnect()
-		end)
-	end
+    if _G.SwatAutoArrestConn then
+        pcall(function()
+            _G.SwatAutoArrestConn:Disconnect()
+        end)
+    end
 
-	_G.SwatMainLoop = RunService.Heartbeat:Connect(function()
-		pcall(function()
-			local char = player.Character
-			local root = getRoot(char)
-			local hum = getHumanoid(char)
+    _G.SwatAutoArrestConn = RunService.Heartbeat:Connect(function()
+        if not autoArrestEnabled then return end
 
-			if root and hum and hum.Health > 0 then
-				lastKnownCFrame = root.CFrame
-			end
+        local now = os.clock()
+        if (now - lastArrestTick) < arrestCooldown then return end
 
-			if hum and hum.Health > 0 then
-				hum.UseJumpPower = true
-				hum.JumpPower = math.clamp(mainState.JumpPower, 16, 70)
-
-				local sprintActive = mainState.SprintKeyToggle and mainState.SprintSpeedToggle and isHoldingSprintKey
-				if sprintActive then
-					hum.WalkSpeed = math.clamp(mainState.SprintSpeed, 16, 70)
-				else
-					hum.WalkSpeed = math.clamp(mainState.WalkSpeed, 16, 70)
-				end
-			end
-		end)
-	end)
+        pcall(function()
+            local target = getClosestPlayerWithinRange(maxArrestDistance)
+            if target then
+                local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+                local arrestRemote = remotesFolder and remotesFolder:FindFirstChild("ArrestPlayer")
+                if arrestRemote and arrestRemote:IsA("RemoteFunction") then
+                    lastArrestTick = now
+                    arrestRemote:InvokeServer(target, 1)
+                end
+            end
+        end)
+    end)
 end)
+
+pcall(function()
+    MainTab:CreateToggle({
+        Title = "Sprint Speed Boost",
+        Default = false,
+        Callback = function(state)
+            if mainState then mainState.SprintSpeedToggle = state end
+        end,
+    })
+end)
+
+pcall(function()
+    MainTab:CreateSlider({
+        Title = "Sprint Speed",
+        Min = 16,
+        Max = 70,
+        Default = 45,
+        Callback = function(value)
+            if mainState then mainState.SprintSpeed = math.clamp(value, 16, 70) end
+        end,
+    })
+end)
+
+if _G.SwatMainSprintInputBegan then
+    pcall(function()
+        _G.SwatMainSprintInputBegan:Disconnect()
+    end)
+end
+
+if _G.SwatMainSprintInputEnded then
+    pcall(function()
+        _G.SwatMainSprintInputEnded:Disconnect()
+    end)
+end
+
+_G.SwatMainSprintInputBegan = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if mainState and input.KeyCode == mainState.SprintKey then
+        isHoldingSprintKey = true
+    end
+end)
+
+_G.SwatMainSprintInputEnded = UserInputService.InputEnded:Connect(function(input)
+    if mainState and input.KeyCode == mainState.SprintKey then
+        isHoldingSprintKey = false
+    end
+end)
+
+if _G.SwatMainLoop then
+    pcall(function()
+        _G.SwatMainLoop:Disconnect()
+    end)
+end
+
+_G.SwatMainLoop = RunService.Heartbeat:Connect(function()
+    pcall(function()
+        if not mainState then return end
+        local char = player.Character
+        local root = getRoot(char)
+        local hum = getHumanoid(char)
+
+        if root and hum and hum.Health > 0 then
+            lastKnownCFrame = root.CFrame
+        end
+
+        if hum and hum.Health > 0 then
+            hum.UseJumpPower = true
+            hum.JumpPower = math.clamp(mainState.JumpPower, 16, 70)
+
+            local sprintActive = mainState.SprintKeyToggle and mainState.SprintSpeedToggle and isHoldingSprintKey
+            if sprintActive then
+                hum.WalkSpeed = math.clamp(mainState.SprintSpeed, 16, 70)
+            else
+                hum.WalkSpeed = math.clamp(mainState.WalkSpeed, 16, 70)
+            end
+        end
+    end)
+end)
+end)
+
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13534,21 +13531,19 @@ pcall(function()
 	local PROXIMITY_THRESHOLD = 7
 	local SAFE_RETURN_DISTANCE = 10
 	local BELOW_HEIGHT_THRESHOLD = 1.5
-	local TP_INTERVAL = 1
 	local STAY_DURATION = 1
 	local RETURN_RETRY_FRAMES = 4
 	local UNDER_TARGET_OFFSET = Vector3.new(-4, -6, -3)
 	local ATTACK_RUN_PHASE_DURATION = 0.3
 
-	local FAST_RESPAWN_WINDOW = 0.05
 	local FAST_RESPAWN_TP_FRAMES = 1
 	local FAST_RESPAWN_RETRIES = 12
 	local FAST_RESPAWN_PROTECTION_TIME = 0.5
 	local ANTI_HACK_PROTECTION_TIME = 2.0
 
+	local hvhSessionToken = 0
 	local autoHvhV2Enabled = false
 	local autoHvhLoopConn = nil
-	local autoHvhTask = nil
 	local hvhSavedPos = nil
 	local hvhTargetWasAlive = false
 	local hvhSavedPartsState = {}
@@ -13559,7 +13554,6 @@ pcall(function()
 	local lastHvhJuiceTick = 0
 	local lastHvhArrestTick = 0
 	local lastHvhEquipTick = 0
-	local lastHvhTpTick = 0
 	local lastVoidSpinTick = 0
 	local lastReloadTick = 0
 	local lastPhaseSwitchTick = 0
@@ -13578,7 +13572,6 @@ pcall(function()
 	local currentClone = nil
 	local latestOriginCF = nil
 	local latestTargetCF = nil
-	local latestGun = nil
 
 	local savedReturnCFrame = nil
 	local savedHipHeight = nil
@@ -13593,7 +13586,6 @@ pcall(function()
 	local fastRespawnProtectionUntil = 0
 	local antiHackProtectionUntil = 0
 	local lastRespawnPosition = nil
-	local fastRespawnConn = nil
 	local fastRespawnDiedConn = nil
 	local fastRespawnCharConn = nil
 
@@ -13611,7 +13603,7 @@ pcall(function()
 			Vector3.new(829.26, -19.0, 2242.13),
 		}
 		local rp = RaycastParams.new()
-		rp.FilterType = (Enum.RaycastFilterType and Enum.RaycastFilterType.Exclude) or Enum.RaycastFilterType.Blacklist
+		rp.FilterType = Enum.RaycastFilterType.Exclude
 		rp.RespectCanCollide = true
 		local ignore = {}
 		for _, p in ipairs(Players:GetPlayers()) do
@@ -13624,7 +13616,7 @@ pcall(function()
 		rp.FilterDescendantsInstances = ignore
 		for _, d in ipairs(Workspace:GetDescendants()) do
 			if d:IsA("SpawnLocation") and d.Position.Y >= 68 and d.Position.Y <= 165 then
-				table.insert(pts, Vector3.new(d.Position.X + (d.Size.X * 0), -19.0, d.Position.Z + (d.Size.Z * 0)))
+				table.insert(pts, Vector3.new(d.Position.X, -19.0, d.Position.Z))
 			end
 		end
 		local zones = {
@@ -13675,7 +13667,6 @@ pcall(function()
 	local function clearClone()
 		latestOriginCF = nil
 		latestTargetCF = nil
-		latestGun = nil
 		if currentClone then
 			pcall(function()
 				if currentClone.Parent then
@@ -13822,7 +13813,7 @@ pcall(function()
 		return false
 	end
 
-	local function applyHeightSupport(myRoot, myHum, referencePos)
+	local function applyHeightSupport(myRoot, _, referencePos)
 		if not myRoot or not myRoot.Parent then return end
 		pcall(function()
 			local vel = myRoot.AssemblyLinearVelocity
@@ -13998,7 +13989,7 @@ pcall(function()
 			return activeHvhTarget
 		end
 
-		local sel = rawget(_G, "SwatAdminSelectedTarget") or selectedTargetName
+		local sel = rawget(_G, "SwatAdminSelectedTarget") or rawget(_G, "selectedTargetName")
 		if type(sel) == "table" then
 			sel = sel[1]
 		end
@@ -14188,11 +14179,11 @@ pcall(function()
 					end
 					if match then
 						local prompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true)
-						if prompt then
+						if prompt and fireproximityprompt then
 							pcall(function() fireproximityprompt(prompt) end)
 						end
 						local click = desc:FindFirstChildWhichIsA("ClickDetector", true)
-						if click then
+						if click and fireclickdetector then
 							pcall(function() fireclickdetector(click) end)
 						end
 						if interact and interact:IsA("RemoteFunction") then
@@ -14201,47 +14192,6 @@ pcall(function()
 							pcall(function() interact:FireServer(desc) end)
 						end
 					end
-				end
-				task.wait(0.05)
-			end
-		end
-
-		if not findGunInBackpackOrChar() then
-			local closestGun = nil
-			local closestDist = math.huge
-			for _, desc in ipairs(Workspace:GetDescendants()) do
-				if desc:IsA("Tool") and isTargetGun(desc) then
-					local handle = desc:FindFirstChild("Handle") or desc:FindFirstChildWhichIsA("BasePart", true)
-					if handle and handle:IsA("BasePart") then
-						local dist = (handle.Position - myRoot.Position).Magnitude
-						if dist < closestDist then
-							closestDist = dist
-							closestGun = desc
-						end
-					end
-				end
-			end
-
-			if closestGun then
-				local handle = closestGun:FindFirstChild("Handle") or closestGun:FindFirstChildWhichIsA("BasePart", true)
-				if handle and handle:IsA("BasePart") then
-					myRoot.AssemblyLinearVelocity = Vector3.zero
-					myRoot.AssemblyAngularVelocity = Vector3.zero
-					myRoot.CFrame = CFrame.new(handle.Position + Vector3.new(0, 1.5, 0))
-					task.wait(0.04)
-				end
-				local prompt = closestGun:FindFirstChildWhichIsA("ProximityPrompt", true)
-				if prompt then
-					pcall(function() fireproximityprompt(prompt) end)
-				end
-				local click = closestGun:FindFirstChildWhichIsA("ClickDetector", true)
-				if click then
-					pcall(function() fireclickdetector(click) end)
-				end
-				if interact and interact:IsA("RemoteFunction") then
-					pcall(function() interact:InvokeServer(closestGun) end)
-				elseif interact and interact:IsA("RemoteEvent") then
-					pcall(function() interact:FireServer(closestGun) end)
 				end
 				task.wait(0.05)
 			end
@@ -14282,12 +14232,8 @@ pcall(function()
 		if backpack then
 			for _, item in ipairs(backpack:GetChildren()) do
 				if isTargetGun(item) then
-					pcall(function()
-						hum:EquipTool(item)
-					end)
-					pcall(function()
-						item.Parent = char
-					end)
+					pcall(function() hum:EquipTool(item) end)
+					pcall(function() item.Parent = char end)
 					if item.Parent == char then
 						return item
 					end
@@ -14298,12 +14244,8 @@ pcall(function()
 		if acquireMp5OrAkIfMissing() and backpack then
 			for _, item in ipairs(backpack:GetChildren()) do
 				if isTargetGun(item) then
-					pcall(function()
-						hum:EquipTool(item)
-					end)
-					pcall(function()
-						item.Parent = char
-					end)
+					pcall(function() hum:EquipTool(item) end)
+					pcall(function() item.Parent = char end)
 					if item.Parent == char then
 						return item
 					end
@@ -14328,7 +14270,6 @@ pcall(function()
 					end
 				end
 			end
-
 			for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
 				if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and string.find(string.lower(desc.Name), "reload") then
 					cachedReloadRemote = desc
@@ -14341,19 +14282,16 @@ pcall(function()
 
 	local function isWeaponEmpty(tool)
 		if not tool then return false end
-
 		for _, key in ipairs(ammoKeys) do
 			local obj = tool:FindFirstChild(key)
 			if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) and obj.Value <= 0 then
 				return true
 			end
-
 			local attr = tool:GetAttribute(key)
 			if type(attr) == "number" and attr <= 0 then
 				return true
 			end
 		end
-
 		for _, desc in ipairs(tool:GetDescendants()) do
 			if desc:IsA("NumberValue") or desc:IsA("IntValue") then
 				for _, key in ipairs(ammoKeys) do
@@ -14363,7 +14301,6 @@ pcall(function()
 				end
 			end
 		end
-
 		return false
 	end
 
@@ -14385,7 +14322,6 @@ pcall(function()
 					end)
 				end
 			end
-
 			if tool then
 				for _, desc in ipairs(tool:GetDescendants()) do
 					if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and string.find(string.lower(desc.Name), "reload") then
@@ -14444,7 +14380,6 @@ pcall(function()
 
 	local function performStrongAutoShoot(gun, targetChar, targetRoot)
 		if not targetRoot or hasTargetForceField(targetChar) then return end
-
 		if gun and isWeaponEmpty(gun) then
 			triggerAutoReload(gun)
 		end
@@ -14454,27 +14389,18 @@ pcall(function()
 		lastHvhShotTick = now
 
 		if gun then
-			pcall(function()
-				gun:Activate()
-			end)
+			pcall(function() gun:Activate() end)
 		end
 
-		-- Origem do tiro: usa a posição do clone invisível (onde o servidor acha que você está)
-		-- Destino: posição do alvo (predita)
-		local originPos = latestOriginCF and latestOriginCF.Position or (getHvhHead(LocalPlayer.Character) or getHvhRoot(LocalPlayer.Character)).Position
-		local targetPos = latestTargetCF and latestTargetCF.Position or (getHvhHead(targetChar) or targetRoot).Position
+		local fallbackPart = getHvhHead(LocalPlayer.Character) or getHvhRoot(LocalPlayer.Character)
+		local originPos = latestOriginCF and latestOriginCF.Position or (fallbackPart and fallbackPart.Position)
 		local targetPart = getHvhHead(targetChar) or targetRoot
+		local targetPos = latestTargetCF and latestTargetCF.Position or targetPart.Position
 
 		local shootEvent = findHvhShootEvent()
 		if shootEvent and originPos and targetPos then
 			pcall(function()
-				shootEvent:FireServer({
-					{
-						originPos,
-						targetPos,
-						targetPart
-					}
-				})
+				shootEvent:FireServer({ { originPos, targetPos, targetPart } })
 			end)
 		end
 
@@ -14486,9 +14412,7 @@ pcall(function()
 						desc:FireServer({ Position = targetRoot.Position, Hit = targetRoot, Target = targetRoot })
 					end)
 				elseif desc:IsA("RemoteFunction") then
-					pcall(function()
-						desc:InvokeServer(targetRoot.Position, targetRoot)
-					end)
+					pcall(function() desc:InvokeServer(targetRoot.Position, targetRoot) end)
 				end
 			end
 		end
@@ -14511,9 +14435,7 @@ pcall(function()
 
 		local meleeEvent = findHvhMeleeEvent()
 		if meleeEvent and meleeEvent:IsA("RemoteEvent") then
-			pcall(function()
-				meleeEvent:FireServer(targetPlr, 1, 1)
-			end)
+			pcall(function() meleeEvent:FireServer(targetPlr, 1, 1) end)
 		end
 	end
 
@@ -14527,16 +14449,15 @@ pcall(function()
 		if (myRoot.Position - targetRoot.Position).Magnitude <= 14 then
 			for _, tool in ipairs(char:GetChildren()) do
 				if tool:IsA("Tool") and not isTargetGun(tool) then
-					pcall(function()
-						tool:Activate()
-					end)
+					pcall(function() tool:Activate() end)
 				end
 			end
 			for _, plrItem in ipairs(char:GetDescendants()) do
-				if plrItem:IsA("RemoteEvent") and (string.find(string.lower(plrItem.Name), "punch", 1, true) or string.find(string.lower(plrItem.Name), "hit", 1, true) or string.find(string.lower(plrItem.Name), "melee", 1, true)) then
-					pcall(function()
-						plrItem:FireServer(targetChar, targetRoot)
-					end)
+				if plrItem:IsA("RemoteEvent") then
+					local lower = string.lower(plrItem.Name)
+					if string.find(lower, "punch", 1, true) or string.find(lower, "hit", 1, true) or string.find(lower, "melee", 1, true) then
+						pcall(function() plrItem:FireServer(targetChar, targetRoot) end)
+					end
 				end
 			end
 		end
@@ -14563,9 +14484,7 @@ pcall(function()
 				end)
 			elseif arrestRemote:IsA("RemoteFunction") then
 				task.spawn(function()
-					pcall(function()
-						arrestRemote:InvokeServer(targetPlr, 1)
-					end)
+					pcall(function() arrestRemote:InvokeServer(targetPlr, 1) end)
 				end)
 			end
 		end
@@ -14605,18 +14524,18 @@ pcall(function()
 		end
 	end
 
-	-- ================= FAST RESPAWN (CORRIGIDO) =================
 	local function fastRespawnTeleport(char)
 		local root = getHvhRoot(char)
-		if not root then return end
+		if not root or fastRespawnActive then return end
 		if os.clock() < fastRespawnProtectionUntil then return end
 		if not lastRespawnPosition then return end
 
 		fastRespawnActive = true
 		local target = lastRespawnPosition
+		lastRespawnPosition = nil
 
 		for i = 1, FAST_RESPAWN_RETRIES do
-			if not char or not root or not root.Parent then break end
+			if not char or not char.Parent or not root or not root.Parent then break end
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
 				root.AssemblyAngularVelocity = Vector3.zero
@@ -14635,11 +14554,11 @@ pcall(function()
 	end
 
 	local function bindFastRespawnHumanoid(char)
-		if not char then return end
 		if fastRespawnDiedConn then
 			pcall(function() fastRespawnDiedConn:Disconnect() end)
 			fastRespawnDiedConn = nil
 		end
+		if not char then return end
 		local hum = getHvhHumanoid(char)
 		if not hum then return end
 		fastRespawnDiedConn = hum.Died:Connect(function()
@@ -14650,29 +14569,30 @@ pcall(function()
 		end)
 	end
 
-	local function onFastRespawnCharacterAdded(newChar)
-		task.wait(0.05)
-		local root = newChar:WaitForChild("HumanoidRootPart", 5)
-		if root and lastRespawnPosition then
-			fastRespawnTeleport(newChar)
-		end
-		bindFastRespawnHumanoid(newChar)
-	end
-
 	local function startFastRespawnProtection()
 		if LocalPlayer.Character then
 			bindFastRespawnHumanoid(LocalPlayer.Character)
 		end
 		if fastRespawnCharConn then
 			pcall(function() fastRespawnCharConn:Disconnect() end)
+			fastRespawnCharConn = nil
 		end
-		fastRespawnCharConn = LocalPlayer.CharacterAdded:Connect(onFastRespawnCharacterAdded)
+		fastRespawnCharConn = LocalPlayer.CharacterAdded:Connect(function(newChar)
+			bindFastRespawnHumanoid(newChar)
+			task.spawn(function()
+				local root = newChar:WaitForChild("HumanoidRootPart", 5)
+				if root and lastRespawnPosition then
+					fastRespawnTeleport(newChar)
+				end
+			end)
+		end)
 	end
 
 	startFastRespawnProtection()
 
 	local function stopAutoHvhV2()
 		autoHvhV2Enabled = false
+		hvhSessionToken += 1
 		cloneActive = false
 		hvhTargetWasAlive = false
 		hvhSteppingBypass = false
@@ -14687,19 +14607,20 @@ pcall(function()
 		clearClone()
 		setHvhInvisibleBypass(false)
 		if cloneLockConn then
-			cloneLockConn:Disconnect()
+			pcall(function() cloneLockConn:Disconnect() end)
 			cloneLockConn = nil
 		end
 		if autoHvhLoopConn then
-			autoHvhLoopConn:Disconnect()
+			pcall(function() autoHvhLoopConn:Disconnect() end)
 			autoHvhLoopConn = nil
 		end
-		autoHvhTask = nil
 	end
 
 	local function startAutoHvhV2()
 		if autoHvhV2Enabled then return end
 		autoHvhV2Enabled = true
+		hvhSessionToken += 1
+		local mySession = hvhSessionToken
 		cloneActive = true
 		hvhTargetWasAlive = false
 		hvhSteppingBypass = false
@@ -14709,7 +14630,6 @@ pcall(function()
 		lockedTargetPlayer = nil
 		pendingReturnCF = nil
 		returnFramesLeft = 0
-		lastHvhTpTick = 0
 		lastVoidSpinTick = 0
 		lastPhaseSwitchTick = os.clock()
 		isAttackPhase = true
@@ -14720,8 +14640,7 @@ pcall(function()
 		buildAntiKillPoints()
 		resolveHvhTarget()
 
-		local startChar = LocalPlayer.Character
-		local startRoot = getHvhRoot(startChar)
+		local startRoot = getHvhRoot(LocalPlayer.Character)
 		if startRoot then
 			hvhSavedPos = startRoot.CFrame
 		end
@@ -14730,7 +14649,7 @@ pcall(function()
 		startFrameLock()
 
 		autoHvhLoopConn = RunService.Heartbeat:Connect(function()
-			if not autoHvhV2Enabled or hvhSteppingBypass then return end
+			if not autoHvhV2Enabled or mySession ~= hvhSessionToken or hvhSteppingBypass then return end
 
 			local myChar = LocalPlayer.Character
 			local myRoot = getHvhRoot(myChar)
@@ -14744,15 +14663,13 @@ pcall(function()
 			end
 
 			if pendingReturnCF and returnFramesLeft > 0 then
-				returnFramesLeft = returnFramesLeft - 1
+				returnFramesLeft -= 1
 				myRoot.AssemblyLinearVelocity = Vector3.zero
 				myRoot.AssemblyAngularVelocity = Vector3.zero
 				myRoot.CFrame = pendingReturnCF
-				if (myRoot.Position - pendingReturnCF.Position).Magnitude <= 2 then
+				if (myRoot.Position - pendingReturnCF.Position).Magnitude <= 2 or returnFramesLeft <= 0 then
 					pendingReturnCF = nil
 					returnFramesLeft = 0
-				elseif returnFramesLeft <= 0 then
-					pendingReturnCF = nil
 				end
 			end
 
@@ -14804,9 +14721,7 @@ pcall(function()
 						return
 					else
 						waitingTargetRespawnAndKill = false
-						if myHum.WalkSpeed < 28 then
-							myHum.WalkSpeed = 28
-						end
+						if myHum.WalkSpeed < 28 then myHum.WalkSpeed = 28 end
 						if not isAttackPhase then
 							teleportAntiKillInstant(myRoot, myHum, tRoot.Position)
 						end
@@ -14826,9 +14741,7 @@ pcall(function()
 			end
 			if gun.Parent ~= myChar then
 				gun = equipSingleHvhGun()
-				if not gun or gun.Parent ~= myChar then
-					return
-				end
+				if not gun or gun.Parent ~= myChar then return end
 			end
 
 			if not targetAliveNow then
@@ -14853,7 +14766,6 @@ pcall(function()
 
 			if isEvading then
 				applyHeightSupport(myRoot, myHum, TARGET_POSITION)
-
 				local lockedAlive = isTargetValid(lockedTargetPlayer)
 				local lockedStillBelowAndClose = false
 				if lockedAlive and savedReturnCFrame then
@@ -14897,7 +14809,6 @@ pcall(function()
 						isEvading = true
 						lockedTargetPlayer = closestPlr
 						noThreatSinceTick = nil
-						lastHvhTpTick = now
 						applyHeightSupport(myRoot, myHum, TARGET_POSITION)
 						myRoot.AssemblyLinearVelocity = Vector3.zero
 						myRoot.AssemblyAngularVelocity = Vector3.zero
@@ -14940,11 +14851,13 @@ pcall(function()
 
 				RunService.RenderStepped:Wait()
 
-				if myRoot and myRoot.Parent then
-					myRoot.CFrame = desiredCF * CFrame.Angles(math.rad(90), 0, 0)
-				end
-				if myHum and myHum.Parent then
-					myHum.CameraOffset = oldOffset
+				if autoHvhV2Enabled and mySession == hvhSessionToken then
+					if myRoot and myRoot.Parent then
+						myRoot.CFrame = desiredCF * CFrame.Angles(math.rad(90), 0, 0)
+					end
+					if myHum and myHum.Parent then
+						myHum.CameraOffset = oldOffset
+					end
 				end
 				hvhSteppingBypass = false
 			else
@@ -14954,15 +14867,13 @@ pcall(function()
 			end
 		end)
 
-		autoHvhTask = task.spawn(function()
-			while autoHvhV2Enabled do
+		task.spawn(function()
+			while autoHvhV2Enabled and mySession == hvhSessionToken do
 				ensureGunBeforeAttack()
-
 				local equippedNow = findGunInBackpackOrChar()
 				if equippedNow and isWeaponEmpty(equippedNow) then
 					triggerAutoReload(equippedNow)
 				end
-
 				task.wait(0.03)
 			end
 		end)
