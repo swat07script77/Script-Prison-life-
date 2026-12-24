@@ -18024,7 +18024,7 @@ pcall(function()
     local player = Players.LocalPlayer
     local ALT_Tab = Window:CreateTab("ALT", "user")
 
-    -- ========== ATTACH / DETACH (copiado EXATAMENTE do seu código) ==========
+    -- ========== ATTACH / DETACH ==========
     local InstanceHandle = (getfenv and getfenv().InstanceHandle)
         or (getgenv and getgenv().InstanceHandle)
         or (syn and syn.InstanceHandle)
@@ -18052,6 +18052,18 @@ pcall(function()
         return false
     end
 
+    -- ========== POSITION PRESETS ==========
+    local POSITION_PRESETS = {
+        Normal = Vector3.new(0, 0, 0),
+        Orbit  = Vector3.new(3, 0, 3),
+        Under  = Vector3.new(0, -6, 0),
+        Front  = Vector3.new(0, 0, -3),
+        Behind = Vector3.new(0, 0, 3),
+        Above  = Vector3.new(0, 4, 0),
+        Random = Vector3.new(2, 0, -2),
+    }
+    local POSITION_NAMES = { "Normal", "Orbit", "Under", "Front", "Behind", "Above", "Random" }
+
     local ALT = {
         Enabled = false,
         SelectedPlayerName = nil,
@@ -18065,6 +18077,8 @@ pcall(function()
         AutoSpam = true,
         AutoSwitch = true,
         Teams = { Inmates = false, Guards = true, Criminals = true },
+        PositionMode = "Normal",
+        NoAttackPlayers = {},   -- lista de players imunes (UserIds)
     }
 
     local STICK_OFFSET = Vector3.new(0, 0, 0)
@@ -18089,6 +18103,76 @@ pcall(function()
     local targetDropdown = nil
     local respawnBusy = false
 
+    -- ========== NO ATTACK STATES ==========
+    local NO_ATTACK_SLOTS = 5
+    local noAttackState = {
+        Enabled = { false, false, false, false, false },
+        Selected = { nil, nil, nil, nil, nil },
+        Dropdowns = { nil, nil, nil, nil, nil },
+    }
+
+    local function isNoAttackImmune(other)
+        if not other then return false end
+        for i = 1, NO_ATTACK_SLOTS do
+            if noAttackState.Enabled[i] and noAttackState.Selected[i] then
+                if other == noAttackState.Selected[i] then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function getNoAttackPlayerList()
+        local list = {}
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player then
+                table.insert(list, other.DisplayName .. " (@" .. other.Name .. ")")
+            end
+        end
+        table.sort(list)
+        return list
+    end
+
+    local function resolvePlayerByLabel(sel)
+        if not sel then return nil end
+        if type(sel) == "table" then sel = sel[1] end
+        if not sel or sel == "" then return nil end
+        local usernameMatch = string.match(tostring(sel), "@([^%)]+)")
+        if usernameMatch then
+            local found = Players:FindFirstChild(usernameMatch)
+            if found and found ~= player then return found end
+        end
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= player then
+                local label = other.DisplayName .. " (@" .. other.Name .. ")"
+                if label == sel or other.Name == sel or other.DisplayName == sel then
+                    return other
+                end
+            end
+        end
+        return nil
+    end
+
+    local function refreshAllNoAttackDropdowns()
+        local list = getNoAttackPlayerList()
+        for i = 1, NO_ATTACK_SLOTS do
+            local dd = noAttackState.Dropdowns[i]
+            if dd then
+                pcall(function()
+                    if type(dd.Update) == "function" then
+                        dd:Update({ Options = list, Values = list })
+                    elseif type(dd.Set) == "function" then
+                        dd:Set({ Options = list, Values = list })
+                    elseif type(dd.Refresh) == "function" then
+                        dd:Refresh(list)
+                    end
+                end)
+            end
+        end
+    end
+
+    -- ========== HELPERS ==========
     local function getRoot(c)
         return c and (c:FindFirstChild("HumanoidRootPart")
             or c:FindFirstChild("Torso")
@@ -18241,9 +18325,11 @@ pcall(function()
         elseif n:find("crimin") then return "Criminals" end
     end
 
+    -- ========== FILTROS (com no-attack) ==========
     local function isTeamAllowed(other)
         if not other or other == player then return false end
         if other == ALT.TargetPlayer then return false end
+        if isNoAttackImmune(other) then return false end
         local k = normalizeTeam(other.Team)
         if k and ALT.Teams[k] ~= nil then return ALT.Teams[k] == true end
         if player.Team and other.Team then return player.Team ~= other.Team end
@@ -18253,6 +18339,7 @@ pcall(function()
     local function isJuiceAllowed(other)
         if not other or other == player then return false end
         if other == ALT.TargetPlayer then return false end
+        if isNoAttackImmune(other) then return false end
         return true
     end
 
@@ -18346,29 +18433,6 @@ pcall(function()
         elseif hasWeapon("MP5") then
             equipWeapon("MP5")
             return true
-        end
-        return false
-    end
-
-    -- ===== PICKUP DIRETO (sem teleportar) — tenta pegar sem sair do lugar =====
-    local function pickupWeaponAtPosition(weaponKey)
-        local cfg = WEAPONS[weaponKey]
-        if not cfg then return false end
-        local char = player.Character
-        local hum = getHum(char)
-        if not hum or hum.Health <= 0 then return false end
-
-        -- 1) Tenta pegar direto no workspace (Tool que já está solta)
-        for _, obj in ipairs(workspace:GetDescendants()) do
-            if obj:IsA("Tool") then
-                local n = string.lower(obj.Name)
-                for _, alias in ipairs(cfg.Names) do
-                    if string.find(n, alias, 1, true) then
-                        pcall(function() hum:EquipTool(obj) end)
-                        return true
-                    end
-                end
-            end
         end
         return false
     end
@@ -18582,6 +18646,7 @@ pcall(function()
         savedFireRateValues = {}
     end
 
+    -- ========== SHOOT / JUICE / ARREST ==========
     local function getClosestEnemyForShoot()
         local myChar = player.Character
         local myRoot = getRoot(myChar)
@@ -18590,23 +18655,27 @@ pcall(function()
         local shortest = math.huge
         for _, other in ipairs(Players:GetPlayers()) do
             if other ~= player and other ~= ALT.TargetPlayer and isAlive(other) then
-                local k = normalizeTeam(other.Team)
-                local allowed = true
-                if k and ALT.Teams[k] ~= nil then
-                    allowed = ALT.Teams[k] == true
-                elseif player.Team and other.Team then
-                    allowed = player.Team ~= other.Team
-                end
-                if allowed then
-                    local oChar = other.Character
-                    local oRoot = getRoot(oChar)
-                    local oHead = getHead(oChar) or oRoot
-                    if oRoot and oHead then
-                        local dist = (oRoot.Position - myRoot.Position).Magnitude
-                        if dist < shortest then
-                            shortest = dist
-                            bestPlayer = other
-                            bestHead = oHead
+                if isNoAttackImmune(other) then
+                    -- pula imunes
+                else
+                    local k = normalizeTeam(other.Team)
+                    local allowed = true
+                    if k and ALT.Teams[k] ~= nil then
+                        allowed = ALT.Teams[k] == true
+                    elseif player.Team and other.Team then
+                        allowed = player.Team ~= other.Team
+                    end
+                    if allowed then
+                        local oChar = other.Character
+                        local oRoot = getRoot(oChar)
+                        local oHead = getHead(oChar) or oRoot
+                        if oRoot and oHead then
+                            local dist = (oRoot.Position - myRoot.Position).Magnitude
+                            if dist < shortest then
+                                shortest = dist
+                                bestPlayer = other
+                                bestHead = oHead
+                            end
                         end
                     end
                 end
@@ -18667,7 +18736,6 @@ pcall(function()
         if stickConn then stickConn:Disconnect(); stickConn = nil end
         stickConn = RunService.Heartbeat:Connect(function()
             if not ALT.Enabled then return end
-            -- Se está teleportando (pegando armas), NÃO gruda no alvo
             if _G.SwatIsTeleporting then return end
 
             local target = ALT.TargetPlayer
@@ -18680,13 +18748,31 @@ pcall(function()
             if myHum.Health <= 0 then return end
 
             pcall(function()
+                -- Offset baseado no modo de posição
+                local baseOffset = POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0)
+                -- Orbit: usa rotação pra circular
+                local currentOffset = baseOffset
+                if ALT.PositionMode == "Orbit" then
+                    local t = os.clock()
+                    currentOffset = Vector3.new(
+                        math.cos(t * 2) * 3,
+                        0,
+                        math.sin(t * 2) * 3
+                    )
+                elseif ALT.PositionMode == "Random" then
+                    currentOffset = Vector3.new(
+                        math.random(-4, 4),
+                        math.random(-2, 2),
+                        math.random(-4, 4)
+                    )
+                end
+
                 local targetCFrame = tRoot.CFrame
-                local targetPosition = targetCFrame:PointToWorldSpace(STICK_OFFSET)
+                local targetPosition = targetCFrame:PointToWorldSpace(currentOffset)
                 myRoot.AssemblyLinearVelocity = Vector3.zero
                 myRoot.AssemblyAngularVelocity = Vector3.zero
                 myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
 
-                -- Reaplica attach a cada frame (não só quando muda)
                 if attachedPart ~= myRoot then
                     if attachedPart then pcall(detach, attachedPart) end
                     attachedPart = myRoot
@@ -18822,8 +18908,9 @@ pcall(function()
 
         _G.SwatIsTeleporting = true
         pcall(function()
+            local baseOffset = POSITION_PRESETS[ALT.PositionMode] or Vector3.new(0, 0, 0)
             local targetCFrame = tRoot.CFrame
-            local targetPosition = targetCFrame:PointToWorldSpace(STICK_OFFSET)
+            local targetPosition = targetCFrame:PointToWorldSpace(baseOffset)
             myRoot.AssemblyLinearVelocity = Vector3.zero
             myRoot.AssemblyAngularVelocity = Vector3.zero
             myRoot.CFrame = CFrame.new(targetPosition) * targetCFrame.Rotation * STICK_ROTATION
@@ -18833,7 +18920,7 @@ pcall(function()
         return true
     end
 
-    -- ========== RE-SPAWN: PARA o stick, pega armas, DEPOIS volta pro alvo ==========
+    -- ========== RE-SPAWN ==========
     local function bindCharacterRespawn()
         if charAddedConn then charAddedConn:Disconnect(); charAddedConn = nil end
         charAddedConn = player.CharacterAdded:Connect(function(newChar)
@@ -18841,7 +18928,6 @@ pcall(function()
             if respawnBusy then return end
             respawnBusy = true
 
-            -- 1) PARA o stick imediatamente para poder pegar as armas
             stopStickToTarget()
 
             task.spawn(function()
@@ -18852,23 +18938,19 @@ pcall(function()
                     return
                 end
 
-                -- 2) Espera o Humanoid estar vivo
                 local waited = 0
                 while hum.Health <= 0 and waited < 5 do
                     task.wait(0.1)
                     waited = waited + 0.1
                 end
 
-                -- 3) Espera o Backpack existir
                 local backpack = player:WaitForChild("Backpack", 10)
                 task.wait(0.8)
 
-                -- 4) PRIMEIRO: pega as armas (stick está PARADO, então funciona)
                 grabAllWeapons()
                 applyFireRateToAll()
                 equipBestWeapon()
 
-                -- 5) SÓ DEPOIS: teleporta pro alvo + attach + reinicia stick
                 local target = ALT.TargetPlayer
                 if target and isAlive(target) then
                     teleportToTarget(target)
@@ -18882,7 +18964,6 @@ pcall(function()
                     end
                 end
 
-                -- 6) Re-inicia loops (stick volta a rodar)
                 startStickToTarget()
                 startSwitchLoop()
                 startReloadLoop()
@@ -18948,6 +19029,8 @@ pcall(function()
                 end
             end)
         end
+        -- Atualiza também os dropdowns de no-attack
+        refreshAllNoAttackDropdowns()
     end
 
     local function stopALT()
@@ -18974,15 +19057,12 @@ pcall(function()
         ALT.Enabled = true
 
         task.spawn(function()
-            -- 1) PRIMEIRO pega armas (stick ainda NÃO está rodando)
             grabAllWeapons()
             applyFireRateToAll()
             equipBestWeapon()
 
-            -- 2) DEPOIS teleporta pro alvo
             teleportToTarget(target)
 
-            -- 3) DEPOIS attach
             task.wait(0.1)
             local myRoot = getRoot(player.Character)
             local tRoot = getRoot(target.Character)
@@ -18992,7 +19072,6 @@ pcall(function()
                 attachedTarget = tRoot
             end
 
-            -- 4) Agora inicia os loops (stick começa a rodar)
             bindCharacterRespawn()
             startStickToTarget()
             startSwitchLoop()
@@ -19003,6 +19082,7 @@ pcall(function()
         end)
     end
 
+    -- ========== UI: TARGET DROPDOWN ==========
     pcall(function()
         local initialList = getPlayerList()
         ALT.SelectedPlayerName = initialList[1]
@@ -19021,15 +19101,74 @@ pcall(function()
         })
     end)
 
+    -- ========== UI: POSITION DROPDOWN ==========
+    pcall(function()
+        ALT_Tab:CreateDropdown({
+            Title = "Position Mode",
+            Options = POSITION_NAMES,
+            Values = POSITION_NAMES,
+            List = POSITION_NAMES,
+            Items = POSITION_NAMES,
+            Default = "Normal",
+            Callback = function(Value)
+                local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
+                if picked then
+                    ALT.PositionMode = tostring(picked)
+                end
+            end,
+        })
+    end)
+
+    -- ========== UI: NO ATTACK DROPDOWNS (5) ==========
+    for i = 1, NO_ATTACK_SLOTS do
+        pcall(function()
+            local initialList = getNoAttackPlayerList()
+            noAttackState.Dropdowns[i] = ALT_Tab:CreateDropdown({
+                Title = "No Attack " .. i,
+                Options = initialList,
+                Values = initialList,
+                Default = initialList[1],
+                Callback = function(Value)
+                    local sel = type(Value) == "table" and Value[1] or Value
+                    noAttackState.Selected[i] = resolvePlayerByLabel(sel)
+                end,
+            })
+        end)
+    end
+
+    -- ========== UI: TOGGLES NO ATTACK (5) ==========
+    for i = 1, NO_ATTACK_SLOTS do
+        pcall(function()
+            ALT_Tab:CreateToggle({
+                Title = "No Attack " .. i .. " [ON]",
+                Default = false,
+                Callback = function(Value)
+                    noAttackState.Enabled[i] = (Value == true)
+                end,
+            })
+        end)
+    end
+
+    -- ========== UI: REFRESH BUTTONS ==========
     pcall(function()
         ALT_Tab:CreateButton({
-            Title = "Refresh Player List",
+            Title = "Refresh Player List (ALT)",
             Callback = function()
                 refreshTargetList()
             end,
         })
     end)
 
+    pcall(function()
+        ALT_Tab:CreateButton({
+            Title = "Refresh No Attack Lists",
+            Callback = function()
+                refreshAllNoAttackDropdowns()
+            end,
+        })
+    end)
+
+    -- ========== UI: ALT TOGGLE ==========
     pcall(function()
         ALT_Tab:CreateToggle({
             Title = "ALT",
