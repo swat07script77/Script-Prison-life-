@@ -10,45 +10,128 @@ pcall(function()
 
 	local MainTab = Window:CreateTab("Main", "user")
 
-	local deathPositionCFrame = nil
+	local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+_G.SwatRespawnGen = (_G.SwatRespawnGen or 0) + 1
+local myGen = _G.SwatRespawnGen
+
+if _G.SwatRespawnCleanup then
+	pcall(_G.SwatRespawnCleanup)
+	_G.SwatRespawnCleanup = nil
+end
+
+local function isActive()
+	return myGen == _G.SwatRespawnGen
+end
+
+local deathPositionCFrame = nil
 local lastKnownCFrame = nil
-local isHoldingSprintKey = false
 local respawnAtDeathPos = false
+local toggleReady = false
+
+local diedConn = nil
+local trackConn = nil
+local charAddedConn = nil
+local respawnToken = 0
 
 local function getHumanoid(char)
-	if not char then
-		char = player.Character
-	end
+	char = char or player.Character
 	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
 local function getRoot(char)
-	if not char then
-		char = player.Character
+	char = char or player.Character
+	return char and (char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("UpperTorso"))
+end
+
+local function clearCharacterBinds()
+	if diedConn then
+		pcall(function() diedConn:Disconnect() end)
+		diedConn = nil
 	end
-	return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
+	if trackConn then
+		pcall(function() trackConn:Disconnect() end)
+		trackConn = nil
+	end
 end
 
 local function bindCharacter(char)
-	if not char then return end
-	pcall(function()
+	if not char or not isActive() then return end
+	clearCharacterBinds()
+
+	local capturedDeathPos = nil
+
+	trackConn = RunService.Heartbeat:Connect(function()
+		if not isActive() then return end
+		local hum = getHumanoid(char)
 		local root = getRoot(char)
-		if root then
-			lastKnownCFrame = root.CFrame
+		if hum and hum.Health > 0 and root and root.Parent then
+			local cf = root.CFrame
+			if cf.Position.Y > -150 then
+				lastKnownCFrame = cf
+				capturedDeathPos = cf
+			end
+		end
+	end)
+
+	task.spawn(function()
+		local hum = char:WaitForChild("Humanoid", 5)
+		if not hum or not isActive() or char ~= player.Character then return end
+
+		diedConn = hum.Died:Connect(function()
+			clearCharacterBinds()
+			if not isActive() then return end
+
+			if not respawnAtDeathPos then
+				deathPositionCFrame = nil
+				return
+			end
+
+			local root = getRoot(char)
+			local candidate = (root and root.Parent and root.CFrame.Position.Y > -150 and root.CFrame)
+				or capturedDeathPos
+				or lastKnownCFrame
+
+			deathPositionCFrame = candidate
+		end)
+	end)
+end
+
+local function applyRespawn(newChar, targetCF, myToken)
+	task.spawn(function()
+		local root = newChar:WaitForChild("HumanoidRootPart", 8) or getRoot(newChar)
+		local hum = newChar:WaitForChild("Humanoid", 8) or getHumanoid(newChar)
+		if not root or not hum then return end
+
+		local deadline = os.clock() + 1.2
+		while os.clock() < deadline do
+			if not isActive() or myToken ~= respawnToken or not respawnAtDeathPos or newChar ~= player.Character then
+				return
+			end
+			if hum.Health > 0 then break end
+			task.wait(0.05)
 		end
 
-		local hum = char:WaitForChild("Humanoid", 5)
-		if hum then
-			hum.Died:Connect(function()
-				pcall(function()
-					local r = getRoot(char)
-					if r then
-						deathPositionCFrame = r.CFrame
-					elseif lastKnownCFrame then
-						deathPositionCFrame = lastKnownCFrame
-					end
-				end)
+		task.wait(0.2)
+		if not isActive() or myToken ~= respawnToken or not respawnAtDeathPos or newChar ~= player.Character then
+			return
+		end
+
+		for _ = 1, 3 do
+			if not isActive() or myToken ~= respawnToken or not respawnAtDeathPos or not root.Parent then
+				return
+			end
+			pcall(function()
+				hum.Sit = false
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				root.CFrame = targetCF + Vector3.new(0, 2, 0)
 			end)
+			task.wait(0.08)
 		end
 	end)
 end
@@ -57,47 +140,71 @@ if player.Character then
 	bindCharacter(player.Character)
 end
 
-if _G.SwatMainCharAdded then
-	pcall(function()
-		_G.SwatMainCharAdded:Disconnect()
-	end)
-end
+charAddedConn = player.CharacterAdded:Connect(function(newChar)
+	if not isActive() then return end
 
-_G.SwatMainCharAdded = player.CharacterAdded:Connect(function(newChar)
+	respawnToken += 1
+	local myToken = respawnToken
+
 	bindCharacter(newChar)
-	if respawnAtDeathPos and deathPositionCFrame then
-		local targetCF = deathPositionCFrame
+
+	if not toggleReady or not respawnAtDeathPos or not deathPositionCFrame then
 		deathPositionCFrame = nil
-		task.spawn(function()
-			pcall(function()
-				local root = newChar:WaitForChild("HumanoidRootPart", 8)
-				local hum = newChar:WaitForChild("Humanoid", 8)
-				if root then
-					task.wait(0.15)
-					if hum then
-						hum.Sit = false
-					end
-					root.AssemblyLinearVelocity = Vector3.zero
-					root.AssemblyAngularVelocity = Vector3.zero
-					root.CFrame = targetCF + Vector3.new(0, 2, 0)
-				end
-			end)
-		end)
+		return
 	end
+
+	local targetCF = deathPositionCFrame
+	deathPositionCFrame = nil
+
+	applyRespawn(newChar, targetCF, myToken)
 end)
 
--- 1. Toggle: Renascer na posição onde morreu
+_G.SwatRespawnCleanup = function()
+	respawnAtDeathPos = false
+	toggleReady = false
+	respawnToken += 1
+	deathPositionCFrame = nil
+	lastKnownCFrame = nil
+	clearCharacterBinds()
+	if charAddedConn then
+		pcall(function() charAddedConn:Disconnect() end)
+		charAddedConn = nil
+	end
+end
+
+respawnAtDeathPos = false
+deathPositionCFrame = nil
+toggleReady = false
+
 pcall(function()
 	MainTab:CreateToggle({
 		Title = "Respawn Where You Died",
 		Default = false,
 		Callback = function(state)
+			if not isActive() then return end
+
+			if not toggleReady then
+				respawnAtDeathPos = false
+				deathPositionCFrame = nil
+				return
+			end
+
 			respawnAtDeathPos = (state == true)
+			if not respawnAtDeathPos then
+				respawnToken += 1
+				deathPositionCFrame = nil
+			end
 		end,
 	})
 end)
 
-	
+task.delay(2, function()
+	if not isActive() then return end
+	toggleReady = true
+	respawnAtDeathPos = false
+	deathPositionCFrame = nil
+	respawnToken += 1
+end)
 	pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -13982,20 +14089,14 @@ pcall(function()
 	end
 
 	local function resolveHvhTarget()
-		if activeHvhTarget and activeHvhTarget.Parent then
-			if isTargetValid(activeHvhTarget) then
-				return activeHvhTarget
-			end
-			return activeHvhTarget
-		end
-
-		local sel = rawget(_G, "SwatAdminSelectedTarget") or rawget(_G, "selectedTargetName")
+		local sel = rawget(_G, "SwatAdminSelectedTarget") or rawget(_G, "selectedTargetName") or selectedTargetName
 		if type(sel) == "table" then
 			sel = sel[1]
 		end
 
 		if sel and tostring(sel) ~= "" then
-			local usernameMatch = string.match(tostring(sel), "@([^%)]+)")
+			local raw = tostring(sel)
+			local usernameMatch = string.match(raw, "@([^%)%s]+)")
 			if usernameMatch then
 				local found = Players:FindFirstChild(usernameMatch)
 				if found and found ~= LocalPlayer and not isSameTeamAsLocal(found) then
@@ -14004,24 +14105,26 @@ pcall(function()
 				end
 			end
 
+			local lower = string.lower(raw)
 			for _, other in ipairs(Players:GetPlayers()) do
 				if other ~= LocalPlayer and not isSameTeamAsLocal(other) then
 					local label = other.DisplayName .. " (@" .. other.Name .. ")"
-					if label == sel or other.Name == sel or other.DisplayName == sel then
+					if label == raw or other.Name == raw or other.DisplayName == raw or string.lower(other.Name) == lower then
 						activeHvhTarget = other
 						return other
 					end
 				end
 			end
+
+			activeHvhTarget = nil
+			return nil
 		end
 
-		for _, other in ipairs(Players:GetPlayers()) do
-			if isTargetValid(other) then
-				activeHvhTarget = other
-				return other
-			end
+		if activeHvhTarget and activeHvhTarget.Parent and activeHvhTarget ~= LocalPlayer and not isSameTeamAsLocal(activeHvhTarget) then
+			return activeHvhTarget
 		end
 
+		activeHvhTarget = nil
 		return nil
 	end
 
@@ -14908,6 +15011,8 @@ pcall(function()
 		})
 	end)
 end)
+
+
 local function attach(Part, TargetPart)
 	if sethiddenproperty and InstanceHandle and Part then
 		pcall(function()
