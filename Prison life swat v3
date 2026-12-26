@@ -6,7 +6,7 @@ pcall(function()
 	local DESTAQUES = {
 	["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 2 },
 	["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 3 },
-	["oiiiiididkdi4"] = { cargo = "DONO", icone = "⭐", level = 2 },
+	["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 2 },
 	["XLEGENDS_VINDICATOR"] = { cargo = "ADMIN", icone = "🛡️", level = 1 },
 }
 	local function getDestaqueInfo(plr)
