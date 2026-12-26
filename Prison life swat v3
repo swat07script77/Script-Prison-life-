@@ -1,4 +1,3 @@
-
 loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
 
 
@@ -5937,6 +5936,483 @@ pcall(function()
 end)
 pcall(function()
 	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local CoreGui = game:GetService("CoreGui")
+
+	local player = Players.LocalPlayer
+	local ESPTab = ESPTab or Window:CreateTab("ESP", "eye")
+
+	local espState = {
+		-- 3 funções de equipe (marcam o corpo do jogador na cor do time)
+		TeamGuards = false,
+		TeamInmates = false,
+		TeamCriminals = false,
+
+		-- 3 funções de nick (separadas)
+		NickGuards = false,
+		NickInmates = false,
+		NickCriminals = false,
+
+		-- Nome do time do jogador
+		ShowTeamName = false,
+	}
+
+	local espStorage = {}
+
+	-- ================= JOGADORES COM DESTAQUE =================
+	local DESTAQUES = {
+		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡" },
+		["swat07_script07"] = { cargo = "DONO", icone = "👑" },
+		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐" },
+	}
+
+	local function getESPContainer()
+		local okGui, pGui = pcall(function()
+			return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 3)
+		end)
+		if okGui and pGui then
+			local folder = pGui:FindFirstChild("SwatESPFolder")
+			if not folder then
+				folder = Instance.new("Folder")
+				folder.Name = "SwatESPFolder"
+				folder.Parent = pGui
+			end
+			return folder
+		end
+
+		local okCore, cGui = pcall(function()
+			local folder = CoreGui:FindFirstChild("SwatESPFolder")
+			if not folder then
+				folder = Instance.new("Folder")
+				folder.Name = "SwatESPFolder"
+				folder.Parent = CoreGui
+			end
+			return folder
+		end)
+		if okCore and cGui then
+			return cGui
+		end
+
+		return workspace
+	end
+
+	local function getTeamCategory(targetPlayer)
+		if not targetPlayer then return "Other" end
+		local teamObj = targetPlayer.Team
+		local rawName = teamObj and tostring(teamObj.Name) or ""
+		local n = string.lower(rawName)
+
+		if string.find(n, "guard") or string.find(n, "police") or string.find(n, "cop") or string.find(n, "swat") then
+			return "Guards"
+		elseif string.find(n, "inmate") or string.find(n, "prison") then
+			return "Inmates"
+		elseif string.find(n, "crimin") then
+			return "Criminals"
+		end
+
+		if targetPlayer.TeamColor then
+			local tc = string.lower(tostring(targetPlayer.TeamColor.Name))
+			if string.find(tc, "blue") or string.find(tc, "cyan") then
+				return "Guards"
+			elseif string.find(tc, "orange") or string.find(tc, "brown") then
+				return "Inmates"
+			elseif string.find(tc, "red") or string.find(tc, "maroon") then
+				return "Criminals"
+			end
+		end
+
+		return "Other"
+	end
+
+	local function getTeamColor(targetPlayer, category)
+		if targetPlayer and targetPlayer.TeamColor then
+			return targetPlayer.TeamColor.Color
+		end
+		if category == "Guards" then
+			return Color3.fromRGB(0, 140, 255)
+		elseif category == "Inmates" then
+			return Color3.fromRGB(255, 145, 0)
+		elseif category == "Criminals" then
+			return Color3.fromRGB(235, 50, 50)
+		end
+		return Color3.fromRGB(255, 255, 255)
+	end
+
+	local function isTeamEnabled(category)
+		if category == "Guards" then
+			return espState.TeamGuards == true
+		elseif category == "Inmates" then
+			return espState.TeamInmates == true
+		elseif category == "Criminals" then
+			return espState.TeamCriminals == true
+		end
+		return false
+	end
+
+	local function isNickEnabled(category)
+		if category == "Guards" then
+			return espState.NickGuards == true
+		elseif category == "Inmates" then
+			return espState.NickInmates == true
+		elseif category == "Criminals" then
+			return espState.NickCriminals == true
+		end
+		return false
+	end
+
+	local function clearPlayerESP(targetPlayer)
+		local entry = espStorage[targetPlayer]
+		if not entry then return end
+
+		if entry.Conns then
+			for _, conn in ipairs(entry.Conns) do
+				pcall(function() conn:Disconnect() end)
+			end
+		end
+
+		pcall(function()
+			if entry.Billboard then
+				entry.Billboard:Destroy()
+			end
+		end)
+
+		pcall(function()
+			if entry.Highlight then
+				entry.Highlight:Destroy()
+			end
+		end)
+
+		espStorage[targetPlayer] = nil
+	end
+
+	local function bindCharacterLifecycle(targetPlayer, entry)
+		if entry.Conns then
+			for _, conn in ipairs(entry.Conns) do
+				pcall(function() conn:Disconnect() end)
+			end
+		end
+		entry.Conns = {}
+
+		local function hookChar(char)
+			if not char then return end
+			local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+			if hum then
+				table.insert(entry.Conns, hum.Died:Connect(function()
+					pcall(function()
+						if entry.Billboard then
+							entry.Billboard.Enabled = false
+						end
+						if entry.Highlight then
+							entry.Highlight.Enabled = false
+						end
+					end)
+				end))
+			end
+		end
+
+		if targetPlayer.Character then
+			hookChar(targetPlayer.Character)
+		end
+
+		table.insert(entry.Conns, targetPlayer.CharacterAdded:Connect(function(newChar)
+			hookChar(newChar)
+			task.spawn(function()
+				task.wait(0.2)
+				pcall(function()
+					if entry.Billboard then
+						entry.Billboard:Destroy()
+						entry.Billboard = nil
+						entry.NickLabel = nil
+						entry.TeamNameLabel = nil
+					end
+					if entry.Highlight then
+						entry.Highlight:Destroy()
+						entry.Highlight = nil
+					end
+				end)
+			end)
+		end))
+	end
+
+	local function ensurePlayerVisuals(targetPlayer, char, head)
+		local entry = espStorage[targetPlayer]
+		if not entry then
+			entry = {
+				Billboard = nil,
+				NickLabel = nil,
+				TeamNameLabel = nil,
+				Highlight = nil,
+				Conns = {}
+			}
+			espStorage[targetPlayer] = entry
+			bindCharacterLifecycle(targetPlayer, entry)
+		end
+
+		local container = getESPContainer()
+
+		if not entry.Billboard or not entry.Billboard.Parent then
+			pcall(function()
+				if entry.Billboard then
+					entry.Billboard:Destroy()
+				end
+
+				local bb = Instance.new("BillboardGui")
+				bb.Name = "SwatESP_" .. targetPlayer.Name
+				bb.Adornee = head
+				bb.Size = UDim2.new(0, 200, 0, 38)
+				bb.StudsOffset = Vector3.new(0, 2.3, 0)
+				bb.AlwaysOnTop = true
+				bb.ResetOnSpawn = false
+				bb.Parent = container
+
+				local nickLbl = Instance.new("TextLabel")
+				nickLbl.Name = "NickLabel"
+				nickLbl.Size = UDim2.new(1, 0, 0, 18)
+				nickLbl.Position = UDim2.new(0, 0, 0, 0)
+				nickLbl.BackgroundTransparency = 1
+				nickLbl.TextStrokeTransparency = 0.2
+				nickLbl.Font = Enum.Font.GothamBold
+				nickLbl.TextSize = 13
+				nickLbl.Text = ""
+				nickLbl.Parent = bb
+
+				local teamLbl = Instance.new("TextLabel")
+				teamLbl.Name = "TeamNameLabel"
+				teamLbl.Size = UDim2.new(1, 0, 0, 16)
+				teamLbl.Position = UDim2.new(0, 0, 0, 18)
+				teamLbl.BackgroundTransparency = 1
+				teamLbl.TextStrokeTransparency = 0.2
+				teamLbl.Font = Enum.Font.GothamSemibold
+				teamLbl.TextSize = 11
+				teamLbl.Text = ""
+				teamLbl.Parent = bb
+
+				entry.Billboard = bb
+				entry.NickLabel = nickLbl
+				entry.TeamNameLabel = teamLbl
+			end)
+		else
+			pcall(function()
+				if entry.Billboard.Adornee ~= head then
+					entry.Billboard.Adornee = head
+				end
+			end)
+		end
+
+		if not entry.Highlight or not entry.Highlight.Parent or entry.Highlight.Adornee ~= char then
+			pcall(function()
+				if entry.Highlight then
+					entry.Highlight:Destroy()
+				end
+
+				local hl = Instance.new("Highlight")
+				hl.Name = "SwatBodyESP_" .. targetPlayer.Name
+				hl.Adornee = char
+				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				hl.FillTransparency = 0.45
+				hl.OutlineTransparency = 0
+				hl.Parent = container
+				entry.Highlight = hl
+			end)
+		end
+
+		return entry
+	end
+
+	local function updateAllESP()
+		for trackedPlayer, _ in pairs(espStorage) do
+			if not trackedPlayer or not trackedPlayer.Parent then
+				clearPlayerESP(trackedPlayer)
+			end
+		end
+
+		for _, otherPlayer in ipairs(Players:GetPlayers()) do
+			if otherPlayer ~= player then
+				pcall(function()
+					local char = otherPlayer.Character
+					local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+					local hum = char and char:FindFirstChildOfClass("Humanoid")
+					local isAlive = char and head and hum and hum.Health > 0
+
+					local especial = DESTAQUES[string.lower(otherPlayer.Name)]
+					local category = getTeamCategory(otherPlayer)
+					local teamColor = getTeamColor(otherPlayer, category)
+					local showBodyTeam = isTeamEnabled(category)
+					local showNick = isNickEnabled(category)
+					local showTeamName = espState.ShowTeamName and (showBodyTeam or showNick)
+
+					if not isAlive or (not showBodyTeam and not showNick and not showTeamName) then
+						local existing = espStorage[otherPlayer]
+						if existing then
+							if existing.Billboard then existing.Billboard.Enabled = false end
+							if existing.Highlight then existing.Highlight.Enabled = false end
+						end
+						return
+					end
+
+					local entry = ensurePlayerVisuals(otherPlayer, char, head)
+					if not entry then return end
+
+					if entry.Highlight then
+						entry.Highlight.Enabled = showBodyTeam
+						if showBodyTeam then
+							entry.Highlight.Adornee = char
+							entry.Highlight.FillColor = teamColor
+							if especial then
+								-- cor do time, com contorno branco e brilho pulsando
+								local pulso = (math.sin(os.clock() * 5) + 1) / 2
+								entry.Highlight.OutlineColor = Color3.new(1, 1, 1)
+								entry.Highlight.FillColor = teamColor:Lerp(Color3.new(1, 1, 1), pulso * 0.35)
+								entry.Highlight.FillTransparency = 0.05 + pulso * 0.35
+							else
+								entry.Highlight.OutlineColor = teamColor
+								entry.Highlight.FillTransparency = 0.45
+							end
+						end
+					end
+
+					if entry.Billboard then
+						entry.Billboard.Enabled = (showNick or showTeamName)
+						if especial then
+							entry.Billboard.Size = UDim2.new(0, 260, 0, 44)
+							entry.Billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+						end
+					end
+
+					if entry.NickLabel then
+						entry.NickLabel.Visible = showNick
+						if showNick then
+							entry.NickLabel.TextColor3 = teamColor
+							if especial then
+								entry.NickLabel.Size = UDim2.new(1, 0, 0, 22)
+								entry.NickLabel.Font = Enum.Font.GothamBlack
+								entry.NickLabel.TextSize = 17
+								entry.NickLabel.TextStrokeTransparency = 0
+								entry.NickLabel.Text = especial.icone .. " " .. otherPlayer.DisplayName
+									.. " [" .. especial.cargo .. "] " .. especial.icone
+							else
+								entry.NickLabel.Text = otherPlayer.DisplayName .. " (@" .. otherPlayer.Name .. ")"
+							end
+						end
+					end
+
+					if entry.TeamNameLabel then
+						entry.TeamNameLabel.Visible = showTeamName
+						if showTeamName then
+							local tName = otherPlayer.Team and tostring(otherPlayer.Team.Name) or category
+							entry.TeamNameLabel.Position = UDim2.new(0, 0, 0, especial and 23 or 18)
+							entry.TeamNameLabel.Text = "[" .. tName .. "]"
+							entry.TeamNameLabel.TextColor3 = teamColor
+						end
+					end
+				end)
+			end
+		end
+	end
+
+	-- ================= 3 FUNÇÕES DE EQUIPE (CORPO NA COR DO TIME) =================
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Team - Guards",
+			Default = false,
+			Callback = function(state)
+				espState.TeamGuards = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Team - Inmates",
+			Default = false,
+			Callback = function(state)
+				espState.TeamInmates = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Team - Criminals",
+			Default = false,
+			Callback = function(state)
+				espState.TeamCriminals = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	-- ================= 3 FUNÇÕES DE NICK (SEPARADAS) =================
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Nick - Guards",
+			Default = false,
+			Callback = function(state)
+				espState.NickGuards = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Nick - Inmates",
+			Default = false,
+			Callback = function(state)
+				espState.NickInmates = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Nick - Criminals",
+			Default = false,
+			Callback = function(state)
+				espState.NickCriminals = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	-- ================= NOME DO TIME =================
+	pcall(function()
+		ESPTab:CreateToggle({
+			Title = "ESP Team Name",
+			Default = false,
+			Callback = function(state)
+				espState.ShowTeamName = (state == true)
+				updateAllESP()
+			end,
+		})
+	end)
+
+	if _G.SwatESPPlayerRemoving then
+		pcall(function()
+			_G.SwatESPPlayerRemoving:Disconnect()
+		end)
+	end
+
+	_G.SwatESPPlayerRemoving = Players.PlayerRemoving:Connect(function(leavingPlayer)
+		clearPlayerESP(leavingPlayer)
+		updateAllESP()
+	end)
+
+	if _G.SwatESPLoop then
+		pcall(function()
+			_G.SwatESPLoop:Disconnect()
+		end)
+	end
+
+	_G.SwatESPLoop = RunService.Heartbeat:Connect(function()
+		updateAllESP()
+	end)
+end)
+pcall(function()
+	local Players = game:GetService("Players")
 	local player = Players.LocalPlayer
 
 	local TpTab = TpTab or Window:CreateTab("TP", "map-pin")
@@ -7732,452 +8208,7 @@ pcall(function()
 end)
 
 
-pcall(function()
-	local Players = game:GetService("Players")
-	local RunService = game:GetService("RunService")
-	local CoreGui = game:GetService("CoreGui")
 
-	local player = Players.LocalPlayer
-	local ESPTab = ESPTab or Window:CreateTab("ESP", "eye")
-
-	local espState = {
-		-- 3 funções de equipe (marcam o corpo do jogador na cor do time)
-		TeamGuards = false,
-		TeamInmates = false,
-		TeamCriminals = false,
-
-		-- 3 funções de nick (separadas)
-		NickGuards = false,
-		NickInmates = false,
-		NickCriminals = false,
-
-		-- Nome do time do jogador
-		ShowTeamName = false,
-	}
-
-	local espStorage = {}
-
-	local function getESPContainer()
-		local okGui, pGui = pcall(function()
-			return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 3)
-		end)
-		if okGui and pGui then
-			local folder = pGui:FindFirstChild("SwatESPFolder")
-			if not folder then
-				folder = Instance.new("Folder")
-				folder.Name = "SwatESPFolder"
-				folder.Parent = pGui
-			end
-			return folder
-		end
-
-		local okCore, cGui = pcall(function()
-			local folder = CoreGui:FindFirstChild("SwatESPFolder")
-			if not folder then
-				folder = Instance.new("Folder")
-				folder.Name = "SwatESPFolder"
-				folder.Parent = CoreGui
-			end
-			return folder
-		end)
-		if okCore and cGui then
-			return cGui
-		end
-
-		return workspace
-	end
-
-	local function getTeamCategory(targetPlayer)
-		if not targetPlayer then return "Other" end
-		local teamObj = targetPlayer.Team
-		local rawName = teamObj and tostring(teamObj.Name) or ""
-		local n = string.lower(rawName)
-
-		if string.find(n, "guard") or string.find(n, "police") or string.find(n, "cop") or string.find(n, "swat") then
-			return "Guards"
-		elseif string.find(n, "inmate") or string.find(n, "prison") then
-			return "Inmates"
-		elseif string.find(n, "crimin") then
-			return "Criminals"
-		end
-
-		if targetPlayer.TeamColor then
-			local tc = string.lower(tostring(targetPlayer.TeamColor.Name))
-			if string.find(tc, "blue") or string.find(tc, "cyan") then
-				return "Guards"
-			elseif string.find(tc, "orange") or string.find(tc, "brown") then
-				return "Inmates"
-			elseif string.find(tc, "red") or string.find(tc, "maroon") then
-				return "Criminals"
-			end
-		end
-
-		return "Other"
-	end
-
-	local function getTeamColor(targetPlayer, category)
-		if targetPlayer and targetPlayer.TeamColor then
-			return targetPlayer.TeamColor.Color
-		end
-		if category == "Guards" then
-			return Color3.fromRGB(0, 140, 255)
-		elseif category == "Inmates" then
-			return Color3.fromRGB(255, 145, 0)
-		elseif category == "Criminals" then
-			return Color3.fromRGB(235, 50, 50)
-		end
-		return Color3.fromRGB(255, 255, 255)
-	end
-
-	local function isTeamEnabled(category)
-		if category == "Guards" then
-			return espState.TeamGuards == true
-		elseif category == "Inmates" then
-			return espState.TeamInmates == true
-		elseif category == "Criminals" then
-			return espState.TeamCriminals == true
-		end
-		return false
-	end
-
-	local function isNickEnabled(category)
-		if category == "Guards" then
-			return espState.NickGuards == true
-		elseif category == "Inmates" then
-			return espState.NickInmates == true
-		elseif category == "Criminals" then
-			return espState.NickCriminals == true
-		end
-		return false
-	end
-
-	local function clearPlayerESP(targetPlayer)
-		local entry = espStorage[targetPlayer]
-		if not entry then return end
-
-		if entry.Conns then
-			for _, conn in ipairs(entry.Conns) do
-				pcall(function() conn:Disconnect() end)
-			end
-		end
-
-		pcall(function()
-			if entry.Billboard then
-				entry.Billboard:Destroy()
-			end
-		end)
-
-		pcall(function()
-			if entry.Highlight then
-				entry.Highlight:Destroy()
-			end
-		end)
-
-		espStorage[targetPlayer] = nil
-	end
-
-	local function bindCharacterLifecycle(targetPlayer, entry)
-		if entry.Conns then
-			for _, conn in ipairs(entry.Conns) do
-				pcall(function() conn:Disconnect() end)
-			end
-		end
-		entry.Conns = {}
-
-		local function hookChar(char)
-			if not char then return end
-			local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
-			if hum then
-				table.insert(entry.Conns, hum.Died:Connect(function()
-					pcall(function()
-						if entry.Billboard then
-							entry.Billboard.Enabled = false
-						end
-						if entry.Highlight then
-							entry.Highlight.Enabled = false
-						end
-					end)
-				end))
-			end
-		end
-
-		if targetPlayer.Character then
-			hookChar(targetPlayer.Character)
-		end
-
-		table.insert(entry.Conns, targetPlayer.CharacterAdded:Connect(function(newChar)
-			hookChar(newChar)
-			task.spawn(function()
-				task.wait(0.2)
-				pcall(function()
-					if entry.Billboard then
-						entry.Billboard:Destroy()
-						entry.Billboard = nil
-						entry.NickLabel = nil
-						entry.TeamNameLabel = nil
-					end
-					if entry.Highlight then
-						entry.Highlight:Destroy()
-						entry.Highlight = nil
-					end
-				end)
-			end)
-		end))
-	end
-
-	local function ensurePlayerVisuals(targetPlayer, char, head)
-		local entry = espStorage[targetPlayer]
-		if not entry then
-			entry = {
-				Billboard = nil,
-				NickLabel = nil,
-				TeamNameLabel = nil,
-				Highlight = nil,
-				Conns = {}
-			}
-			espStorage[targetPlayer] = entry
-			bindCharacterLifecycle(targetPlayer, entry)
-		end
-
-		local container = getESPContainer()
-
-		if not entry.Billboard or not entry.Billboard.Parent then
-			pcall(function()
-				if entry.Billboard then
-					entry.Billboard:Destroy()
-				end
-
-				local bb = Instance.new("BillboardGui")
-				bb.Name = "SwatESP_" .. targetPlayer.Name
-				bb.Adornee = head
-				bb.Size = UDim2.new(0, 200, 0, 38)
-				bb.StudsOffset = Vector3.new(0, 2.3, 0)
-				bb.AlwaysOnTop = true
-				bb.ResetOnSpawn = false
-				bb.Parent = container
-
-				local nickLbl = Instance.new("TextLabel")
-				nickLbl.Name = "NickLabel"
-				nickLbl.Size = UDim2.new(1, 0, 0, 18)
-				nickLbl.Position = UDim2.new(0, 0, 0, 0)
-				nickLbl.BackgroundTransparency = 1
-				nickLbl.TextStrokeTransparency = 0.2
-				nickLbl.Font = Enum.Font.GothamBold
-				nickLbl.TextSize = 13
-				nickLbl.Text = ""
-				nickLbl.Parent = bb
-
-				local teamLbl = Instance.new("TextLabel")
-				teamLbl.Name = "TeamNameLabel"
-				teamLbl.Size = UDim2.new(1, 0, 0, 16)
-				teamLbl.Position = UDim2.new(0, 0, 0, 18)
-				teamLbl.BackgroundTransparency = 1
-				teamLbl.TextStrokeTransparency = 0.2
-				teamLbl.Font = Enum.Font.GothamSemibold
-				teamLbl.TextSize = 11
-				teamLbl.Text = ""
-				teamLbl.Parent = bb
-
-				entry.Billboard = bb
-				entry.NickLabel = nickLbl
-				entry.TeamNameLabel = teamLbl
-			end)
-		else
-			pcall(function()
-				if entry.Billboard.Adornee ~= head then
-					entry.Billboard.Adornee = head
-				end
-			end)
-		end
-
-		if not entry.Highlight or not entry.Highlight.Parent or entry.Highlight.Adornee ~= char then
-			pcall(function()
-				if entry.Highlight then
-					entry.Highlight:Destroy()
-				end
-
-				local hl = Instance.new("Highlight")
-				hl.Name = "SwatBodyESP_" .. targetPlayer.Name
-				hl.Adornee = char
-				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-				hl.FillTransparency = 0.45
-				hl.OutlineTransparency = 0
-				hl.Parent = container
-				entry.Highlight = hl
-			end)
-		end
-
-		return entry
-	end
-
-	local function updateAllESP()
-		for trackedPlayer, _ in pairs(espStorage) do
-			if not trackedPlayer or not trackedPlayer.Parent then
-				clearPlayerESP(trackedPlayer)
-			end
-		end
-
-		for _, otherPlayer in ipairs(Players:GetPlayers()) do
-			if otherPlayer ~= player then
-				pcall(function()
-					local char = otherPlayer.Character
-					local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
-					local hum = char and char:FindFirstChildOfClass("Humanoid")
-					local isAlive = char and head and hum and hum.Health > 0
-
-					local category = getTeamCategory(otherPlayer)
-					local teamColor = getTeamColor(otherPlayer, category)
-					local showBodyTeam = isTeamEnabled(category)
-					local showNick = isNickEnabled(category)
-					local showTeamName = espState.ShowTeamName and (showBodyTeam or showNick)
-
-					if not isAlive or (not showBodyTeam and not showNick and not showTeamName) then
-						local existing = espStorage[otherPlayer]
-						if existing then
-							if existing.Billboard then existing.Billboard.Enabled = false end
-							if existing.Highlight then existing.Highlight.Enabled = false end
-						end
-						return
-					end
-
-					local entry = ensurePlayerVisuals(otherPlayer, char, head)
-					if not entry then return end
-
-					if entry.Highlight then
-						entry.Highlight.Enabled = showBodyTeam
-						if showBodyTeam then
-							entry.Highlight.Adornee = char
-							entry.Highlight.FillColor = teamColor
-							entry.Highlight.OutlineColor = teamColor
-						end
-					end
-
-					if entry.Billboard then
-						entry.Billboard.Enabled = (showNick or showTeamName)
-					end
-
-					if entry.NickLabel then
-						entry.NickLabel.Visible = showNick
-						if showNick then
-							entry.NickLabel.Text = otherPlayer.DisplayName .. " (@" .. otherPlayer.Name .. ")"
-							entry.NickLabel.TextColor3 = teamColor
-						end
-					end
-
-					if entry.TeamNameLabel then
-						entry.TeamNameLabel.Visible = showTeamName
-						if showTeamName then
-							local tName = otherPlayer.Team and tostring(otherPlayer.Team.Name) or category
-							entry.TeamNameLabel.Text = "[" .. tName .. "]"
-							entry.TeamNameLabel.TextColor3 = teamColor
-						end
-					end
-				end)
-			end
-		end
-	end
-
-	-- ================= 3 FUNÇÕES DE EQUIPE (CORPO NA COR DO TIME) =================
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Team - Guards",
-			Default = false,
-			Callback = function(state)
-				espState.TeamGuards = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Team - Inmates",
-			Default = false,
-			Callback = function(state)
-				espState.TeamInmates = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Team - Criminals",
-			Default = false,
-			Callback = function(state)
-				espState.TeamCriminals = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	-- ================= 3 FUNÇÕES DE NICK (SEPARADAS) =================
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Nick - Guards",
-			Default = false,
-			Callback = function(state)
-				espState.NickGuards = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Nick - Inmates",
-			Default = false,
-			Callback = function(state)
-				espState.NickInmates = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Nick - Criminals",
-			Default = false,
-			Callback = function(state)
-				espState.NickCriminals = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	-- ================= NOME DO TIME =================
-	pcall(function()
-		ESPTab:CreateToggle({
-			Title = "ESP Team Name",
-			Default = false,
-			Callback = function(state)
-				espState.ShowTeamName = (state == true)
-				updateAllESP()
-			end,
-		})
-	end)
-
-	if _G.SwatESPPlayerRemoving then
-		pcall(function()
-			_G.SwatESPPlayerRemoving:Disconnect()
-		end)
-	end
-
-	_G.SwatESPPlayerRemoving = Players.PlayerRemoving:Connect(function(leavingPlayer)
-		clearPlayerESP(leavingPlayer)
-		updateAllESP()
-	end)
-
-	if _G.SwatESPLoop then
-		pcall(function()
-			_G.SwatESPLoop:Disconnect()
-		end)
-	end
-
-	_G.SwatESPLoop = RunService.Heartbeat:Connect(function()
-		updateAllESP()
-	end)
-end)
 pcall(function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
