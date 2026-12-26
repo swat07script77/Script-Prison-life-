@@ -4,11 +4,11 @@ pcall(function()
 	local Players = game:GetService("Players")
 
 	local DESTAQUES = {
-		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 2 },
-		["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 3 },
-		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 2 },
-	}
-
+	["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 2 },
+	["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 3 },
+	["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 2 },
+	["XLEGENDS_VINDICATOR"] = { cargo = "ADMIN", icone = "🛡️", level = 1 },
+}
 	local function getDestaqueInfo(plr)
 		if not plr then return nil end
 		local lower = string.lower(plr.Name)
@@ -81,18 +81,18 @@ pcall(function()
 		return nil
 	end
 
-	-- Salva as referências globais
+	-- Salva as referncias globais
 	_G.SwatIsDestaque = isDestaque
 	_G.SwatGetFilteredPlayerList = getFilteredPlayerList
 	_G.SwatResolveFilteredPlayer = resolveFilteredPlayer
 	_G.SwatGetDestaqueInfo = getDestaqueInfo
 
-	-- Atualiza as listas antigas (caso já existam)
+	-- Atualiza as listas antigas (caso j existam)
 	if type(_G.SwatRefreshAllLists) == "function" then
 		pcall(_G.SwatRefreshAllLists)
 	end
 
-	-- Atualiza automaticamente quando alguém entra/sai
+	-- Atualiza automaticamente quando algum entra/sai
 	local function refreshAll()
 		if type(_G.SwatRefreshAllLists) == "function" then
 			pcall(_G.SwatRefreshAllLists)
@@ -1522,7 +1522,7 @@ pcall(function()
 			end
 
 			local function onCharacterAdded(character)
-				-- ЁЯФе CORRE├З├ГO: N├ГO faz nada se o m├│dulo estiver desligado
+				-- 🔥 CORREÇÃO: NÃO faz nada se o módulo estiver desligado
 				if not Enabled then return end
 
 				diedFired = false
@@ -1771,7 +1771,7 @@ pcall(function()
 	end)
 
 	_G.SwatMainCharConn = player.CharacterAdded:Connect(function()
-		-- nada a limpar (noclip agora usa Stepped, n├гo guarda colis├╡es)
+		-- nada a limpar (noclip agora usa Stepped, não guarda colisões)
 	end)
 
 	getgenv()._GS_PLAYERLIST_FAST_RESPAWN_CLEANUP = function()
@@ -2224,7 +2224,7 @@ do
     end)
 end
 
--- 3. Duas Toggles + Slider para correr ao apertar o bot├гo de correr
+-- 3. Duas Toggles + Slider para correr ao apertar o botão de correr
 pcall(function()
     MainTab:CreateToggle({
         Title = "Sprint Button Mode (Shift)",
@@ -3033,7 +3033,7 @@ pcall(function()
 		return nil
 	end
 
-	-- ЁЯФе Expor o ShootEvent para o Wallbang system pegar
+	-- 🔥 Expor o ShootEvent para o Wallbang system pegar
 	local shootEventCache = findShootEvent()
 	if shootEventCache then
 		rawset(_G, "SwatShootEvent", shootEventCache)
@@ -3293,7 +3293,7 @@ end)
 				return
 			end
 
-			-- ЁЯФе Expor target atual para o Wallbang
+			-- 🔥 Expor target atual para o Wallbang
 			rawset(_G, "SwatCurrentWallbangTarget", tRoot)
 			local env = (type(getgenv) == "function" and getgenv()) or _G
 			rawset(env, "SwatCurrentWallbangTarget", tRoot)
@@ -3734,7 +3734,7 @@ pcall(function()
 			end
 		end
 
-		-- ЁЯФе Expor o alvo atual do Silent Aim para o Wallbang
+		-- 🔥 Expor o alvo atual do Silent Aim para o Wallbang
 		if bestPart then
 			rawset(_G, "SwatCurrentWallbangTarget", bestPart)
 			rawset(env, "SwatCurrentWallbangTarget", bestPart)
@@ -3930,7 +3930,7 @@ pcall(function()
 		FilterMode = "None",
 		AimPart = "Head",
 		OnlyPolice = false,
-		TargetSlots = 5, -- 1 a 12 (padr├гo 5)
+		TargetSlots = 5, -- 1 a 12 (padrão 5)
 		NoAttackEnabled = false,
 		IgnoredPlayers = {}, -- [userIdOrName] = true
 		SlotTargets = {}, -- [slotIndex] = playerName
@@ -4241,7 +4241,7 @@ pcall(function()
 
 		if isSameTeam(targetPlayer) then return false end
 
-		-- Fora da pol├нcia (Prisioneiro/Criminoso), filtros n├гo se aplicam
+		-- Fora da polícia (Prisioneiro/Criminoso), filtros não se aplicam
 		if not isPolice(player) then
 			return true
 		end
@@ -4628,7 +4628,7 @@ pcall(function()
 		})
 	end)
 
-	-- Dropdown da Player List fica no final de tudo (oculto at├й ativar No Attack Shoot)
+	-- Dropdown da Player List fica no final de tudo (oculto até ativar No Attack Shoot)
 	pcall(function()
 		local initialNames = getPlayerNamesList()
 		playerListDropdown = WeaponTab:CreateDropdown({
@@ -4659,7 +4659,7 @@ pcall(function()
 		setElementVisible(refreshPlayersButton, false)
 	end)
 
-	-- Sincroniza├з├гo de entrada/sa├нda de jogadores e troca de time
+	-- Sincronização de entrada/saída de jogadores e troca de time
 	if _G.SwatPlayerAddedConn then pcall(function() _G.SwatPlayerAddedConn:Disconnect() end) end
 	if _G.SwatPlayerRemovingConn then pcall(function() _G.SwatPlayerRemovingConn:Disconnect() end) end
 	_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
@@ -5152,7 +5152,7 @@ local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
--- SPAM CAR (TOGGLE EM CarTab тАФ ARRASTO FIXO)
+-- SPAM CAR (TOGGLE EM CarTab — ARRASTO FIXO)
 -- ==========================================
 local SPAM_CAR_POS_A = CFrame.new(624, 98, 2495)
 local SPAM_CAR_POS_B = CFrame.new(589.8, 98.4, 2494.5)
@@ -5563,8 +5563,8 @@ pcall(function()
 		WallCheck = true,
 		AliveCheck = true,
 		TargetPart = "Head",
-		Strength = 25, -- 1 at├й 50
-		AimbotSpeed = 25, -- 1 at├й 50
+		Strength = 25, -- 1 até 50
+		AimbotSpeed = 25, -- 1 até 50
 		MaxDistance = 500,
 		UseFOV = true,
 		FOVRadius = 150,
@@ -6068,12 +6068,12 @@ pcall(function()
 	local ESPTab = ESPTab or Window:CreateTab("ESP", "eye")
 
 	local espState = {
-		-- 3 fun├з├╡es de equipe (marcam o corpo do jogador na cor do time)
+		-- 3 funções de equipe (marcam o corpo do jogador na cor do time)
 		TeamGuards = false,
 		TeamInmates = false,
 		TeamCriminals = false,
 
-		-- 3 fun├з├╡es de nick (separadas)
+		-- 3 funções de nick (separadas)
 		NickGuards = false,
 		NickInmates = false,
 		NickCriminals = false,
@@ -6086,9 +6086,9 @@ pcall(function()
 
 	-- ================= JOGADORES COM DESTAQUE =================
 	local DESTAQUES = {
-		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡" },
-		["swat07_script07"] = { cargo = "DONO", icone = "⚡" },
-		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⚡" },
+		["abbyjune"] = { cargo = "SUB DONO", icone = "" },
+		["swat07_script07"] = { cargo = "DONO", icone = "" },
+		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "" },
 	}
 
 	local function getESPContainer()
@@ -6435,7 +6435,7 @@ pcall(function()
 		end
 	end
 
-	-- ================= 3 FUN├З├ХES DE EQUIPE (CORPO NA COR DO TIME) =================
+	-- ================= 3 FUNÇÕES DE EQUIPE (CORPO NA COR DO TIME) =================
 	pcall(function()
 		ESPTab:CreateToggle({
 			Title = "ESP Team - Guards",
@@ -6469,7 +6469,7 @@ pcall(function()
 		})
 	end)
 
-	-- ================= 3 FUN├З├ХES DE NICK (SEPARADAS) =================
+	-- ================= 3 FUNÇÕES DE NICK (SEPARADAS) =================
 	pcall(function()
 		ESPTab:CreateToggle({
 			Title = "ESP Nick - Guards",
@@ -7169,7 +7169,7 @@ local function _disableSeatProtection()
 end
 
 -- ==========================================
--- PRESEN├ЗA MOK
+-- PRESENÇA MOK
 -- ==========================================
 local MOK_PRESENCE_FILE = "mok_presence.json"
 local mokUsers = {}
@@ -7248,7 +7248,7 @@ local function setAntiKick(val)
         end)
     else
         _disableSeatProtection()
-        -- CR├НTICO: for├зa simulation radius de volta ao padr├гo IMEDIATAMENTE
+        -- CRÍTICO: força simulation radius de volta ao padrão IMEDIATAMENTE
         pcall(function()
             if type(setsimulationradius) == "function" then
                 setsimulationradius(1000)
@@ -7402,7 +7402,7 @@ local function setAutoRejoin(val)
 end
 
 -- ==========================================
--- EXPORT PARA INTEGRA├З├ГO
+-- EXPORT PARA INTEGRAÇÃO
 -- ==========================================
 getgenv().setAntiKickV2 = function(val)
     setAntiKick(val == true)
@@ -7416,7 +7416,7 @@ getgenv()._antiKickSeatProtection = {
 }
 
 -- ==========================================
--- TOGGLE (salva refer├кncia em getgenv()._antiKickToggle)
+-- TOGGLE (salva referência em getgenv()._antiKickToggle)
 -- ==========================================
 local antiTab = AntiTab or rawget(_G, "AntiTab") or rawget(_G, "antiTab") or (type(Tabs) == "table" and Tabs.Anti)
 if antiTab and type(antiTab.CreateToggle) == "function" then
@@ -8361,11 +8361,11 @@ pcall(function()
 	end
 
 	local farmState = {
-		FugitivesFollow = false, -- 1┬к fun├з├гo: Fugitivos (Criminals)
-		PrisonersFollow = false, -- 2┬к fun├з├гo: Prisioneiros (Inmates)
+		FugitivesFollow = false, -- 1ª função: Fugitivos (Criminals)
+		PrisonersFollow = false, -- 2ª função: Prisioneiros (Inmates)
 		FugitiveHoldTime = 0.5, -- 0.5 segundo preso no alvo nos Fugitivos
 		PrisonerHoldTime = 0.09, -- 0.09 segundo preso no alvo nos Prisioneiros
-		TPDistance = 3, -- Dist├вncia do TP seco ao redor do alvo
+		TPDistance = 3, -- Distância do TP seco ao redor do alvo
 		ArrestInterval = 0.05, -- Intervalo entre tentativas de prender
 	}
 
@@ -8599,7 +8599,7 @@ pcall(function()
 		end
 	end)
 
-	-- ================= FUN├З├ХES DA ABA FARM =================
+	-- ================= FUNÇÕES DA ABA FARM =================
 	local fugitivesToggleObj = nil
 	local prisonersToggleObj = nil
 
@@ -9345,7 +9345,7 @@ _G.HitboxTab = HitboxTab
 		end)
 	end
 
-	-- Limpa conex├╡es antigas de hitbox em _G para evitar duplica├з├гo
+	-- Limpa conexões antigas de hitbox em _G para evitar duplicação
 	if _G.SwatHeadHitboxConns then
 		for _, conn in ipairs(_G.SwatHeadHitboxConns) do
 			pcall(function() conn:Disconnect() end)
@@ -10091,7 +10091,7 @@ pcall(function()
 		return false
 	end
 
-	-- ================= KILL (BOT├ГO) =================
+	-- ================= KILL (BOTÃO) =================
 	local function runKillOnce()
 		if hasAnyAdminActionActive("kill") then return end
 		isKillRunning = true
@@ -10185,7 +10185,7 @@ pcall(function()
 		clearAttachment()
 		setAdminBypass(false)
 
-		-- Volta para a posi├з├гo inicial ao terminar ou quando o jogador alvo morrer
+		-- Volta para a posição inicial ao terminar ou quando o jogador alvo morrer
 		pcall(function()
 			local charEnd = player.Character
 			local rootEnd = getRoot(charEnd)
@@ -10280,7 +10280,7 @@ pcall(function()
 	local attachedPartV2 = nil
 
 	-- ==========================================================
-	-- DETEC├З├ГO DE ITEM (verifica Backpack + Character)
+	-- DETECÇÃO DE ITEM (verifica Backpack + Character)
 	-- ==========================================================
 	local function inventarioTemItem()
 		local backpack = LocalPlayer:FindFirstChild("Backpack")
@@ -10807,7 +10807,7 @@ local cloneref = cloneref or function(o) return o end
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
--- INTEGRA├З├ГO COM ANTI KICK V2 (com an├бlise de estado)
+-- INTEGRAÇÃO COM ANTI KICK V2 (com análise de estado)
 -- ==========================================
 local _antiKickWasEnabled = false
 local _seatProtectionWasActive = false
@@ -10850,7 +10850,7 @@ local function _restoreAntiKickAfterAction()
     end
 end
 
--- Hook no setAntiKickV2 para detectar desativa├з├гo manual durante a├з├гo
+-- Hook no setAntiKickV2 para detectar desativação manual durante ação
 if getgenv()._antiKickToggleHookInstalled ~= true then
     getgenv()._antiKickToggleHookInstalled = true
     local _origSetAntiKickV2 = getgenv().setAntiKickV2
@@ -10865,7 +10865,7 @@ if getgenv()._antiKickToggleHookInstalled ~= true then
 end
 
 -- ==========================================
--- KICK_UNSIT (extra├нdo do mok тАФ usa replicatesignal)
+-- KICK_UNSIT (extraído do mok — usa replicatesignal)
 -- ==========================================
 local function kick_unsit(humanoid, useRemote)
     if not humanoid or not humanoid.Parent then return end
@@ -11591,7 +11591,7 @@ do
 			end
 
 			if not adminTab or not adminTab.CreateToggle then
-				warn("[fling [BETA]] AdminTab n├гo encontrada.")
+				warn("[fling [BETA]] AdminTab não encontrada.")
 				return
 			end
 
@@ -11765,7 +11765,7 @@ end
 
 local function findPlayerByPrefix(rawInput)
 	local query = tostring(rawInput or ""):match("^%s*(.-)%s*$")
-	if query == "" then return nil, "Digite o in├нcio do nome" end
+	if query == "" then return nil, "Digite o início do nome" end
 	local norm = query:lower():gsub("%s+", "")
 	local exact = {}
 	local prefix = {}
@@ -11781,7 +11781,7 @@ local function findPlayerByPrefix(rawInput)
 		end
 	end
 	local list = #exact > 0 and exact or prefix
-	if #list == 0 then return nil, 'Jogador "' .. query .. '" n├гo encontrado' end
+	if #list == 0 then return nil, 'Jogador "' .. query .. '" não encontrado' end
 	table.sort(list, function(a, b) return #a.Name < #b.Name end)
 	return list[1]
 end
@@ -11952,7 +11952,7 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
 
-	-- 1) For├зa o jogador a sair do assento (com replicatesignal тАФ igual ao mok)
+	-- 1) Força o jogador a sair do assento (com replicatesignal — igual ao mok)
 	kick_unsit(myHum, true)
 	task.wait(0.05)
 
@@ -11977,7 +11977,7 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 
 	if not activeRunning or stopRequested or myHum.SeatPart ~= passengerSeat then return false end
 
-	-- 3) Toca anima├з├гo e morre
+	-- 3) Toca animação e morre
 	local track = nil
 	pcall(function()
 		local anim = Instance.new("Animation")
@@ -12165,7 +12165,7 @@ local function runForceKickCycle(initialPlayer)
 		end
 		local cars = workspace:FindFirstChild("CarContainer")
 		if not cars then
-			notifyMsg("ForceKick", "CarContainer n├гo encontrado", 4)
+			notifyMsg("ForceKick", "CarContainer não encontrado", 4)
 			stopAll(true)
 			return
 		end
@@ -12203,14 +12203,14 @@ local function runForceKickCycle(initialPlayer)
 		local buttons = workspace:FindFirstChild("Prison_ITEMS")
 		buttons = buttons and buttons:FindFirstChild("buttons")
 		if not buttons or not interactEvent then
-			notifyMsg("ForceKick", "Buttons ou Remote n├гo encontrados", 4)
+			notifyMsg("ForceKick", "Buttons ou Remote não encontrados", 4)
 			stopAll(true)
 			return
 		end
 		local spawner4 = resolveCarSpawner(buttons, BUTTON_INDEX_A)
 		local spawner5 = resolveCarSpawner(buttons, BUTTON_INDEX_B)
 		if not spawner4 then
-			notifyMsg("ForceKick", "Car spawner n├гo encontrado", 4)
+			notifyMsg("ForceKick", "Car spawner não encontrado", 4)
 			stopAll(true)
 			return
 		end
@@ -12281,7 +12281,7 @@ end
 local function startForArg(arg)
 	local found, err = findPlayerByPrefix(arg)
 	if not found then
-		notifyMsg("ForceKick", err or "Jogador n├гo encontrado", 3.5)
+		notifyMsg("ForceKick", err or "Jogador não encontrado", 3.5)
 		return
 	end
 	stopAll(true)
@@ -12358,7 +12358,7 @@ pcall(function()
 end)
 
 -- ==========================================
--- FUN├З├ГO GLOBAL VIEW + TOGGLE "view" NA ADMIN
+-- FUNÇÃO GLOBAL VIEW + TOGGLE "view" NA ADMIN
 -- ==========================================
 local manualViewActive = false
 local manualViewConn = nil
@@ -12414,7 +12414,7 @@ end
 
 local function startManualView(plr)
 	if not plr or plr == LocalPlayer or plr.Parent ~= Players then
-		notifyMsg("view", "Jogador inv├бlido", 3)
+		notifyMsg("view", "Jogador inválido", 3)
 		return false
 	end
 
@@ -12474,7 +12474,7 @@ getgenv().view = function(arg)
 
 	local found, err = findPlayerByPrefix(arg)
 	if not found then
-		notifyMsg("view", err or "Jogador n├гo encontrado", 3.5)
+		notifyMsg("view", err or "Jogador não encontrado", 3.5)
 		return
 	end
 
@@ -12501,7 +12501,7 @@ pcall(function()
 				end
 				local found, err = findPlayerByPrefix(targetArg)
 				if not found then
-					notifyMsg("view", err or "Jogador n├гo encontrado", 3.5)
+					notifyMsg("view", err or "Jogador não encontrado", 3.5)
 					return
 				end
 				startManualView(found)
@@ -16542,7 +16542,7 @@ pcall(function()
 
 			if hvhSteppingBypass then return end
 
-			-- Sistema de FF s├│ para criminoso
+			-- Sistema de FF só para criminoso
 			if shouldWaitOwnShield(myChar) then
 				setHvhInvisibleBypass(false)
 				clearClone()
@@ -16574,7 +16574,7 @@ pcall(function()
 			local tHum = getHvhHumanoid(tChar)
 			local targetAliveNow = targetPlr ~= nil and targetPlr.Parent ~= nil and tChar ~= nil and tRoot ~= nil and tHum ~= nil and tHum.Health > 0
 
-			-- Teleporte instant├вneo (0s) na hora que o alvo morre e ativa├з├гo simult├вnea do ciclo (0.3s)
+			-- Teleporte instantâneo (0s) na hora que o alvo morre e ativação simultânea do ciclo (0.3s)
 			if hvhTargetWasAlive and not targetAliveNow then
 				if killKnifeStopOnTargetDeath then
 					stopKillKnifeSystem(true)
@@ -16798,7 +16798,7 @@ pcall(function()
 		resolveHvhTarget()
 
 		task.spawn(function()
-			-- 1┬║: se for criminoso com FF, espera o FF acabar antes de ativar
+			-- 1º: se for criminoso com FF, espera o FF acabar antes de ativar
 			if shouldWaitOwnShield(LocalPlayer.Character) then
 				if not waitUntilOwnShieldEnds(sessionId) then
 					if killKnifeEnabled and sessionId == killKnifeSessionId then
@@ -16808,7 +16808,7 @@ pcall(function()
 				end
 			end
 
-			-- 2┬║: pega/equipa a faca primeiro e ativa o loop sem atrasos extras
+			-- 2º: pega/equipa a faca primeiro e ativa o loop sem atrasos extras
 			local readyKnife = ensureKnifeReadyFirst(sessionId)
 			if readyKnife and killKnifeEnabled and sessionId == killKnifeSessionId then
 				beginKillKnifeActiveLoop(sessionId)
@@ -16892,7 +16892,7 @@ end)
 		})
 	end)
 
-	-- ================= CONEX├ХES & LOOP =================
+	-- ================= CONEXÕES & LOOP =================
 	if _G.SwatAdminAddedConn then
 		pcall(function() _G.SwatAdminAddedConn:Disconnect() end)
 	end
@@ -16939,7 +16939,7 @@ end)
 	_G.SwatAdminLoopConn = RunService.Heartbeat:Connect(function()
 		local now = os.clock()
 
-		-- Arrest Target (somente se voc├к for policial e o alvo n├гo for policial)
+		-- Arrest Target (somente se você for policial e o alvo não for policial)
 		if arrestTargetActive and not isKillRunning and not isSteppingBypass then
 			pcall(function()
 				local myChar = player.Character
@@ -16972,7 +16972,7 @@ end)
 					attachedPart = myRoot
 				end
 
-				-- Dist├вncia de 4 studs sem ficar t├гo baixo
+				-- Distância de 4 studs sem ficar tão baixo
 				local nearPos = tRoot.Position - (tRoot.CFrame.LookVector * 0) + Vector3.new(0, 0, 0)
 				local desiredCF = CFrame.lookAt(nearPos, tRoot.Position)
 
@@ -19434,7 +19434,7 @@ pcall(function()
 		end
 	end
 
-	-- ========== STICK TO TARGET + ATTACH + MODOS DE POSI├З├ГO ==========
+	-- ========== STICK TO TARGET + ATTACH + MODOS DE POSIÇÃO ==========
 	local function getPositionOffset()
 		local mode = ALT.PositionMode
 		local base = POSITION_PRESETS[mode] or Vector3.new(0, 0, 0)
@@ -20111,7 +20111,7 @@ pcall(function()
         return false
     end
 
-    -- ===== L├УGICA DE ALVO (mesma do Arrest) =====
+    -- ===== LÓGICA DE ALVO (mesma do Arrest) =====
     local function isTargetInStateTeam(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if not targetPlayer.Parent then return false end
@@ -20144,18 +20144,18 @@ pcall(function()
     end
 
     -- ===== FILTRO DE ALVO PARA HvH V2 =====
-    -- Se for pol├нcia: s├│ ataca quem est├б em estado hostil (isTargetInStateTeam)
-    -- Se n├гo for pol├нcia: ataca qualquer um que n├гo seja do mesmo time
+    -- Se for polícia: só ataca quem está em estado hostil (isTargetInStateTeam)
+    -- Se não for polícia: ataca qualquer um que não seja do mesmo time
     local function canAttackTargetTeam(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if not targetPlayer.Parent then return false end
         if hasForceFieldTeam(targetPlayer.Character) then return false end
 
         if isPoliceTeam(LocalPlayer) then
-            -- policial: s├│ ataca quem est├б em estado (prisioneiro/criminoso hostile)
+            -- policial: só ataca quem está em estado (prisioneiro/criminoso hostile)
             return isTargetInStateTeam(targetPlayer)
         else
-            -- n├гo-policial: ataca qualquer um que n├гo seja do mesmo time
+            -- não-policial: ataca qualquer um que não seja do mesmo time
             if isPoliceTeam(LocalPlayer) and isPoliceTeam(targetPlayer) then return false end
             return true
         end
@@ -20475,7 +20475,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- HVH V2 TEAM тАФ S├У ATIVA DEPOIS DE PEGAR ARMA
+    -- HVH V2 TEAM — SÓ ATIVA DEPOIS DE PEGAR ARMA
     -- =========================================================
     local hvhSlotsStateTeam = {}
 
@@ -20564,7 +20564,7 @@ pcall(function()
         if slot.running then return end
         if not targetPlayer or targetPlayer == LocalPlayer then return end
 
-        -- 1┬║: pega arma ANTES de ativar
+        -- 1º: pega arma ANTES de ativar
         task.spawn(function()
             if shouldWaitOwnShieldTeam(LocalPlayer.Character) then
                 if not waitUntilOwnShieldEndsTeam(function() return slot.running and slot.session == (slot.session or 0) end) then
@@ -20581,7 +20581,7 @@ pcall(function()
                 return
             end
 
-            -- S├У AGORA ativa o loop
+            -- SÓ AGORA ativa o loop
             slot.running = true
             slot.session = (slot.session or 0) + 1
             local mySession = slot.session
@@ -20609,9 +20609,9 @@ pcall(function()
                 local target = getCurrentTarget and getCurrentTarget() or slot.targetPlayer
                 if not target or not target.Parent then return end
 
-                -- FILTRO: se for pol├нcia, s├│ ataca quem est├б em estado hostil
+                -- FILTRO: se for polícia, só ataca quem está em estado hostil
                 if not canAttackTargetTeam(target) then
-                    -- n├гo pode atacar тЖТ anti kill
+                    -- não pode atacar → anti kill
                     local pts = slot.antiKillPoints
                     if pts and #pts > 0 and myRoot and myRoot.Parent then
                         local pt = pts[math.random(1, #pts)]
@@ -20835,7 +20835,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- KNIFE TEAM тАФ S├У ATIVA DEPOIS DE PEGAR A FACA
+    -- KNIFE TEAM — SÓ ATIVA DEPOIS DE PEGAR A FACA
     -- =========================================================
     local knifeSlotsStateTeam = {}
 
@@ -20869,7 +20869,7 @@ pcall(function()
         slot.lastKnifeEquipTick = 0
         slot.knife = nil
 
-        -- 1┬║: pega a faca
+        -- 1º: pega a faca
         task.spawn(function()
             if shouldWaitOwnShieldTeam(LocalPlayer.Character) then
                 if not waitUntilOwnShieldEndsTeam(function() return slot.running and slot.session == mySession end) then
@@ -20895,7 +20895,7 @@ pcall(function()
             slot.knife = knife
         end)
 
-        -- 2┬║: loop principal
+        -- 2º: loop principal
         slot.loop = RunService.Heartbeat:Connect(function()
             if not slot.running or slot.session ~= mySession then
                 if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
@@ -21507,7 +21507,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- AUTO ARREST ALL тАФ sem alvo fixo, cooldown 6.5s
+    -- AUTO ARREST ALL — sem alvo fixo, cooldown 6.5s
     -- =========================================================
     local autoArrestAllEnabled = false
     local autoArrestAllLoopConn = nil
@@ -21623,7 +21623,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- AUTO KICK тАФ precisa de banco de carro + jogador sentado
+    -- AUTO KICK — precisa de banco de carro + jogador sentado
     -- =========================================================
     local FK_ANIM_ID = "rbxassetid://148840371"
     local FK_ANIM_TIME = 0.19
@@ -21683,14 +21683,14 @@ pcall(function()
         local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
         if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
 
-        -- Salva posi├з├гo original
+        -- Salva posição original
         local originalCF = myRoot.CFrame
 
         -- Encontra banco livre no carro
         local passengerSeat = findFreeSeatInCar(carModel, driverSeat)
         if not passengerSeat then return false end
 
-        -- 1) Vai at├й o banco do passageiro
+        -- 1) Vai até o banco do passageiro
         pcall(function()
             myRoot.AssemblyLinearVelocity = Vector3.zero
             myRoot.AssemblyAngularVelocity = Vector3.zero
@@ -21715,14 +21715,14 @@ pcall(function()
         end
 
         if myHum.SeatPart ~= passengerSeat then
-            -- n├гo conseguiu sentar тЖТ volta
+            -- não conseguiu sentar → volta
             pcall(function()
                 myRoot.CFrame = originalCF
             end)
             return false
         end
 
-        -- 3) Sistema de ataque: kick_unsit + anima├з├гo
+        -- 3) Sistema de ataque: kick_unsit + animação
         local ok = pcall(function()
             if kick_unsit then
                 kick_unsit(myHum, true)
@@ -21744,7 +21744,7 @@ pcall(function()
 
         task.wait(0.1)
 
-        -- 4) Volta para a posi├з├гo original (se ainda vivo)
+        -- 4) Volta para a posição original (se ainda vivo)
         pcall(function()
             if myRoot and myRoot.Parent and myHum and myHum.Health > 0 then
                 myRoot.AssemblyLinearVelocity = Vector3.zero
@@ -21773,7 +21773,7 @@ pcall(function()
             local now = os.clock()
             if (now - autoKickLastAction) < AUTO_KICK_COOLDOWN then return end
 
-            -- S├│ ativa se tiver jogador sentado em VehicleSeat (banco de carro)
+            -- Só ativa se tiver jogador sentado em VehicleSeat (banco de carro)
             local target, targetChar, targetHum, driverSeat, carModel = findPlayerInCarSeat()
             if not target or not driverSeat or not carModel then return end
 
