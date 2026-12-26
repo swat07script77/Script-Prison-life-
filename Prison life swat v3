@@ -112,7 +112,47 @@ pcall(function()
 		end)
 	end
 end)
+-- ================= SISTEMA DE CARGOS (TOPO) =================
+pcall(function()
+	local Players = game:GetService("Players")
 
+	local CARGOS = {
+		["swat07_script07"] = { cargo = "DONO", level = 4 },
+		["abbyjune"] = { cargo = "SUB DONO", level = 3 },
+		["oiiiiididkdi4"] = { cargo = "SUB DONO", level = 3 },
+		["XLEGENDS_VINDICATOR"] = { cargo = "ADMIN", level = 2 },
+	}
+
+	local function getCargoInfo(plr)
+		if not plr then return nil end
+		local lower = string.lower(plr.Name)
+		local displayLower = string.lower(plr.DisplayName or "")
+		for name, info in pairs(CARGOS) do
+			local n = string.lower(name)
+			if n == lower or n == displayLower then
+				return info, name
+			end
+		end
+		return nil
+	end
+
+	local function getMyLevel()
+		local info = getCargoInfo(Players.LocalPlayer)
+		return info and info.level or 0
+	end
+
+	local function canUsePowerOn(targetPlayer)
+		if not targetPlayer or targetPlayer == Players.LocalPlayer then return false end
+		local myLevel = getMyLevel()
+		local targetInfo = getCargoInfo(targetPlayer)
+		local targetLevel = targetInfo and targetInfo.level or 0
+		return myLevel > targetLevel
+	end
+
+	_G.SwatGetCargoInfo = getCargoInfo
+	_G.SwatGetMyLevel = getMyLevel
+	_G.SwatCanUsePowerOn = canUsePowerOn
+end)
 local SwatUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Libraryswat/refs/heads/main/The%20code"))()
 
 local Window = SwatUI:CreateWindow("prison life v4")
@@ -21831,4 +21871,155 @@ pcall(function()
         stopAutoArrestAll()
         stopAutoKick()
     end
+end)
+-- ================= ABA ADMIN =================
+pcall(function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+
+	local AdminTab = Window:CreateTab("Admin", "crown")
+
+	local selectedTarget = nil
+	local killLoopConn = nil
+	local killLoopEnabled = false
+
+	local function getPlayerListByCargo()
+		local list = {}
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= Players.LocalPlayer then
+				local info = _G.SwatGetCargoInfo(other)
+				if info then
+					table.insert(list, other.Name .. " [" .. info.cargo .. "]")
+				end
+			end
+		end
+		table.sort(list)
+		return list
+	end
+
+	local function getTargetByName(sel)
+		if not sel then return nil end
+		if type(sel) == "table" then sel = sel[1] end
+		local nameOnly = string.match(tostring(sel), "^(.-) %[")
+		if nameOnly then
+			return Players:FindFirstChild(nameOnly)
+		end
+		return Players:FindFirstChild(tostring(sel))
+	end
+
+	local targetList = getPlayerListByCargo()
+	selectedTarget = targetList[1]
+
+	local targetDropdown = nil
+
+	pcall(function()
+		targetDropdown = AdminTab:CreateDropdown({
+			Title = "Select Target",
+			Options = targetList,
+			Values = targetList,
+			Default = selectedTarget,
+			Callback = function(Value)
+				if type(Value) == "table" then
+					selectedTarget = Value[1]
+				else
+					selectedTarget = Value
+				end
+			end,
+		})
+	end)
+
+	pcall(function()
+		AdminTab:CreateButton({
+			Title = "Refresh List",
+			Callback = function()
+				local list = getPlayerListByCargo()
+				selectedTarget = list[1]
+				if targetDropdown then
+					pcall(function()
+						if type(targetDropdown.Update) == "function" then
+							targetDropdown:Update({ Options = list, Values = list })
+						elseif type(targetDropdown.Set) == "function" then
+							targetDropdown:Set({ Options = list, Values = list })
+						elseif type(targetDropdown.Refresh) == "function" then
+							targetDropdown:Refresh(list)
+						end
+					end)
+				end
+			end,
+		})
+	end)
+
+	pcall(function()
+		AdminTab:CreateButton({
+			Title = "Kill Target",
+			Callback = function()
+				local target = getTargetByName(selectedTarget)
+				if not target then return end
+				if not _G.SwatCanUsePowerOn(target) then
+					warn("[Admin] Sem permissão para usar poder em " .. target.Name)
+					return
+				end
+				local char = target.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					hum.Health = 0
+					if char then char:BreakJoints() end
+				end
+			end,
+		})
+	end)
+
+	pcall(function()
+		AdminTab:CreateToggle({
+			Title = "Loop Kill",
+			Default = false,
+			Callback = function(state)
+				killLoopEnabled = state == true
+				if killLoopConn then
+					pcall(function() killLoopConn:Disconnect() end)
+					killLoopConn = nil
+				end
+				if killLoopEnabled then
+					killLoopConn = RunService.Heartbeat:Connect(function()
+						if not killLoopEnabled then return end
+						local target = getTargetByName(selectedTarget)
+						if not target or not _G.SwatCanUsePowerOn(target) then return end
+						local char = target.Character
+						local hum = char and char:FindFirstChildOfClass("Humanoid")
+						if hum and hum.Health > 0 then
+							hum.Health = 0
+							if char then char:BreakJoints() end
+						end
+					end)
+				end
+			end,
+		})
+	end)
+
+	pcall(function()
+		AdminTab:CreateButton({
+			Title = "Users Script",
+			Callback = function()
+				local count = 0
+				local list = ""
+				for _, other in ipairs(Players:GetPlayers()) do
+					if other ~= Players.LocalPlayer then
+						local info = _G.SwatGetCargoInfo(other)
+						if info then
+							count = count + 1
+							list = list .. other.Name .. " [" .. info.cargo .. "]\n"
+						end
+					end
+				end
+				if Library and Library.Notify then
+					Library:Notify({
+						Message = "Usuários com cargo no servidor (" .. count .. "):\n" .. (list ~= "" and list or "Nenhum"),
+						Delay = 5,
+					})
+				else
+					print("[Users Script] " .. count .. " usuários:\n" .. list)
+				end
+			end,
+		})
+	end)
 end)
