@@ -1,3 +1,4 @@
+
 loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
 
 
@@ -4235,6 +4236,11 @@ pcall(function()
 			if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) then obj.Value = targetFill end
 			if type(tool:GetAttribute(key)) == "number" then tool:SetAttribute(key, targetFill) end
 		end
+		for _, flag in ipairs({ "Reloading", "reloading", "IsReloading", "isReloading" }) do
+			local fObj = tool:FindFirstChild(flag)
+			if fObj and fObj:IsA("BoolValue") then fObj.Value = false end
+			if type(tool:GetAttribute(flag)) == "boolean" then tool:SetAttribute(flag, false) end
+		end
 	end
 
 	local function triggerAutoReload(tool)
@@ -4292,6 +4298,9 @@ pcall(function()
 								end
 							end
 						end
+					end
+					if enableZeroSpeed and item:IsA("Tool") then
+						refillAmmoObjects(item)
 					end
 				end
 			end
@@ -4558,15 +4567,17 @@ pcall(function()
 		if _G.SwatCanAutoShoot and not _G.SwatCanAutoShoot() then return end
 
 		local now = os.clock()
-		if (now - lastShotTick) < 0.02 then return end
+		if (now - lastShotTick) < 0.008 then return end
 
 		pcall(function()
-			applyMaxWeaponSpeed(true)
 			autoEquipWeaponIfNeeded()
 			local equippedTool = getEquippedTool()
-			if equippedTool and isWeaponEmpty(equippedTool) and autoReloadEnabled then
-				triggerAutoReload(equippedTool)
-				return
+			if equippedTool and isWeaponEmpty(equippedTool) then
+				if autoReloadEnabled then
+					triggerAutoReload(equippedTool)
+				else
+					refillAmmoObjects(equippedTool)
+				end
 			end
 			local shootEvent = findShootEvent()
 			if not shootEvent then return end
@@ -4582,6 +4593,9 @@ pcall(function()
 				shootEvent:FireServer({
 					{ myHead.Position, targetPart.Position, targetPart }
 				})
+				if equippedTool and equippedTool:IsA("Tool") then
+					pcall(function() equippedTool:Activate() end)
+				end
 			end
 		end)
 	end)
