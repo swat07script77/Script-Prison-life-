@@ -1,13 +1,12 @@
 loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
-
 -- ================= FILTRO DE DESTAQUES (TOPO) =================
 pcall(function()
 	local Players = game:GetService("Players")
 
 	local DESTAQUES = {
-		["abbyjune"] = { cargo = "SUB DONO", icone = "тЪб", level = 2 },
-		["swat07_script07"] = { cargo = "DONO", icone = "ЁЯСС", level = 3 },
-		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "тнР", level = 2 },
+		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 2 },
+		["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 3 },
+		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 2 },
 	}
 
 	local function getDestaqueInfo(plr)
@@ -27,9 +26,14 @@ pcall(function()
 		return getDestaqueInfo(plr) ~= nil
 	end
 
+	local function getLocalPlayer()
+		return Players.LocalPlayer
+	end
+
 	local function canSeeTarget(targetPlayer)
-		if not targetPlayer or targetPlayer == player then return false end
-		local myInfo = getDestaqueInfo(player)
+		local lp = getLocalPlayer()
+		if not targetPlayer or targetPlayer == lp then return false end
+		local myInfo = getDestaqueInfo(lp)
 		local myLevel = myInfo and myInfo.level or 0
 		local targetInfo = getDestaqueInfo(targetPlayer)
 		local targetLevel = targetInfo and targetInfo.level or 0
@@ -40,9 +44,11 @@ pcall(function()
 	end
 
 	local function getFilteredPlayerList()
+		local lp = getLocalPlayer()
+		if not lp then return {} end
 		local list = {}
 		for _, other in ipairs(Players:GetPlayers()) do
-			if other ~= player and canSeeTarget(other) then
+			if other ~= lp and canSeeTarget(other) then
 				table.insert(list, other.DisplayName .. " (@" .. other.Name .. ")")
 			end
 		end
@@ -51,6 +57,8 @@ pcall(function()
 	end
 
 	local function resolveFilteredPlayer(sel)
+		local lp = getLocalPlayer()
+		if not lp then return nil end
 		if not sel then return nil end
 		if type(sel) == "table" then sel = sel[1] end
 		if not sel or sel == "" then return nil end
@@ -73,11 +81,38 @@ pcall(function()
 		return nil
 	end
 
+	-- Salva as referências globais
 	_G.SwatIsDestaque = isDestaque
 	_G.SwatGetFilteredPlayerList = getFilteredPlayerList
 	_G.SwatResolveFilteredPlayer = resolveFilteredPlayer
 	_G.SwatGetDestaqueInfo = getDestaqueInfo
+
+	-- Atualiza as listas antigas (caso já existam)
+	if type(_G.SwatRefreshAllLists) == "function" then
+		pcall(_G.SwatRefreshAllLists)
+	end
+
+	-- Atualiza automaticamente quando alguém entra/sai
+	local function refreshAll()
+		if type(_G.SwatRefreshAllLists) == "function" then
+			pcall(_G.SwatRefreshAllLists)
+		end
+	end
+
+	if not _G.SwatPlayerAddedConn then
+		_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
+			task.wait(0.2)
+			refreshAll()
+		end)
+	end
+	if not _G.SwatPlayerRemovingConn then
+		_G.SwatPlayerRemovingConn = Players.PlayerRemoving:Connect(function()
+			task.wait(0.2)
+			refreshAll()
+		end)
+	end
 end)
+
 local SwatUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Libraryswat/refs/heads/main/The%20code"))()
 
 local Window = SwatUI:CreateWindow("prison life v4")
@@ -6051,9 +6086,9 @@ pcall(function()
 
 	-- ================= JOGADORES COM DESTAQUE =================
 	local DESTAQUES = {
-		["abbyjune"] = { cargo = "SUB DONO", icone = "тЪб" },
-		["swat07_script07"] = { cargo = "DONO", icone = "ЁЯСС" },
-		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "тнР" },
+		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡" },
+		["swat07_script07"] = { cargo = "DONO", icone = "⚡" },
+		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⚡" },
 	}
 
 	local function getESPContainer()
