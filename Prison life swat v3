@@ -1,15 +1,17 @@
 loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
 -- ================= FILTRO DE DESTAQUES (TOPO) =================
+-- ================= CARGOS + FILTRO (TOPO) =================
 pcall(function()
 	local Players = game:GetService("Players")
 
 	local DESTAQUES = {
-	["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 2 },
-	["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 3 },
-	["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 2 },
-	["XLEGENDS_VINDICATOR"] = { cargo = "ADMIN", icone = "🛡️", level = 1 },
-}
-	local function getDestaqueInfo(plr)
+		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 3 },
+		["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 4 },
+		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 3 },
+		["XLEGENDS_VINDICATOR"] = { cargo = "ADMIN", icone = "🛡️", level = 2 },
+	}
+
+	local function getCargoInfo(plr)
 		if not plr then return nil end
 		local lower = string.lower(plr.Name)
 		local displayLower = string.lower(plr.DisplayName or "")
@@ -22,25 +24,34 @@ pcall(function()
 		return nil
 	end
 
-	local function isDestaque(plr)
-		return getDestaqueInfo(plr) ~= nil
-	end
-
 	local function getLocalPlayer()
 		return Players.LocalPlayer
+	end
+
+	local function getMyLevel()
+		local info = getCargoInfo(getLocalPlayer())
+		return info and info.level or 0
 	end
 
 	local function canSeeTarget(targetPlayer)
 		local lp = getLocalPlayer()
 		if not targetPlayer or targetPlayer == lp then return false end
-		local myInfo = getDestaqueInfo(lp)
-		local myLevel = myInfo and myInfo.level or 0
-		local targetInfo = getDestaqueInfo(targetPlayer)
+		local myLevel = getMyLevel()
+		local targetInfo = getCargoInfo(targetPlayer)
 		local targetLevel = targetInfo and targetInfo.level or 0
 		if targetLevel > 0 and targetLevel >= myLevel then
 			return false
 		end
 		return true
+	end
+
+	local function canUsePowerOn(targetPlayer)
+		local lp = getLocalPlayer()
+		if not targetPlayer or targetPlayer == lp then return false end
+		local myLevel = getMyLevel()
+		local targetInfo = getCargoInfo(targetPlayer)
+		local targetLevel = targetInfo and targetInfo.level or 0
+		return myLevel > targetLevel
 	end
 
 	local function getFilteredPlayerList()
@@ -81,34 +92,29 @@ pcall(function()
 		return nil
 	end
 
-	-- Salva as referncias globais
-	_G.SwatIsDestaque = isDestaque
+	_G.SwatGetCargoInfo = getCargoInfo
+	_G.SwatGetMyLevel = getMyLevel
+	_G.SwatCanSeeTarget = canSeeTarget
+	_G.SwatCanUsePowerOn = canUsePowerOn
 	_G.SwatGetFilteredPlayerList = getFilteredPlayerList
 	_G.SwatResolveFilteredPlayer = resolveFilteredPlayer
-	_G.SwatGetDestaqueInfo = getDestaqueInfo
+	_G.SwatGetDestaqueInfo = getCargoInfo
+	_G.SwatIsDestaque = function(plr) return getCargoInfo(plr) ~= nil end
 
-	-- Atualiza as listas antigas (caso j existam)
 	if type(_G.SwatRefreshAllLists) == "function" then
 		pcall(_G.SwatRefreshAllLists)
-	end
-
-	-- Atualiza automaticamente quando algum entra/sai
-	local function refreshAll()
-		if type(_G.SwatRefreshAllLists) == "function" then
-			pcall(_G.SwatRefreshAllLists)
-		end
 	end
 
 	if not _G.SwatPlayerAddedConn then
 		_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
 			task.wait(0.2)
-			refreshAll()
+			if type(_G.SwatRefreshAllLists) == "function" then pcall(_G.SwatRefreshAllLists) end
 		end)
 	end
 	if not _G.SwatPlayerRemovingConn then
 		_G.SwatPlayerRemovingConn = Players.PlayerRemoving:Connect(function()
 			task.wait(0.2)
-			refreshAll()
+			if type(_G.SwatRefreshAllLists) == "function" then pcall(_G.SwatRefreshAllLists) end
 		end)
 	end
 end)
@@ -3930,11 +3936,11 @@ pcall(function()
 		FilterMode = "None",
 		AimPart = "Head",
 		OnlyPolice = false,
-		TargetSlots = 5, -- 1 a 12 (padrão 5)
+		TargetSlots = 5,
 		NoAttackEnabled = false,
-		IgnoredPlayers = {}, -- [userIdOrName] = true
-		SlotTargets = {}, -- [slotIndex] = playerName
-		SlotDisabled = {}, -- [slotIndex] = boolean
+		IgnoredPlayers = {},
+		SlotTargets = {},
+		SlotDisabled = {},
 	}
 
 	local savedGunProps = {}
@@ -3970,8 +3976,16 @@ pcall(function()
 	local playerListDropdown = nil
 	local refreshPlayersButton = nil
 	local selectedPlayerName = nil
-	local dynamicSlotEntries = {} -- { { dropdown = ..., toggle = ... } }
+	local dynamicSlotEntries = {}
 	local dynamicOrderBase = 5000
+
+	local function canShootTarget(targetPlayer)
+		if not targetPlayer then return false end
+		if type(_G.SwatCanUsePowerOn) == "function" then
+			return _G.SwatCanUsePowerOn(targetPlayer)
+		end
+		return true
+	end
 
 	local function getGuiObject(element)
 		if not element then return nil end
@@ -4022,6 +4036,9 @@ pcall(function()
 
 	local function getPlayerNamesList()
 		local list = {}
+		if type(_G.SwatGetFilteredPlayerList) == "function" then
+			return _G.SwatGetFilteredPlayerList()
+		end
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= player then
 				table.insert(list, plr.Name)
@@ -4107,6 +4124,16 @@ pcall(function()
 		syncDropdownOptions(playerListDropdown, names, names[1])
 		syncDynamicSlotControls()
 		return names
+	end
+
+	if _G.SwatRefreshAllLists then
+		local oldRefresh = _G.SwatRefreshAllLists
+		_G.SwatRefreshAllLists = function()
+			pcall(oldRefresh)
+			pcall(refreshAllPlayerLists)
+		end
+	else
+		_G.SwatRefreshAllLists = refreshAllPlayerLists
 	end
 
 	local function isPlayerIgnored(plr)
@@ -4233,6 +4260,7 @@ pcall(function()
 	local function isTargetAllowed(targetPlayer)
 		if not targetPlayer or targetPlayer == player then return false end
 		if isPlayerIgnored(targetPlayer) then return false end
+		if not canShootTarget(targetPlayer) then return false end
 
 		local tChar = targetPlayer.Character
 		if not tChar then return false end
@@ -4241,7 +4269,6 @@ pcall(function()
 
 		if isSameTeam(targetPlayer) then return false end
 
-		-- Fora da polícia (Prisioneiro/Criminoso), filtros não se aplicam
 		if not isPolice(player) then
 			return true
 		end
@@ -4254,7 +4281,6 @@ pcall(function()
 			return true
 		end
 
-		-- Policial sempre pode matar Criminoso sem exigir atributo
 		if isCriminal(targetPlayer) then
 			return true
 		end
@@ -4502,7 +4528,7 @@ pcall(function()
 		end
 	end
 
-	-- Toggles e Controles principais (ordem original preservada)
+	-- ===== UI =====
 	pcall(function()
 		WeaponTab:CreateToggle({
 			Title = "Auto Shoot",
@@ -4611,7 +4637,7 @@ pcall(function()
 	pcall(function()
 		WeaponTab:CreateToggle({
 			Title = "Auto Reload",
-			Default = false,
+				Default = false,
 			Callback = function(Value)
 				autoReloadEnabled = (Value == true)
 			end,
@@ -4628,7 +4654,6 @@ pcall(function()
 		})
 	end)
 
-	-- Dropdown da Player List fica no final de tudo (oculto até ativar No Attack Shoot)
 	pcall(function()
 		local initialNames = getPlayerNamesList()
 		playerListDropdown = WeaponTab:CreateDropdown({
@@ -4659,7 +4684,6 @@ pcall(function()
 		setElementVisible(refreshPlayersButton, false)
 	end)
 
-	-- Sincronização de entrada/saída de jogadores e troca de time
 	if _G.SwatPlayerAddedConn then pcall(function() _G.SwatPlayerAddedConn:Disconnect() end) end
 	if _G.SwatPlayerRemovingConn then pcall(function() _G.SwatPlayerRemovingConn:Disconnect() end) end
 	_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
@@ -4676,9 +4700,13 @@ pcall(function()
 	end
 	_G.SwatTeamConn = player:GetPropertyChangedSignal("Team"):Connect(function()
 		lastShotTick = 0
-		table.clear(savedGunProps)
+		lastEquipTick = 0
 		if weaponState.Enabled then
-			applyMaxWeaponSpeed(true)
+			task.defer(function()
+				task.wait(0.3)
+				applyMaxWeaponSpeed(true)
+				refreshAllPlayerLists()
+			end)
 		end
 	end)
 
