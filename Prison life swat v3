@@ -3785,15 +3785,15 @@ pcall(function()
 	end)
 end)
 
-
--- ================= AUTO SHOOT =================
+-- ================= AUTO SHOOT (COMPLETO) =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
 	local RunService = game:GetService("RunService")
 
 	local player = Players.LocalPlayer
-	local WeaponTab = WeaponTab or rawget(_G, "WeaponTab") or rawget(_G, "weaponTab")
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+	local WeaponTab = WeaponTab or rawget(_G, "WeaponTab") or rawget(_G, "weaponTab") or rawget(env, "WeaponTab")
 	if not WeaponTab then return end
 
 	local weaponState = {
@@ -3802,6 +3802,11 @@ pcall(function()
 		FilterMode = "None",
 		AimPart = "Head",
 		OnlyPolice = false,
+		TargetSlots = 5, -- 1 a 12 (padrão 5)
+		NoAttackEnabled = false,
+		IgnoredPlayers = {}, -- [userIdOrName] = true
+		SlotTargets = {}, -- [slotIndex] = playerName
+		SlotDisabled = {}, -- [slotIndex] = boolean
 	}
 
 	local savedGunProps = {}
@@ -3813,6 +3818,8 @@ pcall(function()
 
 	local autoReloadEnabled = false
 	local autoEquipEnabled = false
+
+	local SLOT_OPTIONS = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12" }
 
 	local AIM_PARTS = {
 		Head = "Head",
@@ -3829,6 +3836,166 @@ pcall(function()
 	local AIM_PART_NAMES = {}
 	for name in pairs(AIM_PARTS) do
 		table.insert(AIM_PART_NAMES, name)
+	end
+
+	local targetSlotsDropdown = nil
+	local playerListDropdown = nil
+	local refreshPlayersButton = nil
+	local selectedPlayerName = nil
+	local dynamicSlotEntries = {} -- { { dropdown = ..., toggle = ... } }
+	local dynamicOrderBase = 5000
+
+	local function getGuiObject(element)
+		if not element then return nil end
+		if typeof(element) == "Instance" and element:IsA("GuiObject") then
+			return element
+		end
+		if type(element) == "table" then
+			for _, k in ipairs({ "Instance", "Frame", "Holder", "Root", "Container", "Button", "Main", "Object" }) do
+				local v = rawget(element, k)
+				if typeof(v) == "Instance" and v:IsA("GuiObject") then
+					return v
+				end
+			end
+		end
+		return nil
+	end
+
+	local function setElementOrder(element, order)
+		local gui = getGuiObject(element)
+		if gui then
+			pcall(function() gui.LayoutOrder = order end)
+		end
+	end
+
+	local function setElementVisible(element, visible)
+		if not element then return end
+		pcall(function()
+			if type(element) == "table" then
+				if type(element.SetVisible) == "function" then
+					element:SetVisible(visible)
+				elseif type(element.Visible) == "boolean" then
+					element.Visible = visible
+				end
+			end
+			local gui = getGuiObject(element)
+			if gui then
+				gui.Visible = visible
+			end
+		end)
+	end
+
+	local function extractPickedValue(Value)
+		if type(Value) == "table" then
+			return Value[1] or Value.Value or Value.Name
+		end
+		return Value
+	end
+
+	local function getPlayerNamesList()
+		local list = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player then
+				table.insert(list, plr.Name)
+			end
+		end
+		table.sort(list)
+		return list
+	end
+
+	local function syncDropdownOptions(dropdown, options, defaultVal)
+		if not dropdown then return end
+		pcall(function()
+			if type(dropdown.Refresh) == "function" then
+				dropdown:Refresh(options, true)
+			elseif type(dropdown.SetOptions) == "function" then
+				dropdown:SetOptions(options)
+			elseif type(dropdown.Update) == "function" then
+				dropdown:Update(options)
+			end
+			if defaultVal and type(dropdown.Set) == "function" then
+				dropdown:Set(defaultVal)
+			end
+		end)
+	end
+
+	local function syncDynamicSlotControls()
+		local count = math.clamp(tonumber(weaponState.TargetSlots) or 5, 1, 12)
+		local names = getPlayerNamesList()
+
+		for i = 1, 12 do
+			local entry = dynamicSlotEntries[i]
+			local show = weaponState.Enabled and (i <= count)
+			if show and not entry then
+				local idx = i
+				local dd = WeaponTab:CreateDropdown({
+					Title = "Target " .. tostring(idx),
+					Options = names,
+					Values = names,
+					List = names,
+					Items = names,
+					Default = weaponState.SlotTargets[idx] or names[1],
+					Callback = function(Value)
+						local picked = extractPickedValue(Value)
+						weaponState.SlotTargets[idx] = picked and tostring(picked) or nil
+					end,
+				})
+				local tg = WeaponTab:CreateToggle({
+					Title = "Disable Target " .. tostring(idx),
+					Default = weaponState.SlotDisabled[idx] == true,
+					Callback = function(Value)
+						weaponState.SlotDisabled[idx] = (Value == true)
+					end,
+				})
+				entry = { dropdown = dd, toggle = tg }
+				dynamicSlotEntries[idx] = entry
+			end
+
+			if entry then
+				local baseOrder = dynamicOrderBase + (i * 2)
+				setElementOrder(entry.dropdown, baseOrder)
+				setElementOrder(entry.toggle, baseOrder + 1)
+				setElementVisible(entry.dropdown, show)
+				setElementVisible(entry.toggle, show)
+				if show then
+					local current = weaponState.SlotTargets[i]
+					if current and table.find(names, current) then
+						syncDropdownOptions(entry.dropdown, names, current)
+					else
+						syncDropdownOptions(entry.dropdown, names, names[1])
+					end
+				end
+			end
+		end
+
+		setElementOrder(playerListDropdown, dynamicOrderBase + 100)
+		setElementOrder(refreshPlayersButton, dynamicOrderBase + 101)
+		setElementVisible(playerListDropdown, weaponState.NoAttackEnabled)
+		setElementVisible(refreshPlayersButton, weaponState.NoAttackEnabled)
+	end
+
+	local function refreshAllPlayerLists()
+		local names = getPlayerNamesList()
+		syncDropdownOptions(playerListDropdown, names, names[1])
+		syncDynamicSlotControls()
+		return names
+	end
+
+	local function isPlayerIgnored(plr)
+		if not plr then return false end
+		if weaponState.NoAttackEnabled then
+			if weaponState.IgnoredPlayers[plr.Name] == true
+				or weaponState.IgnoredPlayers[tostring(plr.UserId)] == true then
+				return true
+			end
+		end
+		local count = math.clamp(tonumber(weaponState.TargetSlots) or 5, 1, 12)
+		for i = 1, count do
+			if weaponState.SlotDisabled[i] and weaponState.SlotTargets[i] == plr.Name then
+				return true
+			end
+		end
+		return false
 	end
 
 	local function getRootPart(char)
@@ -3935,6 +4102,8 @@ pcall(function()
 
 	local function isTargetAllowed(targetPlayer)
 		if not targetPlayer or targetPlayer == player then return false end
+		if isPlayerIgnored(targetPlayer) then return false end
+
 		local tChar = targetPlayer.Character
 		if not tChar then return false end
 		local tHum = getHumanoid(tChar)
@@ -4127,8 +4296,17 @@ pcall(function()
 		local myChar = player.Character
 		local myRoot = getRootPart(myChar)
 		if not myRoot then return nil, nil end
-		local bestPlayer, bestPart = nil, nil
-		local shortest = weaponState.MaxDistance
+
+		local limit = math.clamp(tonumber(weaponState.TargetSlots) or 5, 1, 12)
+		local prioritizedNames = {}
+		for i = 1, limit do
+			local name = weaponState.SlotTargets[i]
+			if name and not weaponState.SlotDisabled[i] then
+				prioritizedNames[name] = true
+			end
+		end
+
+		local candidates = {}
 		for _, other in ipairs(Players:GetPlayers()) do
 			if other ~= player and isTargetAllowed(other) then
 				local oChar = other.Character
@@ -4137,15 +4315,34 @@ pcall(function()
 				local oPart = getAimPart(oChar, weaponState.AimPart)
 				if oHum and oHum.Health > 0 and oRoot and oPart then
 					local dist = (oRoot.Position - myRoot.Position).Magnitude
-					if dist <= shortest then
-						shortest = dist
-						bestPlayer = other
-						bestPart = oPart
+					if dist <= weaponState.MaxDistance then
+						table.insert(candidates, {
+							plr = other,
+							part = oPart,
+							dist = dist,
+							prio = prioritizedNames[other.Name] == true,
+						})
 					end
 				end
 			end
 		end
-		return bestPlayer, bestPart
+
+		if #candidates == 0 then return nil, nil end
+		table.sort(candidates, function(a, b)
+			if a.prio ~= b.prio then return a.prio end
+			return a.dist < b.dist
+		end)
+
+		local poolCount = math.min(#candidates, limit)
+		local best = candidates[1]
+		for i = 2, poolCount do
+			if candidates[i].prio and not best.prio then
+				best = candidates[i]
+			elseif candidates[i].prio == best.prio and candidates[i].dist < best.dist then
+				best = candidates[i]
+			end
+		end
+		return best.plr, best.part
 	end
 
 	local function autoEquipWeaponIfNeeded()
@@ -4166,6 +4363,7 @@ pcall(function()
 		end
 	end
 
+	-- Toggles e Controles principais (ordem original preservada)
 	pcall(function()
 		WeaponTab:CreateToggle({
 			Title = "Auto Shoot",
@@ -4174,6 +4372,45 @@ pcall(function()
 				weaponState.Enabled = (Value == true)
 				lastShotTick = 0
 				applyMaxWeaponSpeed(weaponState.Enabled)
+				syncDynamicSlotControls()
+			end,
+		})
+	end)
+
+	pcall(function()
+		targetSlotsDropdown = WeaponTab:CreateDropdown({
+			Title = "Target Slots (1-12)",
+			Options = SLOT_OPTIONS,
+			Values = SLOT_OPTIONS,
+			List = SLOT_OPTIONS,
+			Items = SLOT_OPTIONS,
+			Default = "5",
+			Callback = function(Value)
+				local picked = tonumber(extractPickedValue(Value))
+				if picked then
+					weaponState.TargetSlots = math.clamp(picked, 1, 12)
+					syncDynamicSlotControls()
+				end
+			end,
+		})
+	end)
+
+	pcall(function()
+		WeaponTab:CreateToggle({
+			Title = "No Attack Shoot",
+			Default = false,
+			Callback = function(Value)
+				weaponState.NoAttackEnabled = (Value == true)
+				if weaponState.NoAttackEnabled then
+					refreshAllPlayerLists()
+					if selectedPlayerName then
+						weaponState.IgnoredPlayers[selectedPlayerName] = true
+					end
+				else
+					table.clear(weaponState.IgnoredPlayers)
+				end
+				setElementVisible(playerListDropdown, weaponState.NoAttackEnabled)
+				setElementVisible(refreshPlayersButton, weaponState.NoAttackEnabled)
 			end,
 		})
 	end)
@@ -4199,7 +4436,7 @@ pcall(function()
 			Items = AIM_PART_NAMES,
 			Default = "Head",
 			Callback = function(Value)
-				local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
+				local picked = extractPickedValue(Value)
 				if picked then weaponState.AimPart = tostring(picked) end
 			end,
 		})
@@ -4214,7 +4451,7 @@ pcall(function()
 			Items = { "None", "Hostile", "Trespassing", "PrisonersOnly" },
 			Default = "None",
 			Callback = function(Value)
-				local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
+				local picked = extractPickedValue(Value)
 				if picked then
 					weaponState.FilterMode = tostring(picked)
 				end
@@ -4252,6 +4489,49 @@ pcall(function()
 		})
 	end)
 
+	-- Dropdown da Player List fica no final de tudo (oculto até ativar No Attack Shoot)
+	pcall(function()
+		local initialNames = getPlayerNamesList()
+		playerListDropdown = WeaponTab:CreateDropdown({
+			Title = "Player List (No Attack)",
+			Options = initialNames,
+			Values = initialNames,
+			List = initialNames,
+			Items = initialNames,
+			Default = initialNames[1],
+			Callback = function(Value)
+				local picked = extractPickedValue(Value)
+				if picked then
+					selectedPlayerName = tostring(picked)
+					weaponState.IgnoredPlayers[selectedPlayerName] = true
+				end
+			end,
+		})
+		setElementVisible(playerListDropdown, false)
+	end)
+
+	pcall(function()
+		refreshPlayersButton = WeaponTab:CreateButton({
+			Title = "Refresh All Players",
+			Callback = function()
+				refreshAllPlayerLists()
+			end,
+		})
+		setElementVisible(refreshPlayersButton, false)
+	end)
+
+	-- Sincronização de entrada/saída de jogadores e troca de time
+	if _G.SwatPlayerAddedConn then pcall(function() _G.SwatPlayerAddedConn:Disconnect() end) end
+	if _G.SwatPlayerRemovingConn then pcall(function() _G.SwatPlayerRemovingConn:Disconnect() end) end
+	_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
+		task.defer(refreshAllPlayerLists)
+	end)
+	_G.SwatPlayerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
+		weaponState.IgnoredPlayers[plr.Name] = nil
+		weaponState.IgnoredPlayers[tostring(plr.UserId)] = nil
+		task.defer(refreshAllPlayerLists)
+	end)
+
 	if _G.SwatTeamConn then
 		pcall(function() _G.SwatTeamConn:Disconnect() end)
 	end
@@ -4287,7 +4567,6 @@ pcall(function()
 			local myHead = getAimPart(player.Character, weaponState.AimPart) or getRootPart(player.Character)
 			if targetPart and myHead then
 				lastShotTick = now
-				local env = (type(getgenv) == "function" and getgenv()) or _G
 				rawset(_G, "SwatCurrentWallbangTarget", targetPart)
 				rawset(_G, "SwatShootEvent", shootEvent)
 				rawset(env, "SwatCurrentWallbangTarget", targetPart)
@@ -4314,7 +4593,6 @@ pcall(function()
 		end)
 	end)
 end)
-
 
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
