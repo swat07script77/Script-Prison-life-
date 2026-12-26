@@ -534,7 +534,7 @@ pcall(function()
 	end
 end)
 
--- ================= AUTO GUN + BYPASS (OTIMIZADO) =================
+-- ================= AUTO GUN + BYPASS (FE INVISIBLE) =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -664,7 +664,6 @@ pcall(function()
 		return ok
 	end
 
-	-- ================= FE INVISIBLE (ESTAVEL PARA AUTO SHOOT) =================
 	local FEInvisible = (function()
 		local state = {
 			Enabled = false,
@@ -672,11 +671,9 @@ pcall(function()
 			DownOffset = nil,
 			AnimTrack = nil,
 			HeartbeatConn = nil,
-			CharConn = nil,
 			Highlight = nil,
 			Saved = {},
 			RenderKey = "FEInvisibleRenderStep",
-			AimKey = "FEInvisibleAimAnchor",
 		}
 
 		local function isAlive()
@@ -688,7 +685,6 @@ pcall(function()
 			if not state.Shifted then return end
 			local _, hum, root = getCharacterParts(player.Character)
 			if root and hum and hum.Health > 0 and state.DownOffset then
-				-- Preserva posição horizontal/aim atual do Auto Shoot antes de desfazer o shift
 				local current = root.CFrame
 				root.CFrame = CFrame.new(current.Position) * (state.DownOffset:Inverse().Rotation)
 			end
@@ -726,7 +722,7 @@ pcall(function()
 				state.AnimTrack = nil
 			end
 			if not keepSaved then
-				state.Saved = {}
+				table.clear(state.Saved)
 			end
 			state.Shifted = false
 			state.DownOffset = nil
@@ -818,7 +814,6 @@ pcall(function()
 				return state.Enabled
 			end,
 			Get = function() return state.Enabled end,
-			IsShifted = function() return state.Shifted end,
 		}
 	end)()
 
@@ -840,7 +835,6 @@ pcall(function()
 		pcall(function() FEInvisible.Set(false) end)
 	end
 
-	-- UI Toggles
 	pcall(function()
 		MainTab:CreateToggle({
 			Title = "Bypass Invisible",
@@ -867,7 +861,6 @@ pcall(function()
 		end)
 	end
 
-	-- Loop de reposição de armas
 	if _G.SwatAutoGunConn then
 		pcall(function() _G.SwatAutoGunConn:Disconnect() end)
 	end
@@ -889,7 +882,6 @@ pcall(function()
 		end
 	end)
 end)
-
 pcall(function()
 	local Players = game:GetService("Players")
 	local player = Players.LocalPlayer
@@ -3792,6 +3784,8 @@ pcall(function()
 		end
 	end)
 end)
+
+
 -- ================= AUTO SHOOT =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -3846,38 +3840,22 @@ pcall(function()
 
 	local function getAimPart(char, partName)
 		if not char then return nil end
-
-		if partName == "Head" then
-			local h = char:FindFirstChild("Head")
-			if h and h:IsA("BasePart") then return h end
-		elseif partName == "Torso" then
-			local t = char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
-			if t and t:IsA("BasePart") then return t end
-		elseif partName == "UpperTorso" then
-			local t = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-			if t and t:IsA("BasePart") then return t end
-		elseif partName == "LowerTorso" then
-			local t = char:FindFirstChild("LowerTorso") or char:FindFirstChild("Torso")
-			if t and t:IsA("BasePart") then return t end
-		elseif partName == "LeftArm" then
-			local p = char:FindFirstChild("Left Arm") or char:FindFirstChild("LeftUpperArm")
+		local map = {
+			Head = { "Head" },
+			Torso = { "Torso", "UpperTorso" },
+			UpperTorso = { "UpperTorso", "Torso" },
+			LowerTorso = { "LowerTorso", "Torso" },
+			LeftArm = { "Left Arm", "LeftUpperArm" },
+			RightArm = { "Right Arm", "RightUpperArm" },
+			LeftLeg = { "Left Leg", "LeftUpperLeg" },
+			RightLeg = { "Right Leg", "RightUpperLeg" },
+			HumanoidRootPart = { "HumanoidRootPart" },
+		}
+		local candidates = map[partName] or { "Head" }
+		for _, n in ipairs(candidates) do
+			local p = char:FindFirstChild(n)
 			if p and p:IsA("BasePart") then return p end
-		elseif partName == "RightArm" then
-			local p = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightUpperArm")
-			if p and p:IsA("BasePart") then return p end
-		elseif partName == "LeftLeg" then
-			local p = char:FindFirstChild("Left Leg") or char:FindFirstChild("LeftUpperLeg")
-			if p and p:IsA("BasePart") then return p end
-		elseif partName == "RightLeg" then
-			local p = char:FindFirstChild("Right Leg") or char:FindFirstChild("RightUpperLeg")
-			if p and p:IsA("BasePart") then return p end
-		elseif partName == "HumanoidRootPart" then
-			local r = char:FindFirstChild("HumanoidRootPart")
-			if r and r:IsA("BasePart") then return r end
 		end
-
-		local h = char:FindFirstChild("Head")
-		if h and h:IsA("BasePart") then return h end
 		return getRootPart(char)
 	end
 
@@ -3890,15 +3868,48 @@ pcall(function()
 		if not plr then return false end
 		if plr.Team then
 			local tName = string.lower(tostring(plr.Team.Name))
-			if string.find(tName, "guard", 1, true) or string.find(tName, "police", 1, true)
-				or string.find(tName, "cop", 1, true) or string.find(tName, "swat", 1, true)
-				or string.find(tName, "correction", 1, true) or string.find(tName, "officer", 1, true) then
-				return true
+			for _, kw in ipairs({ "guard", "police", "cop", "swat", "correction", "officer" }) do
+				if string.find(tName, kw, 1, true) then return true end
 			end
 		end
 		if plr.TeamColor then
 			local tc = string.lower(tostring(plr.TeamColor.Name))
 			if string.find(tc, "blue", 1, true) or string.find(tc, "cyan", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isCriminal(plr)
+		if not plr then return false end
+		if plr.Team then
+			local tName = string.lower(tostring(plr.Team.Name))
+			if string.find(tName, "criminal", 1, true) or string.find(tName, "criminoso", 1, true) then
+				return true
+			end
+		end
+		if plr.TeamColor then
+			local tc = string.lower(tostring(plr.TeamColor.Name))
+			if string.find(tc, "red", 1, true) or string.find(tc, "crimson", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isPrisoner(plr)
+		if not plr then return false end
+		if isCriminal(plr) then return false end
+		if plr.Team then
+			local tName = string.lower(tostring(plr.Team.Name))
+			for _, kw in ipairs({ "prisoner", "inmate", "convict" }) do
+				if string.find(tName, kw, 1, true) then return true end
+			end
+		end
+		if plr.TeamColor then
+			local tc = string.lower(tostring(plr.TeamColor.Name))
+			if string.find(tc, "orange", 1, true) or string.find(tc, "bright orange", 1, true) then
 				return true
 			end
 		end
@@ -3919,8 +3930,7 @@ pcall(function()
 	local function getAttrSafe(char, attr)
 		if not char then return false end
 		local ok, val = pcall(function() return char:GetAttribute(attr) end)
-		if ok and val == true then return true end
-		return false
+		return ok and val == true
 	end
 
 	local function isTargetAllowed(targetPlayer)
@@ -3930,29 +3940,45 @@ pcall(function()
 		local tHum = getHumanoid(tChar)
 		if not tHum or tHum.Health <= 0 then return false end
 
-		if weaponState.OnlyPolice then
-			if not isPolice(player) then return false end
-			if isPolice(targetPlayer) then return false end
-			if isSameTeam(targetPlayer) then return false end
+		if isSameTeam(targetPlayer) then return false end
+
+		-- Fora da polícia (Prisioneiro/Criminoso), filtros não se aplicam
+		if not isPolice(player) then
 			return true
+		end
+
+		if weaponState.FilterMode == "None" then
+			if weaponState.OnlyPolice then
+				return not isPolice(targetPlayer)
+			end
+			return true
+		end
+
+		-- Policial sempre pode matar Criminoso sem exigir atributo
+		if isCriminal(targetPlayer) then
+			return true
+		end
+
+		if not isPrisoner(targetPlayer) then
+			return false
 		end
 
 		if weaponState.FilterMode == "Hostile" then
 			return getAttrSafe(tChar, "Hostile")
 		elseif weaponState.FilterMode == "Trespassing" then
 			return getAttrSafe(tChar, "Trespassing")
+		elseif weaponState.FilterMode == "PrisonersOnly" then
+			return true
 		end
 
-		return not isSameTeam(targetPlayer)
+		return false
 	end
 
 	local function findShootEvent()
 		local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
 		if gunRemotes then
 			local direct = gunRemotes:FindFirstChild("ShootEvent")
-			if direct and direct:IsA("RemoteEvent") then
-				return direct
-			end
+			if direct and direct:IsA("RemoteEvent") then return direct end
 		end
 		for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
 			if desc:IsA("RemoteEvent") and string.lower(desc.Name) == "shootevent" then
@@ -3979,22 +4005,14 @@ pcall(function()
 		return nil
 	end
 
-	local ammoKeys = {
-		"Ammo", "ammo", "CurrentAmmo", "currentAmmo", "Mag", "mag",
-		"Magazine", "magazine", "Clip", "clip", "Bullets", "bullets"
-	}
-
-	local maxAmmoKeys = {
-		"MaxAmmo", "maxAmmo", "MagSize", "magSize", "MagazineSize", "ClipSize", "Capacity"
-	}
+	local ammoKeys = { "Ammo", "ammo", "CurrentAmmo", "currentAmmo", "Mag", "mag", "Magazine", "magazine", "Clip", "clip", "Bullets", "bullets" }
+	local maxAmmoKeys = { "MaxAmmo", "maxAmmo", "MagSize", "magSize", "MagazineSize", "ClipSize", "Capacity" }
 
 	local function getEquippedTool()
 		local char = player.Character
 		if not char then return nil end
 		for _, child in ipairs(char:GetChildren()) do
-			if child:IsA("Tool") then
-				return child
-			end
+			if child:IsA("Tool") then return child end
 		end
 		return nil
 	end
@@ -4020,59 +4038,27 @@ pcall(function()
 		if not tool then return false end
 		for _, key in ipairs(ammoKeys) do
 			local obj = tool:FindFirstChild(key)
-			if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) and obj.Value <= 0 then
-				return true
-			end
+			if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) and obj.Value <= 0 then return true end
 			local attr = tool:GetAttribute(key)
-			if type(attr) == "number" and attr <= 0 then
-				return true
-			end
-		end
-		for _, desc in ipairs(tool:GetDescendants()) do
-			if desc:IsA("NumberValue") or desc:IsA("IntValue") then
-				for _, key in ipairs(ammoKeys) do
-					if string.lower(desc.Name) == string.lower(key) and desc.Value <= 0 then
-						return true
-					end
-				end
-			end
+			if type(attr) == "number" and attr <= 0 then return true end
 		end
 		return false
 	end
 
 	local function refillAmmoObjects(tool)
 		if not tool then return end
-		local maxVal = nil
+		local maxVal
 		for _, mKey in ipairs(maxAmmoKeys) do
 			local mObj = tool:FindFirstChild(mKey)
-			if mObj and (mObj:IsA("NumberValue") or mObj:IsA("IntValue")) then
-				maxVal = mObj.Value
-				break
-			end
+			if mObj and (mObj:IsA("NumberValue") or mObj:IsA("IntValue")) then maxVal = mObj.Value; break end
 			local mAttr = tool:GetAttribute(mKey)
-			if type(mAttr) == "number" then
-				maxVal = mAttr
-				break
-			end
+			if type(mAttr) == "number" then maxVal = mAttr; break end
 		end
 		local targetFill = (type(maxVal) == "number" and maxVal > 0) and maxVal or 30
 		for _, key in ipairs(ammoKeys) do
 			local obj = tool:FindFirstChild(key)
-			if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) then
-				obj.Value = targetFill
-			end
-			if type(tool:GetAttribute(key)) == "number" then
-				tool:SetAttribute(key, targetFill)
-			end
-		end
-		for _, desc in ipairs(tool:GetDescendants()) do
-			if desc:IsA("NumberValue") or desc:IsA("IntValue") then
-				for _, key in ipairs(ammoKeys) do
-					if string.lower(desc.Name) == string.lower(key) then
-						desc.Value = targetFill
-					end
-				end
-			end
+			if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) then obj.Value = targetFill end
+			if type(tool:GetAttribute(key)) == "number" then tool:SetAttribute(key, targetFill) end
 		end
 	end
 
@@ -4091,14 +4077,7 @@ pcall(function()
 					pcall(function() reloadRemote:InvokeServer() end)
 				end
 			end
-			if tool then
-				for _, desc in ipairs(tool:GetDescendants()) do
-					if desc:IsA("RemoteEvent") and string.find(string.lower(desc.Name), "reload") then
-						pcall(function() desc:FireServer() end)
-					end
-				end
-				refillAmmoObjects(tool)
-			end
+			if tool then refillAmmoObjects(tool) end
 		end)
 	end
 
@@ -4121,9 +4100,7 @@ pcall(function()
 							local valObj = item:FindFirstChild(key)
 							if valObj and (valObj:IsA("NumberValue") or valObj:IsA("IntValue")) then
 								if enableZeroSpeed then
-									if savedGunProps[valObj] == nil then
-										savedGunProps[valObj] = valObj.Value
-									end
+									if savedGunProps[valObj] == nil then savedGunProps[valObj] = valObj.Value end
 									valObj.Value = 0
 								elseif savedGunProps[valObj] ~= nil then
 									valObj.Value = savedGunProps[valObj]
@@ -4133,9 +4110,7 @@ pcall(function()
 							if type(attrVal) == "number" then
 								local attrKey = tostring(item:GetDebugId()) .. "_" .. key
 								if enableZeroSpeed then
-									if savedGunProps[attrKey] == nil then
-										savedGunProps[attrKey] = attrVal
-									end
+									if savedGunProps[attrKey] == nil then savedGunProps[attrKey] = attrVal end
 									item:SetAttribute(key, 0)
 								elseif savedGunProps[attrKey] ~= nil then
 									item:SetAttribute(key, savedGunProps[attrKey])
@@ -4148,53 +4123,16 @@ pcall(function()
 		end)
 	end
 
-	local function reactivateOnNewWeapon(tool)
-		if not tool or not tool:IsA("Tool") then return end
-		pcall(function()
-			if weaponState.Enabled then
-				lastShotTick = 0
-				applyMaxWeaponSpeed(true)
-			end
-		end)
-	end
-
-	local function bindWeaponWatchers(char)
-		pcall(function()
-			if _G.SwatWeaponCharChildAdded then
-				_G.SwatWeaponCharChildAdded:Disconnect()
-			end
-			if _G.SwatWeaponBackpackChildAdded then
-				_G.SwatWeaponBackpackChildAdded:Disconnect()
-			end
-			if char then
-				_G.SwatWeaponCharChildAdded = char.ChildAdded:Connect(function(child)
-					if child:IsA("Tool") then
-						reactivateOnNewWeapon(child)
-					end
-				end)
-			end
-			local backpack = player:FindFirstChildOfClass("Backpack")
-			if backpack then
-				_G.SwatWeaponBackpackChildAdded = backpack.ChildAdded:Connect(function(child)
-					if child:IsA("Tool") then
-						reactivateOnNewWeapon(child)
-					end
-				end)
-			end
-		end)
-	end
-
 	local function getClosestTarget()
 		local myChar = player.Character
 		local myRoot = getRootPart(myChar)
 		if not myRoot then return nil, nil end
-		local bestPlayer = nil
-		local bestPart = nil
+		local bestPlayer, bestPart = nil, nil
 		local shortest = weaponState.MaxDistance
 		for _, other in ipairs(Players:GetPlayers()) do
 			if other ~= player and isTargetAllowed(other) then
 				local oChar = other.Character
-				local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
+				local oHum = oChar and getHumanoid(oChar)
 				local oRoot = getRootPart(oChar)
 				local oPart = getAimPart(oChar, weaponState.AimPart)
 				if oHum and oHum.Health > 0 and oRoot and oPart then
@@ -4212,21 +4150,16 @@ pcall(function()
 
 	local function autoEquipWeaponIfNeeded()
 		if not autoEquipEnabled then return end
-		local equipped = getEquippedTool()
-		if equipped then return end
+		if getEquippedTool() then return end
 		local allTools = getAllTools()
 		if #allTools == 0 then return end
-
 		local now = os.clock()
 		if (now - lastEquipTick) < equipCooldown then return end
 		lastEquipTick = now
-
-		local char = player.Character
-		local hum = getHumanoid(char)
+		local hum = getHumanoid(player.Character)
 		if not hum or hum.Health <= 0 then return end
-
 		for _, tool in ipairs(allTools) do
-			if tool.Parent ~= char then
+			if tool.Parent ~= player.Character then
 				pcall(function() hum:EquipTool(tool) end)
 				return
 			end
@@ -4267,9 +4200,7 @@ pcall(function()
 			Default = "Head",
 			Callback = function(Value)
 				local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
-				if picked then
-					weaponState.AimPart = tostring(picked)
-				end
+				if picked then weaponState.AimPart = tostring(picked) end
 			end,
 		})
 	end)
@@ -4277,10 +4208,10 @@ pcall(function()
 	pcall(function()
 		WeaponTab:CreateDropdown({
 			Title = "Filter Mode",
-			Options = { "None", "Hostile", "Trespassing" },
-			Values = { "None", "Hostile", "Trespassing" },
-			List = { "None", "Hostile", "Trespassing" },
-			Items = { "None", "Hostile", "Trespassing" },
+			Options = { "None", "Hostile", "Trespassing", "PrisonersOnly" },
+			Values = { "None", "Hostile", "Trespassing", "PrisonersOnly" },
+			List = { "None", "Hostile", "Trespassing", "PrisonersOnly" },
+			Items = { "None", "Hostile", "Trespassing", "PrisonersOnly" },
 			Default = "None",
 			Callback = function(Value)
 				local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
@@ -4321,9 +4252,15 @@ pcall(function()
 		})
 	end)
 
-	if player.Character then
-		bindWeaponWatchers(player.Character)
+	if _G.SwatTeamConn then
+		pcall(function() _G.SwatTeamConn:Disconnect() end)
 	end
+	_G.SwatTeamConn = player:GetPropertyChangedSignal("Team"):Connect(function()
+		lastShotTick = 0
+		if weaponState.Enabled then
+			applyMaxWeaponSpeed(true)
+		end
+	end)
 
 	if _G.SwatWeaponShootConn then
 		pcall(function() _G.SwatWeaponShootConn:Disconnect() end)
@@ -4331,8 +4268,11 @@ pcall(function()
 
 	_G.SwatWeaponShootConn = RunService.Heartbeat:Connect(function()
 		if not weaponState.Enabled then return end
+		if _G.SwatCanAutoShoot and not _G.SwatCanAutoShoot() then return end
+
 		local now = os.clock()
 		if (now - lastShotTick) < 0.02 then return end
+
 		pcall(function()
 			applyMaxWeaponSpeed(true)
 			autoEquipWeaponIfNeeded()
@@ -4344,24 +4284,17 @@ pcall(function()
 			local shootEvent = findShootEvent()
 			if not shootEvent then return end
 			local _, targetPart = getClosestTarget()
-			local myChar = player.Character
-			local myHead = getAimPart(myChar, weaponState.AimPart) or getRootPart(myChar)
+			local myHead = getAimPart(player.Character, weaponState.AimPart) or getRootPart(player.Character)
 			if targetPart and myHead then
 				lastShotTick = now
+				local env = (type(getgenv) == "function" and getgenv()) or _G
 				rawset(_G, "SwatCurrentWallbangTarget", targetPart)
 				rawset(_G, "SwatShootEvent", shootEvent)
-				local env = (type(getgenv) == "function" and getgenv()) or _G
 				rawset(env, "SwatCurrentWallbangTarget", targetPart)
 				rawset(env, "SwatShootEvent", shootEvent)
 
-				local originPos = myHead.Position
-				local targetPos = targetPart.Position
 				shootEvent:FireServer({
-					{
-						originPos,
-						targetPos,
-						targetPart
-					}
+					{ myHead.Position, targetPart.Position, targetPart }
 				})
 			end
 		end)
@@ -4370,11 +4303,8 @@ pcall(function()
 	if _G.SwatWeaponCharConn then
 		pcall(function() _G.SwatWeaponCharConn:Disconnect() end)
 	end
-
-	_G.SwatWeaponCharConn = player.CharacterAdded:Connect(function(newChar)
-		bindWeaponWatchers(newChar)
-		task.spawn(function()
-			task.wait(0.5)
+	_G.SwatWeaponCharConn = player.CharacterAdded:Connect(function()
+		task.delay(0.4, function()
 			if weaponState.Enabled then
 				lastShotTick = 0
 				applyMaxWeaponSpeed(true)
@@ -4384,6 +4314,8 @@ pcall(function()
 		end)
 	end)
 end)
+
+
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
 	local _csStorage = (cloneref and cloneref(game:GetService("ReplicatedStorage"))) or game:GetService("ReplicatedStorage")
