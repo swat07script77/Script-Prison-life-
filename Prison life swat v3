@@ -534,6 +534,7 @@ pcall(function()
 	end
 end)
 
+-- ================= AUTO GUN + BYPASS =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -550,43 +551,17 @@ pcall(function()
 		FAL = false,
 	}
 
-	-- Posições um pouco mais para baixo (-1.5 no Y)
 	local GUN_CONFIG = {
-		MP5 = {
-			Names = { "mp5" },
-			Pos = Vector3.new(813.9, 99.4, 2229.1),
-		},
-		Dozer = {
-			Names = { "remington", "shotgun", "dozer", "m870" },
-			Pos = Vector3.new(820.8, 99.2, 2229.4),
-		},
-		AK47 = {
-			Names = { "ak-47", "ak47", "ak" },
-			Pos = Vector3.new(-931.3, 92.9, 2039.6),
-		},
-		M4A1 = {
-			Names = { "m4a1", "m4" },
-			Pos = Vector3.new(847.8, 99.5, 2229.2),
-		},
-		M700 = {
-			Names = { "m700", "sniper" },
-			Pos = Vector3.new(835.3, 99.4, 2228.8),
-		},
-		FAL = {
-			Names = { "fal" },
-			Pos = Vector3.new(-900.7, 92.6, 2046.1),
-		},
+		MP5 = { Names = { "mp5" }, Pos = Vector3.new(813.9, 99.4, 2229.1) },
+		Dozer = { Names = { "remington", "shotgun", "dozer", "m870" }, Pos = Vector3.new(820.8, 99.2, 2229.4) },
+		AK47 = { Names = { "ak-47", "ak47", "ak" }, Pos = Vector3.new(-931.3, 92.9, 2039.6) },
+		M4A1 = { Names = { "m4a1", "m4" }, Pos = Vector3.new(847.8, 99.5, 2229.2) },
+		M700 = { Names = { "m700", "sniper" }, Pos = Vector3.new(835.3, 99.4, 2228.8) },
+		FAL = { Names = { "fal" }, Pos = Vector3.new(-900.7, 92.6, 2046.1) },
 	}
 
 	local lastAutoCheckClock = 0
 	local isGrabbingGun = false
-
-	-- ================= INVISIBLE BYPASS (OTIMIZADO) =================
-	local manualBypassEnabled = false
-	local bypassEnabled = false
-	local bypassParts = {}
-	local bypassHumanoid = nil
-	local bypassThread = nil
 
 	local function getRootPart(char)
 		if not char then return nil end
@@ -600,103 +575,6 @@ pcall(function()
 		return char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
 	end
 
-	local function applyVisualTransparency(active)
-		local char = player.Character
-		if not char then return end
-		if active then
-			bypassParts = {}
-			for _, v in ipairs(char:GetChildren()) do
-				if v:IsA("BasePart") and v.Name ~= "HumanoidRootPart" then
-					table.insert(bypassParts, v)
-				end
-			end
-		end
-		for _, v in ipairs(bypassParts) do
-			if v and v.Parent then
-				pcall(function()
-					v.LocalTransparencyModifier = active and 0.5 or 0
-					v.Transparency = active and 0.5 or 0
-				end)
-			end
-		end
-	end
-
-	local function stopBypassThread()
-		bypassEnabled = false
-		if bypassThread then
-			task.cancel(bypassThread)
-			bypassThread = nil
-		end
-	end
-
-	local function setBypass(state, isManualToggle)
-		local active = (state == true)
-		if isManualToggle then
-			manualBypassEnabled = active
-		end
-
-		stopBypassThread()
-		bypassEnabled = active
-
-		local char = player.Character
-		local hum = getHumanoid(char)
-		bypassHumanoid = hum
-
-		if not active then
-			applyVisualTransparency(false)
-			if hum then
-				pcall(function() hum.CameraOffset = Vector3.zero end)
-			end
-			return
-		end
-
-		applyVisualTransparency(true)
-
-		bypassThread = task.spawn(function()
-			while bypassEnabled do
-				local c = player.Character
-				local h = getHumanoid(c)
-				local root = c and c:FindFirstChild("HumanoidRootPart")
-				if c and h and root and h.Health > 0 and not isGrabbingGun then
-					pcall(function()
-						local oldCF = root.CFrame
-						local oldOffset = h.CameraOffset
-						local hideCF = oldCF * CFrame.new(0, -6, 0)
-
-						root.CFrame = hideCF
-						h.CameraOffset = hideCF:ToObjectSpace(CFrame.new(oldCF.Position)).Position
-
-						task.wait(0.06)
-
-						if root and root.Parent and not isGrabbingGun then
-							root.CFrame = oldCF
-						end
-						if h and h.Parent then
-							h.CameraOffset = oldOffset
-						end
-					end)
-				else
-					task.wait(0.18)
-				end
-				task.wait(0.05)
-			end
-		end)
-	end
-
-	_G.SwatSetBypass = function(state, isManualToggle)
-		setBypass(state, isManualToggle)
-	end
-
-	_G.SwatGetManualBypass = function()
-		return manualBypassEnabled
-	end
-
-	if _G.SwatBypassHeartConn then
-		pcall(function() _G.SwatBypassHeartConn:Disconnect() end)
-		_G.SwatBypassHeartConn = nil
-	end
-
-	-- ================= FUNÇÕES DE ARMA =================
 	local function matchesGunName(tool, cfg)
 		if not tool or not tool:IsA("Tool") then return false end
 		local tName = string.lower(tool.Name)
@@ -711,25 +589,18 @@ pcall(function()
 	local function hasGun(gunKey)
 		local cfg = GUN_CONFIG[gunKey]
 		if not cfg then return false end
-
 		local char = player.Character
 		if char then
 			for _, item in ipairs(char:GetChildren()) do
-				if matchesGunName(item, cfg) then
-					return true
-				end
+				if matchesGunName(item, cfg) then return true end
 			end
 		end
-
 		local backpack = player:FindFirstChildOfClass("Backpack")
 		if backpack then
 			for _, item in ipairs(backpack:GetChildren()) do
-				if matchesGunName(item, cfg) then
-					return true
-				end
+				if matchesGunName(item, cfg) then return true end
 			end
 		end
-
 		return false
 	end
 
@@ -751,7 +622,6 @@ pcall(function()
 		local ok = false
 		pcall(function()
 			local savedCF = root.CFrame
-
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
 			root.CFrame = CFrame.new(cfg.Pos + Vector3.new(0, 1.5, 0))
@@ -780,13 +650,14 @@ pcall(function()
 		return ok
 	end
 
-	-- ================= TOGGLES NA MAINTAB =================
 	pcall(function()
 		MainTab:CreateToggle({
 			Title = "Bypass Invisible",
 			Default = false,
 			Callback = function(Value)
-				setBypass(Value, true)
+				if _G.SwatSetBypass then
+					_G.SwatSetBypass(Value, true)
+				end
 			end,
 		})
 	end)
@@ -881,8 +752,376 @@ pcall(function()
 	end)
 end)
 
+-- ================= FE INVISIBLE =================
+pcall(function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local TweenService = game:GetService("TweenService")
 
+	local LocalPlayer = Players.LocalPlayer
 
+	if _G.SwatBypassHeartConn then
+		pcall(function() _G.SwatBypassHeartConn:Disconnect() end)
+		_G.SwatBypassHeartConn = nil
+	end
+
+	local function mk(className, props, parent)
+		local inst = Instance.new(className)
+		if props then
+			for k, v in pairs(props) do
+				pcall(function() inst[k] = v end)
+			end
+		end
+		if parent then inst.Parent = parent end
+		return inst
+	end
+
+	local function getCharacter()
+		local char = LocalPlayer.Character
+		if not char then return nil, nil, nil end
+		local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
+		local root = char:FindFirstChild("HumanoidRootPart")
+			or char:FindFirstChild("Torso")
+			or char:FindFirstChild("UpperTorso")
+		return char, hum, root
+	end
+
+	local FEInvisible = (function()
+		local state = { Enabled = false, Shifted = false, DownOffset = nil, AnimTrack = nil, HeartbeatConn = nil, Highlight = nil, Saved = {}, RenderKey = "FEInvisibleRenderStep" }
+
+		local function isAlive()
+			local _, hum = getCharacter()
+			return hum ~= nil and hum.Health > 0
+		end
+
+		local function tweenProp(inst, goal)
+			TweenService:Create(inst, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal):Play()
+		end
+
+		local function restoreRigUp()
+			if not state.Shifted then return end
+			local _, _, root = getCharacter()
+			if root and state.DownOffset then root.CFrame = root.CFrame * state.DownOffset:Inverse() end
+			state.Shifted = false
+			state.DownOffset = nil
+			if state.AnimTrack then state.AnimTrack:AdjustWeight(0.001) end
+		end
+
+		local function shiftRigDown()
+			if not state.Enabled or state.Shifted or not isAlive() then return end
+			local _, hum, root = getCharacter()
+			if not hum or not root or hum.SeatPart then return end
+			local isR15 = hum.RigType == Enum.HumanoidRigType.R15
+			local dy = hum.HipHeight + root.Size.Y * 0.5 - 1
+			local pitch = math.rad(isR15 and 180 or 90)
+			local downOffset = CFrame.new(0, -dy, 0) * CFrame.Angles(pitch, 0, 0)
+			state.DownOffset = downOffset
+			state.Shifted = true
+			root.CFrame = root.CFrame * downOffset
+			if state.AnimTrack then state.AnimTrack:AdjustWeight(100) end
+		end
+
+		local function cleanup()
+			restoreRigUp()
+			if state.HeartbeatConn then state.HeartbeatConn:Disconnect(); state.HeartbeatConn = nil end
+			pcall(function() RunService:UnbindFromRenderStep(state.RenderKey) end)
+			if state.AnimTrack then
+				pcall(function() state.AnimTrack:Stop(0); state.AnimTrack:Destroy() end)
+				state.AnimTrack = nil
+			end
+			state.Saved = {}
+			state.Shifted = false
+			state.DownOffset = nil
+			if state.Highlight then
+				local h = state.Highlight
+				state.Highlight = nil
+				tweenProp(h, { OutlineTransparency = 1 })
+				task.delay(0.35, function() pcall(function() h:Destroy() end) end)
+			end
+		end
+
+		local function enable()
+			if state.Enabled then return end
+			local char, hum = getCharacter()
+			if not char or not hum then
+				task.spawn(function()
+					local t0 = os.clock()
+					while state.Enabled == false and (os.clock() - t0) < 5 do
+						task.wait(0.1)
+						local c, h = getCharacter()
+						if c and h and h.Health > 0 then
+							enable()
+							return
+						end
+					end
+				end)
+				return
+			end
+			if hum.Health <= 0 then return end
+
+			state.Enabled = true
+			state.Shifted = false
+			state.DownOffset = nil
+
+			for _, d in ipairs(char:GetDescendants()) do
+				if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
+					state.Saved[d] = state.Saved[d] or d.Transparency
+					tweenProp(d, { Transparency = 0.99 })
+				end
+			end
+
+			if not state.Highlight then
+				local h = mk("Highlight", {
+					Name = "FEInvisibleGhostOutline",
+					FillTransparency = 1,
+					OutlineColor = Color3.new(1, 1, 1),
+					OutlineTransparency = 1,
+					DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+					Adornee = char
+				}, char)
+				tweenProp(h, { OutlineTransparency = 0.1 })
+				state.Highlight = h
+			end
+
+			local isR15 = hum.RigType == Enum.HumanoidRigType.R15
+			local anim = mk("Animation", { AnimationId = "rbxassetid://" .. (isR15 and "18665825805" or "215384594") })
+			local animator = hum:FindFirstChildOfClass("Animator") or mk("Animator", nil, hum)
+			state.AnimTrack = animator:LoadAnimation(anim)
+			state.AnimTrack.Priority = Enum.AnimationPriority.Action4
+			state.AnimTrack:Play(0, 0.001, 0)
+			anim:Destroy()
+
+			task.delay(0, function()
+				if state.AnimTrack then
+					state.AnimTrack.TimePosition = isR15 and 1.95 or 0.4
+				end
+			end)
+
+			pcall(function() RunService:UnbindFromRenderStep(state.RenderKey) end)
+			RunService:BindToRenderStep(state.RenderKey, Enum.RenderPriority.Camera.Value - 1, restoreRigUp)
+			state.HeartbeatConn = RunService.Heartbeat:Connect(shiftRigDown)
+		end
+
+		local function disable()
+			if not state.Enabled then return end
+			state.Enabled = false
+			for inst, val in pairs(state.Saved) do
+				if inst and inst.Parent then tweenProp(inst, { Transparency = val }) end
+			end
+			cleanup()
+		end
+
+		LocalPlayer.CharacterAdded:Connect(function()
+			if not state.Enabled then return end
+			state.Enabled = false
+			cleanup()
+			task.wait(0.3)
+			enable()
+		end)
+
+		return {
+			Set = function(v) if v then enable() else disable() end; return state.Enabled end,
+			Get = function() return state.Enabled end,
+		}
+	end)()
+
+	_G.SwatSetBypass = function(state, isManualToggle)
+		FEInvisible.Set(state == true)
+	end
+
+	_G.SwatGetManualBypass = function()
+		return FEInvisible.Get()
+	end
+
+	getgenv()._SWAT_FEINVISIBLE_CLEANUP = function()
+		pcall(function() FEInvisible.Set(false) end)
+	end
+end)
+-- ================= FE INVISIBLE =================
+pcall(function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local TweenService = game:GetService("TweenService")
+
+	local LocalPlayer = Players.LocalPlayer
+
+	if _G.SwatBypassHeartConn then
+		pcall(function() _G.SwatBypassHeartConn:Disconnect() end)
+		_G.SwatBypassHeartConn = nil
+	end
+
+	local function mk(className, props, parent)
+		local inst = Instance.new(className)
+		if props then
+			for k, v in pairs(props) do
+				pcall(function() inst[k] = v end)
+			end
+		end
+		if parent then inst.Parent = parent end
+		return inst
+	end
+
+	local function getCharacter()
+		local char = LocalPlayer.Character
+		if not char then return nil, nil, nil end
+		local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
+		local root = char:FindFirstChild("HumanoidRootPart")
+			or char:FindFirstChild("Torso")
+			or char:FindFirstChild("UpperTorso")
+		return char, hum, root
+	end
+
+	local FEInvisible = (function()
+		local state = { Enabled = false, Shifted = false, DownOffset = nil, AnimTrack = nil, HeartbeatConn = nil, Highlight = nil, Saved = {}, RenderKey = "FEInvisibleRenderStep" }
+
+		local function isAlive()
+			local _, hum = getCharacter()
+			return hum ~= nil and hum.Health > 0
+		end
+
+		local function tweenProp(inst, goal)
+			TweenService:Create(inst, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal):Play()
+		end
+
+		local function restoreRigUp()
+			if not state.Shifted then return end
+			local _, _, root = getCharacter()
+			if root and state.DownOffset then root.CFrame = root.CFrame * state.DownOffset:Inverse() end
+			state.Shifted = false
+			state.DownOffset = nil
+			if state.AnimTrack then state.AnimTrack:AdjustWeight(0.001) end
+		end
+
+		local function shiftRigDown()
+			if not state.Enabled or state.Shifted or not isAlive() then return end
+			local _, hum, root = getCharacter()
+			if not hum or not root or hum.SeatPart then return end
+			local isR15 = hum.RigType == Enum.HumanoidRigType.R15
+			local dy = hum.HipHeight + root.Size.Y * 0.5 - 1
+			local pitch = math.rad(isR15 and 180 or 90)
+			local downOffset = CFrame.new(0, -dy, 0) * CFrame.Angles(pitch, 0, 0)
+			state.DownOffset = downOffset
+			state.Shifted = true
+			root.CFrame = root.CFrame * downOffset
+			if state.AnimTrack then state.AnimTrack:AdjustWeight(100) end
+		end
+
+		local function cleanup()
+			restoreRigUp()
+			if state.HeartbeatConn then state.HeartbeatConn:Disconnect(); state.HeartbeatConn = nil end
+			pcall(function() RunService:UnbindFromRenderStep(state.RenderKey) end)
+			if state.AnimTrack then
+				pcall(function() state.AnimTrack:Stop(0); state.AnimTrack:Destroy() end)
+				state.AnimTrack = nil
+			end
+			state.Saved = {}
+			state.Shifted = false
+			state.DownOffset = nil
+			if state.Highlight then
+				local h = state.Highlight
+				state.Highlight = nil
+				tweenProp(h, { OutlineTransparency = 1 })
+				task.delay(0.35, function() pcall(function() h:Destroy() end) end)
+			end
+		end
+
+		local function enable()
+			if state.Enabled then return end
+			local char, hum = getCharacter()
+			if not char or not hum then
+				task.spawn(function()
+					local t0 = os.clock()
+					while state.Enabled == false and (os.clock() - t0) < 5 do
+						task.wait(0.1)
+						local c, h = getCharacter()
+						if c and h and h.Health > 0 then
+							enable()
+							return
+						end
+					end
+				end)
+				return
+			end
+			if hum.Health <= 0 then return end
+
+			state.Enabled = true
+			state.Shifted = false
+			state.DownOffset = nil
+
+			for _, d in ipairs(char:GetDescendants()) do
+				if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
+					state.Saved[d] = state.Saved[d] or d.Transparency
+					tweenProp(d, { Transparency = 0.99 })
+				end
+			end
+
+			if not state.Highlight then
+				local h = mk("Highlight", {
+					Name = "FEInvisibleGhostOutline",
+					FillTransparency = 1,
+					OutlineColor = Color3.new(1, 1, 1),
+					OutlineTransparency = 1,
+					DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+					Adornee = char
+				}, char)
+				tweenProp(h, { OutlineTransparency = 0.1 })
+				state.Highlight = h
+			end
+
+			local isR15 = hum.RigType == Enum.HumanoidRigType.R15
+			local anim = mk("Animation", { AnimationId = "rbxassetid://" .. (isR15 and "18665825805" or "215384594") })
+			local animator = hum:FindFirstChildOfClass("Animator") or mk("Animator", nil, hum)
+			state.AnimTrack = animator:LoadAnimation(anim)
+			state.AnimTrack.Priority = Enum.AnimationPriority.Action4
+			state.AnimTrack:Play(0, 0.001, 0)
+			anim:Destroy()
+
+			task.delay(0, function()
+				if state.AnimTrack then
+					state.AnimTrack.TimePosition = isR15 and 1.95 or 0.4
+				end
+			end)
+
+			pcall(function() RunService:UnbindFromRenderStep(state.RenderKey) end)
+			RunService:BindToRenderStep(state.RenderKey, Enum.RenderPriority.Camera.Value - 1, restoreRigUp)
+			state.HeartbeatConn = RunService.Heartbeat:Connect(shiftRigDown)
+		end
+
+		local function disable()
+			if not state.Enabled then return end
+			state.Enabled = false
+			for inst, val in pairs(state.Saved) do
+				if inst and inst.Parent then tweenProp(inst, { Transparency = val }) end
+			end
+			cleanup()
+		end
+
+		LocalPlayer.CharacterAdded:Connect(function()
+			if not state.Enabled then return end
+			state.Enabled = false
+			cleanup()
+			task.wait(0.3)
+			enable()
+		end)
+
+		return {
+			Set = function(v) if v then enable() else disable() end; return state.Enabled end,
+			Get = function() return state.Enabled end,
+		}
+	end)()
+
+	_G.SwatSetBypass = function(state, isManualToggle)
+		FEInvisible.Set(state == true)
+	end
+
+	_G.SwatGetManualBypass = function()
+		return FEInvisible.Get()
+	end
+
+	getgenv()._SWAT_FEINVISIBLE_CLEANUP = function()
+		pcall(function() FEInvisible.Set(false) end)
+	end
+end)
 
 pcall(function()
 	local Players = game:GetService("Players")
@@ -3786,27 +4025,50 @@ pcall(function()
 		end
 	end)
 end)
--- ================= AUTO SHOOT HEAD =================
+-- ================= AUTO SHOOT =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
 	local RunService = game:GetService("RunService")
 
 	local player = Players.LocalPlayer
+	local WeaponTab = WeaponTab or rawget(_G, "WeaponTab") or rawget(_G, "weaponTab")
+	if not WeaponTab then return end
 
 	local weaponState = {
 		Enabled = false,
 		MaxDistance = 120,
-		Teams = {
-			Inmates = false,
-			Guards = true,
-			Criminals = true
-		}
+		FilterMode = "None",
+		AimPart = "Head",
+		OnlyPolice = false,
 	}
 
 	local savedGunProps = {}
 	local lastShotTick = 0
 	local lastReloadTick = 0
+	local lastEquipTick = 0
+	local equipCooldown = 0.25
+	local reloadCooldown = 0.35
+
+	local autoReloadEnabled = false
+	local autoEquipEnabled = false
+
+	local AIM_PARTS = {
+		Head = "Head",
+		Torso = "Torso",
+		UpperTorso = "UpperTorso",
+		LowerTorso = "LowerTorso",
+		LeftArm = "Left Arm",
+		RightArm = "Right Arm",
+		LeftLeg = "Left Leg",
+		RightLeg = "Right Leg",
+		HumanoidRootPart = "HumanoidRootPart",
+	}
+
+	local AIM_PART_NAMES = {}
+	for name in pairs(AIM_PARTS) do
+		table.insert(AIM_PART_NAMES, name)
+	end
 
 	local function getRootPart(char)
 		if not char then return nil end
@@ -3815,43 +4077,106 @@ pcall(function()
 			or char:FindFirstChild("UpperTorso")
 	end
 
-	local function getHeadPart(char)
+	local function getAimPart(char, partName)
 		if not char then return nil end
-		local head = char:FindFirstChild("Head")
-		if head and head:IsA("BasePart") then
-			return head
+
+		if partName == "Head" then
+			local h = char:FindFirstChild("Head")
+			if h and h:IsA("BasePart") then return h end
+		elseif partName == "Torso" then
+			local t = char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+			if t and t:IsA("BasePart") then return t end
+		elseif partName == "UpperTorso" then
+			local t = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+			if t and t:IsA("BasePart") then return t end
+		elseif partName == "LowerTorso" then
+			local t = char:FindFirstChild("LowerTorso") or char:FindFirstChild("Torso")
+			if t and t:IsA("BasePart") then return t end
+		elseif partName == "LeftArm" then
+			local p = char:FindFirstChild("Left Arm") or char:FindFirstChild("LeftUpperArm")
+			if p and p:IsA("BasePart") then return p end
+		elseif partName == "RightArm" then
+			local p = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightUpperArm")
+			if p and p:IsA("BasePart") then return p end
+		elseif partName == "LeftLeg" then
+			local p = char:FindFirstChild("Left Leg") or char:FindFirstChild("LeftUpperLeg")
+			if p and p:IsA("BasePart") then return p end
+		elseif partName == "RightLeg" then
+			local p = char:FindFirstChild("Right Leg") or char:FindFirstChild("RightUpperLeg")
+			if p and p:IsA("BasePart") then return p end
+		elseif partName == "HumanoidRootPart" then
+			local r = char:FindFirstChild("HumanoidRootPart")
+			if r and r:IsA("BasePart") then return r end
 		end
-		return nil
+
+		local h = char:FindFirstChild("Head")
+		if h and h:IsA("BasePart") then return h end
+		return getRootPart(char)
 	end
 
-	local function normalizeTeamKey(teamObj)
-		if not teamObj then return nil end
-		local n = string.lower(tostring(teamObj.Name))
-		if string.find(n, "inmate") or string.find(n, "prison") then
-			return "Inmates"
-		elseif string.find(n, "guard") or string.find(n, "police") or string.find(n, "cop") then
-			return "Guards"
-		elseif string.find(n, "crimin") then
-			return "Criminals"
-		end
-		return tostring(teamObj.Name)
+	local function getHumanoid(char)
+		if not char then return nil end
+		return char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
 	end
 
-	local function isTeamAllowed(targetPlayer)
+	local function isPolice(plr)
+		if not plr then return false end
+		if plr.Team then
+			local tName = string.lower(tostring(plr.Team.Name))
+			if string.find(tName, "guard", 1, true) or string.find(tName, "police", 1, true)
+				or string.find(tName, "cop", 1, true) or string.find(tName, "swat", 1, true)
+				or string.find(tName, "correction", 1, true) or string.find(tName, "officer", 1, true) then
+				return true
+			end
+		end
+		if plr.TeamColor then
+			local tc = string.lower(tostring(plr.TeamColor.Name))
+			if string.find(tc, "blue", 1, true) or string.find(tc, "cyan", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isSameTeam(other)
+		if not other or other == player then return true end
+		if player.Team and other.Team then
+			return player.Team == other.Team
+		end
+		if player.TeamColor and other.TeamColor then
+			return player.TeamColor == other.TeamColor
+		end
+		return false
+	end
+
+	local function getAttrSafe(char, attr)
+		if not char then return false end
+		local ok, val = pcall(function() return char:GetAttribute(attr) end)
+		if ok and val == true then return true end
+		return false
+	end
+
+	local function isTargetAllowed(targetPlayer)
 		if not targetPlayer or targetPlayer == player then return false end
-		local tKey = normalizeTeamKey(targetPlayer.Team)
-		if tKey and weaponState.Teams[tKey] ~= nil then
-			return weaponState.Teams[tKey] == true
-		end
-		if player.Team and targetPlayer.Team then
-			return player.Team ~= targetPlayer.Team
-		end
-		return true
-	end
+		local tChar = targetPlayer.Character
+		if not tChar then return false end
+		local tHum = getHumanoid(tChar)
+		if not tHum or tHum.Health <= 0 then return false end
 
-	local function getTeamTitle(baseName, teamKey)
-		local tag = weaponState.Teams[teamKey] and "YES" or "NO"
-		return baseName .. " [" .. tag .. "]"
+		if weaponState.OnlyPolice then
+			if not isPolice(player) then return false end
+			if isPolice(targetPlayer) then return false end
+			if isSameTeam(targetPlayer) then return false end
+			return true
+		end
+
+		if weaponState.FilterMode == "Hostile" then
+			return getAttrSafe(tChar, "Hostile")
+		elseif weaponState.FilterMode == "Trespassing" then
+			return getAttrSafe(tChar, "Trespassing")
+		end
+
+		return not isSameTeam(targetPlayer)
 	end
 
 	local function findShootEvent()
@@ -3905,6 +4230,23 @@ pcall(function()
 			end
 		end
 		return nil
+	end
+
+	local function getAllTools()
+		local list = {}
+		local char = player.Character
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		if char then
+			for _, c in ipairs(char:GetChildren()) do
+				if c:IsA("Tool") then table.insert(list, c) end
+			end
+		end
+		if backpack then
+			for _, c in ipairs(backpack:GetChildren()) do
+				if c:IsA("Tool") then table.insert(list, c) end
+			end
+		end
+		return list
 	end
 
 	local function isWeaponEmpty(tool)
@@ -3969,7 +4311,7 @@ pcall(function()
 
 	local function triggerAutoReload(tool)
 		local now = os.clock()
-		if (now - lastReloadTick) < 0.35 then return end
+		if (now - lastReloadTick) < reloadCooldown then return end
 		lastReloadTick = now
 		pcall(function()
 			local reloadRemote = findReloadRemote()
@@ -4075,35 +4417,58 @@ pcall(function()
 		end)
 	end
 
-	local function getClosestHeadTarget(maxDist)
+	local function getClosestTarget()
 		local myChar = player.Character
 		local myRoot = getRootPart(myChar)
 		if not myRoot then return nil, nil end
 		local bestPlayer = nil
-		local bestHead = nil
-		local shortest = maxDist
+		local bestPart = nil
+		local shortest = weaponState.MaxDistance
 		for _, other in ipairs(Players:GetPlayers()) do
-			if other ~= player and isTeamAllowed(other) then
+			if other ~= player and isTargetAllowed(other) then
 				local oChar = other.Character
 				local oHum = oChar and oChar:FindFirstChildOfClass("Humanoid")
 				local oRoot = getRootPart(oChar)
-				local oHead = getHeadPart(oChar)
-				if oHum and oHum.Health > 0 and oRoot and oHead then
+				local oPart = getAimPart(oChar, weaponState.AimPart)
+				if oHum and oHum.Health > 0 and oRoot and oPart then
 					local dist = (oRoot.Position - myRoot.Position).Magnitude
 					if dist <= shortest then
 						shortest = dist
 						bestPlayer = other
-						bestHead = oHead
+						bestPart = oPart
 					end
 				end
 			end
 		end
-		return bestPlayer, bestHead
+		return bestPlayer, bestPart
+	end
+
+	local function autoEquipWeaponIfNeeded()
+		if not autoEquipEnabled then return end
+		local equipped = getEquippedTool()
+		if equipped then return end
+		local allTools = getAllTools()
+		if #allTools == 0 then return end
+
+		local now = os.clock()
+		if (now - lastEquipTick) < equipCooldown then return end
+		lastEquipTick = now
+
+		local char = player.Character
+		local hum = getHumanoid(char)
+		if not hum or hum.Health <= 0 then return end
+
+		for _, tool in ipairs(allTools) do
+			if tool.Parent ~= char then
+				pcall(function() hum:EquipTool(tool) end)
+				return
+			end
+		end
 	end
 
 	pcall(function()
 		WeaponTab:CreateToggle({
-			Title = "Auto Shoot Head (Max Speed 0)",
+			Title = "Auto Shoot",
 			Default = false,
 			Callback = function(Value)
 				weaponState.Enabled = (Value == true)
@@ -4125,44 +4490,66 @@ pcall(function()
 		})
 	end)
 
-	local inmateTgl, guardTgl, crimTgl
-	local function updateTeamToggleLabel(obj, baseName, teamKey)
-		pcall(function()
-			if obj and obj.SetTitle then
-				obj:SetTitle(getTeamTitle(baseName, teamKey))
-			end
-		end)
-	end
-
 	pcall(function()
-		inmateTgl = WeaponTab:CreateToggle({
-			Title = getTeamTitle("Team Inmates", "Inmates"),
-			Default = weaponState.Teams.Inmates,
+		WeaponTab:CreateDropdown({
+			Title = "Aim Part",
+			Options = AIM_PART_NAMES,
+			Values = AIM_PART_NAMES,
+			List = AIM_PART_NAMES,
+			Items = AIM_PART_NAMES,
+			Default = "Head",
 			Callback = function(Value)
-				weaponState.Teams.Inmates = (Value == true)
-				updateTeamToggleLabel(inmateTgl, "Team Inmates", "Inmates")
+				local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
+				if picked then
+					weaponState.AimPart = tostring(picked)
+				end
 			end,
 		})
 	end)
 
 	pcall(function()
-		guardTgl = WeaponTab:CreateToggle({
-			Title = getTeamTitle("Team Guards", "Guards"),
-			Default = weaponState.Teams.Guards,
+		WeaponTab:CreateDropdown({
+			Title = "Filter Mode",
+			Options = { "None", "Hostile", "Trespassing" },
+			Values = { "None", "Hostile", "Trespassing" },
+			List = { "None", "Hostile", "Trespassing" },
+			Items = { "None", "Hostile", "Trespassing" },
+			Default = "None",
 			Callback = function(Value)
-				weaponState.Teams.Guards = (Value == true)
-				updateTeamToggleLabel(guardTgl, "Team Guards", "Guards")
+				local picked = (type(Value) == "table" and (Value[1] or Value.Value or Value.Name)) or Value
+				if picked then
+					weaponState.FilterMode = tostring(picked)
+				end
 			end,
 		})
 	end)
 
 	pcall(function()
-		crimTgl = WeaponTab:CreateToggle({
-			Title = getTeamTitle("Team Criminals", "Criminals"),
-			Default = weaponState.Teams.Criminals,
+		WeaponTab:CreateToggle({
+			Title = "Only Police",
+			Default = false,
 			Callback = function(Value)
-				weaponState.Teams.Criminals = (Value == true)
-				updateTeamToggleLabel(crimTgl, "Team Criminals", "Criminals")
+				weaponState.OnlyPolice = (Value == true)
+			end,
+		})
+	end)
+
+	pcall(function()
+		WeaponTab:CreateToggle({
+			Title = "Auto Reload",
+			Default = false,
+			Callback = function(Value)
+				autoReloadEnabled = (Value == true)
+			end,
+		})
+	end)
+
+	pcall(function()
+		WeaponTab:CreateToggle({
+			Title = "Auto Equip",
+			Default = false,
+			Callback = function(Value)
+				autoEquipEnabled = (Value == true)
 			end,
 		})
 	end)
@@ -4181,32 +4568,32 @@ pcall(function()
 		if (now - lastShotTick) < 0.02 then return end
 		pcall(function()
 			applyMaxWeaponSpeed(true)
+			autoEquipWeaponIfNeeded()
 			local equippedTool = getEquippedTool()
-			if equippedTool and isWeaponEmpty(equippedTool) then
+			if equippedTool and isWeaponEmpty(equippedTool) and autoReloadEnabled then
 				triggerAutoReload(equippedTool)
 				return
 			end
 			local shootEvent = findShootEvent()
 			if not shootEvent then return end
-			local _, targetHead = getClosestHeadTarget(weaponState.MaxDistance)
+			local _, targetPart = getClosestTarget()
 			local myChar = player.Character
-			local myHead = getHeadPart(myChar) or getRootPart(myChar)
-			if targetHead and myHead then
+			local myHead = getAimPart(myChar, weaponState.AimPart) or getRootPart(myChar)
+			if targetPart and myHead then
 				lastShotTick = now
-				-- 🔥 Expor target pro Wallbang
-				rawset(_G, "SwatCurrentWallbangTarget", targetHead)
+				rawset(_G, "SwatCurrentWallbangTarget", targetPart)
 				rawset(_G, "SwatShootEvent", shootEvent)
 				local env = (type(getgenv) == "function" and getgenv()) or _G
-				rawset(env, "SwatCurrentWallbangTarget", targetHead)
+				rawset(env, "SwatCurrentWallbangTarget", targetPart)
 				rawset(env, "SwatShootEvent", shootEvent)
 
 				local originPos = myHead.Position
-				local targetPos = targetHead.Position
+				local targetPos = targetPart.Position
 				shootEvent:FireServer({
 					{
 						originPos,
 						targetPos,
-						targetHead
+						targetPart
 					}
 				})
 			end
