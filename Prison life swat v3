@@ -1,3 +1,67 @@
+-- ================= LOG DE USUÁRIOS (JSONBin) =================
+pcall(function()
+    local HttpService = game:GetService("HttpService")
+    local Players = game:GetService("Players")
+    local player = Players.LocalPlayer
+
+    -- ⚠️ TROQUE ESTES DOIS VALORES UMA VEZ:
+    local BIN_ID  = "6b30f4c227a63f3294dc849a"
+    local API_KEY = "$2a$10$gSbpMNxJinC3YSQXmyReIORPEPrnF7N3fugb8ABqyUI06KIci0/8S"
+
+    local URL = "https://api.jsonbin.io/v3/b/" .. BIN_ID
+
+    local executor = "Unknown"
+    pcall(function()
+        if identifyexecutor then executor = identifyexecutor() end
+    end)
+
+    local function request(method, url, body)
+        local opts = {
+            Url = url,
+            Method = method,
+            Headers = {
+                ["Content-Type"] = "application/json",
+                ["X-Master-Key"] = API_KEY,
+            },
+            Body = body,
+        }
+        if syn and syn.request then
+            return syn.request(opts)
+        elseif request then
+            return request(opts)
+        elseif http and http.request then
+            return http.request(opts)
+        end
+        return nil
+    end
+
+    task.spawn(function()
+        pcall(function()
+            local getResp = request("GET", URL .. "/latest", nil)
+            if not getResp or not getResp.Body then return end
+
+            local data = HttpService:JSONDecode(getResp.Body)
+            local list = (data.record and data.record.users) or {}
+
+            local exists = false
+            for _, u in ipairs(list) do
+                if u.userId == player.UserId then exists = true break end
+            end
+
+            if not exists then
+                table.insert(list, {
+                    userId = player.UserId,
+                    name = player.Name,
+                    displayName = player.DisplayName,
+                    executor = executor,
+                    time = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+                })
+                request("PUT", URL, HttpService:JSONEncode({ users = list }))
+            end
+        end)
+    end)
+end)
+
 loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
 pcall(function()
 	local Players = game:GetService("Players")
@@ -22087,5 +22151,147 @@ pcall(function()
     getgenv()._SWAT_ABUSE_CLEANUP = function()
         stopAutoArrestAll()
         stopAutoKick()
+    end
+end)
+-- ================= SISTEMA ADMIN (BASEADO NO JSONBIN) =================
+pcall(function()
+    local HttpService = game:GetService("HttpService")
+    local Players = game:GetService("Players")
+    local player = Players.LocalPlayer
+
+    local BIN_ID  = "6b30f4c227a63f3294dc849a"
+        local API_KEY = "$2a$10$gSbpMNxJinC3YSQXmyReIORPEPrnF7N3fugb8ABqyUI06KIci0/8S"
+    local URL = "https://api.jsonbin.io/v3/b/" .. BIN_ID
+
+    -- Hierarquia: nível maior = mais poder
+    local ADMINS = {
+        ["swat07_script07"] = { nivel = 4, cargo = "DONO" },
+        ["abbyjune"]        = { nivel = 3, cargo = "SUB DONO" },
+        ["oiiiiididkdi4"]   = { nivel = 3, cargo = "SUB DONO" },
+        ["XLEGENDS_VINDICATOR"] = { nivel = 2, cargo = "ADMIN" },
+    }
+
+    local function getAdminInfo(plr)
+        if not plr then return nil end
+        local n = string.lower(plr.Name)
+        for name, info in pairs(ADMINS) do
+            if string.lower(name) == n then return info end
+        end
+        return nil
+    end
+
+    local myInfo = getAdminInfo(player)
+    if not myInfo then return end -- não é admin, não cria aba
+
+    local myNivel = myInfo.nivel
+
+    -- Função de request (mesma do log)
+    local function request(method, url, body)
+        local opts = {
+            Url = url, Method = method,
+            Headers = { ["Content-Type"] = "application/json", ["X-Master-Key"] = API_KEY },
+            Body = body,
+        }
+        if syn and syn.request then return syn.request(opts)
+        elseif request then return request(opts)
+        elseif http and http.request then return http.request(opts) end
+        return nil
+    end
+
+    -- Cria a aba Admin (só para admins)
+    local AdminTab = Window:CreateTab("Admin", "shield")
+
+    -- Lista de usuários do script
+    local userListLabel = AdminTab:CreateLabel("Usuários do script:")
+    local userList = AdminTab:CreateParagraph({
+        Title = "Usuários",
+        Content = "Carregando..."
+    })
+
+    local function refreshUserList()
+        task.spawn(function()
+            pcall(function()
+                local resp = request("GET", URL .. "/latest", nil)
+                if not resp or not resp.Body then return end
+                local data = HttpService:JSONDecode(resp.Body)
+                local list = (data.record and data.record.users) or {}
+                local text = ""
+                for _, u in ipairs(list) do
+                    local info = nil
+                    for name, adm in pairs(ADMINS) do
+                        if string.lower(name) == string.lower(u.name) then info = adm break end
+                    end
+                    local tag = info and ("[" .. info.cargo .. "] ") or ""
+                    text = text .. tag .. u.name .. " (@" .. u.displayName .. ") - " .. u.executor .. "\n"
+                end
+                if text == "" then text = "Nenhum usuário ainda." end
+                userList:Set({ Content = text })
+            end)
+        end)
+    end
+
+    AdminTab:CreateButton({
+        Title = "Atualizar lista",
+        Callback = refreshUserList,
+    })
+    refreshUserList()
+
+    -- Botão de matar todos (só nível 4)
+    if myNivel >= 4 then
+        AdminTab:CreateButton({
+            Title = "MATAR TODOS OS USUÁRIOS DO SCRIPT",
+            Callback = function()
+                task.spawn(function()
+                    pcall(function()
+                        -- Pega a lista do JSONBin
+                        local resp = request("GET", URL .. "/latest", nil)
+                        if not resp or not resp.Body then return end
+                        local data = HttpService:JSONDecode(resp.Body)
+                        local list = (data.record and data.record.users) or {}
+
+                        -- Para cada usuário na lista, tenta matar se estiver no servidor
+                        for _, u in ipairs(list) do
+                            local target = Players:FindFirstChild(u.name)
+                            if target and target ~= player and target.Character then
+                                local hum = target.Character:FindFirstChildOfClass("Humanoid")
+                                if hum and hum.Health > 0 then
+                                    pcall(function()
+                                        hum.Health = 0
+                                        target.Character:BreakJoints()
+                                    end)
+                                end
+                            end
+                        end
+                    end)
+                end)
+            end,
+        })
+    end
+
+    -- Comandos por nível: admin mais forte pode usar no mais fraco
+    -- Exemplo: botão para teleportar admin mais fraco até você (nível 4 > 3 > 2)
+    if myNivel >= 3 then
+        AdminTab:CreateButton({
+            Title = "Puxar admin mais fraco até mim",
+            Callback = function()
+                task.spawn(function()
+                    pcall(function()
+                        local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+                        if not myRoot then return end
+                        for _, other in ipairs(Players:GetPlayers()) do
+                            if other ~= player then
+                                local info = getAdminInfo(other)
+                                if info and info.nivel < myNivel then
+                                    local oRoot = other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+                                    if oRoot then
+                                        oRoot.CFrame = myRoot.CFrame + Vector3.new(0, 0, 3)
+                                    end
+                                end
+                            end
+                        end
+                    end)
+                end)
+            end,
+        })
     end
 end)
