@@ -1,59 +1,166 @@
-loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
 
-pcall(function()
+-- ================= JOGADORES COM DESTAQUE + RADAR + AURA + PROTEÇÃO =================
+local SwatDestaques = (function()
 	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local Workspace = game:GetService("Workspace")
+	local TweenService = game:GetService("TweenService")
+	local RunService = game:GetService("RunService")
+	local CoreGui = game:GetService("CoreGui")
 
-	local DESTAQUES = {
-		["abbyjune"] = { cargo = "SUB DONO", icone = "⚡", level = 3 },
-		["swat07_script07"] = { cargo = "DONO", icone = "👑", level = 4 },
-		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "⭐", level = 3 },
-		["XLEGENDS_VINDICATOR"] = { cargo = "ADMIN", icone = "🛡️", level = 2 },
+	local TEMPO = 6
+	local DISTANCIA_EFEITOS = 250
+	local BRANCO = Color3.new(1, 1, 1)
+	local ESCURO = Color3.fromRGB(14, 14, 20)
+	local RGB = Color3.fromRGB
+
+	local KICK_CONFIG = {
+		NomeExibicao = "SWAT-SECURITY",
+		Motivo = "Voce foi expulso por matar repetidamente um membro protegido da equipe (Dono, Sub Dono ou Admin).",
+		MaxViolacoesAntesKick = 2,
+		DelayAntesDeExpulsar = 3,
 	}
 
-	local function getCargoInfo(plr)
-		if not plr then return nil end
-		local lower = string.lower(plr.Name)
-		local displayLower = string.lower(plr.DisplayName or "")
-		for name, info in pairs(DESTAQUES) do
-			local n = string.lower(name)
-			if n == lower or n == displayLower then
-				return info, name
+	local TIPOS = {
+		dono = { cargo = "DONO", nivel = 4, level = 4, icone = "👑", cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60),
+			penas = 8, baixas = 4, arcos = 4, ondas = 2, subida = 3, cometas = 3,
+			cortina = 0, faiscas = 35, raio = 5, luz = 20, preench = 0.82, pilar = true, coroa = true },
+		sub = { cargo = "SUB DONO", nivel = 3, level = 3, icone = "⭐", cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255),
+			penas = 6, baixas = 2, arcos = 3, ondas = 1, subida = 2, cometas = 2,
+			cortina = 0, faiscas = 20, raio = 4, luz = 15, preench = 0.86, pilar = true, aureola = true },
+		admin = { cargo = "ADMIN", nivel = 2, level = 2, icone = "🛡️", cor = RGB(255, 165, 40), cor2 = RGB(255, 230, 140),
+			penas = 0, baixas = 0, arcos = 3, ondas = 1, subida = 1, cometas = 2,
+			cortina = 7, faiscas = 12, raio = 3.4, luz = 12, preench = 0.88 },
+		whitelist = { cargo = "WHITELISTED", nivel = 1, level = 1, icone = "✅", cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240),
+			penas = 0, baixas = 0, arcos = 0, ondas = 0, subida = 0, cometas = 1,
+			cortina = 0, faiscas = 4, raio = 2.4, luz = 7, preench = 0.93 },
+	}
+
+		-- ================= LISTA ÚNICA (EDITE APENAS AQUI) =================
+	local DESTAQUES = {
+		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
+		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
+		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "⭐", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
+		["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+		["XXjuininXx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+	}
+
+	local env = (getgenv and getgenv()) or _G
+	if env.SwatLimpar then pcall(env.SwatLimpar) end
+	env.SwatViolacoes = env.SwatViolacoes or 0
+
+	local listeners = {}
+	local normalizedCache = {}
+	local conexoes, auras = {}, {}
+	local notificados = {} -- Controla notificação única por entrada (limpa só ao sair do servidor)
+	local charConns = {}   -- Evita duplicar CharacterAdded/CharacterRemoving
+	local vivos = true
+
+	local function tipoPorNivel(lvl)
+		if lvl >= 4 then return "dono"
+		elseif lvl == 3 then return "sub"
+		elseif lvl == 2 then return "admin"
+		else return "whitelist" end
+	end
+
+	local function normalizeEntry(entry)
+		local lvl, tipo, raw
+		if type(entry) == "table" then
+			raw = entry
+			lvl = tonumber(entry.level or entry.nivel)
+			tipo = entry.tipo
+			if not tipo and lvl then
+				tipo = tipoPorNivel(lvl)
+			elseif tipo and not TIPOS[tipo] then
+				tipo = tipoPorNivel(lvl or 1)
+			end
+			if not tipo then tipo = "whitelist" end
+			lvl = lvl or TIPOS[tipo].level
+		elseif type(entry) == "number" then
+			lvl = entry
+			tipo = tipoPorNivel(lvl)
+			raw = {}
+		elseif type(entry) == "string" and TIPOS[string.lower(entry)] then
+			tipo = string.lower(entry)
+			lvl = TIPOS[tipo].level
+			raw = {}
+		else
+			return nil
+		end
+
+		local base = TIPOS[tipo] or TIPOS.whitelist
+		local info = {}
+		for k, v in pairs(base) do info[k] = v end
+		info.tipo = tipo
+		info.level = lvl
+		info.nivel = lvl
+		info.cargo = tostring(raw.cargo or base.cargo)
+		info.icone = tostring(raw.icone or base.icone)
+		info.cor = raw.cor or base.cor
+		info.cor2 = raw.cor2 or base.cor2
+		return info
+	end
+
+	local function rebuildCache()
+		table.clear(normalizedCache)
+		for rawName, rawData in pairs(DESTAQUES) do
+			local norm = normalizeEntry(rawData)
+			if norm then
+				normalizedCache[string.lower(tostring(rawName))] = {
+					key = rawName,
+					info = norm,
+				}
 			end
 		end
-		return nil
 	end
+
+	rebuildCache()
 
 	local function getLocalPlayer()
 		return Players.LocalPlayer
 	end
 
-	local function getMyLevel()
-		local info = getCargoInfo(getLocalPlayer())
+	local function getCargoInfo(plr)
+		if not plr then return nil end
+		local nameLower, displayLower = "", ""
+		if typeof(plr) == "Instance" and plr:IsA("Player") then
+			nameLower = string.lower(tostring(plr.Name or ""))
+			displayLower = string.lower(tostring(plr.DisplayName or ""))
+		else
+			nameLower = string.lower(tostring(plr))
+		end
+
+		if nameLower ~= "" and normalizedCache[nameLower] then
+			local entry = normalizedCache[nameLower]
+			return entry.info, entry.key
+		end
+		if displayLower ~= "" and normalizedCache[displayLower] then
+			local entry = normalizedCache[displayLower]
+			return entry.info, entry.key
+		end
+		return nil
+	end
+
+	local function getRoleLevel(plr)
+		local info = getCargoInfo(plr)
 		return info and info.level or 0
+	end
+
+	local function getMyLevel()
+		return getRoleLevel(getLocalPlayer())
 	end
 
 	local function canSeeTarget(targetPlayer)
 		local lp = getLocalPlayer()
 		if not lp or not targetPlayer or targetPlayer == lp then return false end
-		local myLevel = getMyLevel()
-		local targetInfo = getCargoInfo(targetPlayer)
-		local targetLevel = targetInfo and targetInfo.level or 0
-		if targetLevel > myLevel then
-			return false
-		end
-		return true
+		return getRoleLevel(targetPlayer) <= getMyLevel()
 	end
 
 	local function canUsePowerOn(targetPlayer)
 		local lp = getLocalPlayer()
 		if not lp or not targetPlayer or targetPlayer == lp then return false end
-		local myLevel = getMyLevel()
-		local targetInfo = getCargoInfo(targetPlayer)
-		local targetLevel = targetInfo and targetInfo.level or 0
-		if myLevel > 0 then
-			return true
-		end
-		return targetLevel == 0
+		if getMyLevel() > 0 then return true end
+		return getRoleLevel(targetPlayer) == 0
 	end
 
 	local function getFilteredPlayerList()
@@ -71,17 +178,16 @@ pcall(function()
 
 	local function resolveFilteredPlayer(sel)
 		local lp = getLocalPlayer()
-		if not lp then return nil end
-		if not sel then return nil end
+		if not lp or not sel then return nil end
 		if type(sel) == "table" then sel = sel[1] end
 		if not sel or sel == "" then return nil end
+
 		local usernameMatch = string.match(tostring(sel), "@([^%)%s]+)")
 		if usernameMatch then
 			local found = Players:FindFirstChild(usernameMatch)
-			if found and canSeeTarget(found) then
-				return found
-			end
+			if found and canSeeTarget(found) then return found end
 		end
+
 		local lower = string.lower(tostring(sel))
 		for _, other in ipairs(Players:GetPlayers()) do
 			if canSeeTarget(other) then
@@ -94,7 +200,588 @@ pcall(function()
 		return nil
 	end
 
+	local function getESPContainer(plr)
+		local targetPlr = plr or getLocalPlayer()
+		if targetPlr then
+			local okGui, pGui = pcall(function()
+				return targetPlr:FindFirstChildOfClass("PlayerGui") or targetPlr:WaitForChild("PlayerGui", 3)
+			end)
+			if okGui and pGui then
+				local folder = pGui:FindFirstChild("SwatESPFolder")
+				if not folder then
+					folder = Instance.new("Folder")
+					folder.Name = "SwatESPFolder"
+					folder.Parent = pGui
+				end
+				return folder
+			end
+		end
+		local okCore, cGui = pcall(function()
+			local folder = CoreGui:FindFirstChild("SwatESPFolder")
+			if not folder then
+				folder = Instance.new("Folder")
+				folder.Name = "SwatESPFolder"
+				folder.Parent = CoreGui
+			end
+			return folder
+		end)
+		if okCore and cGui then return cGui end
+		return Workspace
+	end
+
+	-- ================= UTILITÁRIOS UI / AURA =================
+	local function novo(classe, pai, props)
+		local obj = Instance.new(classe)
+		for k, v in pairs(props or {}) do obj[k] = v end
+		obj.Parent = pai
+		return obj
+	end
+
+	local function tween(obj, tempo, props, estilo, direcao)
+		local t = TweenService:Create(obj, TweenInfo.new(tempo,
+			estilo or Enum.EasingStyle.Quint, direcao or Enum.EasingDirection.Out), props)
+		t:Play()
+		return t
+	end
+
+	local function arredondar(obj, raio)
+		novo("UICorner", obj, { CornerRadius = raio or UDim.new(1, 0) })
+	end
+
+	local function degrade(cor)
+		return ColorSequence.new({
+			ColorSequenceKeypoint.new(0, cor),
+			ColorSequenceKeypoint.new(0.5, BRANCO),
+			ColorSequenceKeypoint.new(1, cor),
+		})
+	end
+
+	local function som(volume)
+		novo("Sound", Workspace, { SoundId = "rbxasset://sounds/electronicpingshort.wav", Volume = volume, PlayOnRemove = true }):Destroy()
+	end
+
+	---------------- NOTIFICAÇÃO ----------------
+	local parentGui = CoreGui
+	pcall(function() if gethui then parentGui = gethui() end end)
+
+	local gui = novo("ScreenGui", parentGui, { Name = "SwatRadarNotif", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 50 })
+	local container = novo("Frame", gui, {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 14),
+		Size = UDim2.new(0, 330, 1, 0),
+		BackgroundTransparency = 1,
+	})
+	novo("UIListLayout", container, { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder })
+
+	local function notificar(player, info)
+		if not gui.Parent then return end
+		local holder = novo("Frame", container, { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1 })
+		local card = novo("TextButton", holder, {
+			Size = UDim2.new(1, 0, 0, 72), Position = UDim2.new(0, 0, 0, -110),
+			BackgroundColor3 = BRANCO, Text = "", AutoButtonColor = false,
+		})
+		arredondar(card, UDim.new(0, 16))
+		novo("UIGradient", card, { Rotation = 15, Color = ColorSequence.new(info.cor:Lerp(ESCURO, 0.65), ESCURO) })
+		local borda = novo("UIStroke", card, { Color = BRANCO, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		local brilho = novo("UIGradient", borda, { Color = degrade(info.cor) })
+
+		local foto = novo("ImageLabel", card, {
+			Size = UDim2.new(0, 50, 0, 50), Position = UDim2.new(0, 11, 0, 10), BackgroundColor3 = ESCURO,
+		})
+		arredondar(foto)
+		novo("UIStroke", foto, { Color = info.cor, Thickness = 2 })
+		task.spawn(function()
+			local ok, img = pcall(Players.GetUserThumbnailAsync, Players, player.UserId,
+				Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+			if ok and foto.Parent then foto.Image = img end
+		end)
+
+		local function texto(y, tam, fonte, cor, conteudo)
+			return novo("TextLabel", card, {
+				Position = UDim2.new(0, 74, 0, y), Size = UDim2.new(1, -86, 0, 18),
+				BackgroundTransparency = 1, Font = fonte, TextSize = tam, TextColor3 = cor,
+				TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = conteudo,
+			})
+		end
+		texto(9, 11, Enum.Font.GothamBlack, info.cor, info.icone .. " " .. string.upper(info.cargo))
+		texto(27, 16, Enum.Font.GothamBold, BRANCO, player.DisplayName)
+		texto(45, 11, Enum.Font.Gotham, RGB(175, 175, 190), "@" .. player.Name .. " está no servidor")
+
+		local barra = novo("Frame", card, {
+			Position = UDim2.new(0, 14, 1, -6), Size = UDim2.new(1, -28, 0, 3),
+			BackgroundColor3 = info.cor, BorderSizePixel = 0,
+		})
+		arredondar(barra)
+		som(0.5)
+
+		tween(holder, 0.35, { Size = UDim2.new(1, 0, 0, 72) })
+		tween(card, 0.5, { Position = UDim2.new() }, Enum.EasingStyle.Back)
+		tween(barra, TEMPO, { Size = UDim2.new(0, 0, 0, 3) }, Enum.EasingStyle.Linear)
+
+		task.spawn(function()
+			while holder.Parent do
+				brilho.Rotation = (os.clock() * 150) % 360
+				RunService.RenderStepped:Wait()
+			end
+		end)
+
+		local fechando = false
+		local function fechar()
+			if fechando or not holder.Parent then return end
+			fechando = true
+			tween(card, 0.35, { Position = UDim2.new(1.6, 0, 0, 0) }, Enum.EasingStyle.Back, Enum.EasingDirection.In).Completed:Wait()
+			tween(holder, 0.2, { Size = UDim2.new(1, 0, 0, 0) }).Completed:Wait()
+			holder:Destroy()
+		end
+		card.Activated:Connect(fechar)
+		task.delay(TEMPO, fechar)
+	end
+
+	---------------- AVISOS ----------------
+	local function aviso(titulo, mensagem, cor, grave, duracao)
+		if not gui.Parent then return end
+		local fundo = novo("Frame", gui, {
+			Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = cor, BackgroundTransparency = 1, BorderSizePixel = 0,
+		})
+		local caixa = novo("Frame", fundo, {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, grave and 0.45 or 0.3, 0),
+			Size = UDim2.new(0, 0, 0, 0), BackgroundColor3 = ESCURO, ClipsDescendants = true,
+		})
+		arredondar(caixa, UDim.new(0, 18))
+		local borda = novo("UIStroke", caixa, { Color = cor, Thickness = grave and 4 or 2 })
+		local function linha(y, altura, tam, fonte, corTexto, conteudo)
+			novo("TextLabel", caixa, {
+				Position = UDim2.new(0, 14, 0, y), Size = UDim2.new(1, -28, 0, altura), BackgroundTransparency = 1,
+				Font = fonte, TextSize = tam, TextColor3 = corTexto, TextWrapped = true, Text = conteudo,
+			})
+		end
+		linha(12, 26, grave and 19 or 15, Enum.Font.GothamBlack, cor, titulo)
+		linha(42, grave and 92 or 48, grave and 14 or 12, Enum.Font.GothamMedium, BRANCO, mensagem)
+
+		tween(caixa, 0.45, { Size = UDim2.new(0, grave and 340 or 280, 0, grave and 150 or 100) }, Enum.EasingStyle.Back)
+		if grave then
+			tween(fundo, 0.3, { BackgroundTransparency = 0.7 })
+			TweenService:Create(borda, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+				{ Transparency = 0.7 }):Play()
+			som(1)
+			task.delay(0.25, som, 1)
+		else
+			som(0.4)
+		end
+		task.delay(duracao or 4, function()
+			if not fundo.Parent then return end
+			tween(fundo, 0.3, { BackgroundTransparency = 1 })
+			tween(caixa, 0.3, { Size = UDim2.new() }, Enum.EasingStyle.Back, Enum.EasingDirection.In).Completed:Wait()
+			fundo:Destroy()
+		end)
+	end
+
+	---------------- AURA ----------------
+	local function removerAura(player)
+		local a = auras[player]
+		if not a then return end
+		auras[player] = nil
+		for _, obj in ipairs(a.objetos) do
+			pcall(function() obj:Destroy() end)
+		end
+	end
+
+	local function criarAura(player, char, info)
+		if not info or not char then return end
+		local hrp = char:WaitForChild("HumanoidRootPart", 10)
+		local hum = char:WaitForChild("Humanoid", 10)
+		if not (hrp and hum) or player.Character ~= char then return end
+		removerAura(player)
+
+		local cor, cor2 = info.cor, info.cor2
+		local a = { objetos = {}, penas = {}, coroa = {}, cometas = {}, cortina = {}, arcos = {}, ondas = {},
+			subida = {}, hrp = hrp, info = info, nasceu = os.clock() }
+		a.chao = -(hrp.Size.Y / 2 + (hum.HipHeight > 0 and hum.HipHeight or 2)) + 0.1
+
+		local function add(classe, pai, props)
+			local obj = novo(classe, pai, props)
+			table.insert(a.objetos, obj)
+			return obj
+		end
+		local function ponto(pos)
+			return add("Attachment", hrp, { Position = pos or Vector3.zero })
+		end
+		local function feixe(a0, a1, w0, w1, c1, c2, t0, t1)
+			return add("Beam", hrp, {
+				Attachment0 = a0, Attachment1 = a1, Width0 = w0, Width1 = w1, Segments = 24, FaceCamera = true,
+				LightEmission = 1, LightInfluence = 0, Color = ColorSequence.new(c1, c2),
+				Transparency = NumberSequence.new(t0, t1),
+			})
+		end
+		local function anel(raio, interno, corAnel, angulo, transp)
+			return add("CylinderHandleAdornment", hrp, {
+				Adornee = hrp, Height = 0.04, Radius = raio, InnerRadius = interno,
+				Color3 = corAnel, Angle = angulo, Transparency = transp,
+			})
+		end
+
+		a.brilho = add("Highlight", char, {
+			FillColor = cor, OutlineColor = cor2, FillTransparency = info.preench,
+			DepthMode = Enum.HighlightDepthMode.Occluded,
+		})
+		a.luz = add("PointLight", hrp, { Color = cor, Range = info.luz, Brightness = 2 })
+
+		a.disco = anel(info.raio, 0, cor, 360, 0.9)
+		a.externo = anel(info.raio, info.raio - 0.08, cor2, 360, 0.1)
+		a.interno = anel(info.raio * 0.65, info.raio * 0.65 - 0.05, cor, 360, 0.3)
+		for i = 1, info.arcos do a.arcos[i] = anel(info.raio + 0.35, info.raio + 0.2, cor2, 40, 0.15) end
+		for i = 1, info.ondas do a.ondas[i] = anel(1, 0.9, cor2, 360, 0) end
+		for i = 1, info.subida do a.subida[i] = anel(2, 1.95, i % 2 == 0 and cor or cor2, 360, 0.3) end
+
+		local function pena(lado, i, ang, comp)
+			local raiz = Vector3.new(lado * 0.3, 0.8 - i * 0.08, 0.65)
+			local a0, a1 = ponto(raiz), ponto(raiz)
+			a0.Axis = Vector3.new(lado * 0.3, 1, 0).Unit
+			a1.Axis = Vector3.new(lado, -0.7, 0).Unit
+			local largo = feixe(a0, a1, 0.75, 0.02, cor, cor2, 0.25, 0.85)
+			local fio = feixe(a0, a1, 0.12, 0, cor2, BRANCO, 0, 0.3)
+			for _, b in ipairs({ largo, fio }) do
+				b.CurveSize0, b.CurveSize1 = comp * 0.4, comp * 0.3
+			end
+			table.insert(a.penas, { a1 = a1, raiz = raiz, lado = lado, i = i, ang = ang, comp = comp })
+		end
+		for _, lado in ipairs({ -1, 1 }) do
+			for i = 1, info.penas do
+				pena(lado, i, 55 - (i - 1) * (80 / info.penas), 5.4 - (i - 1) * (2.6 / info.penas))
+			end
+			for i = 1, info.baixas do
+				pena(lado, i + 4, -30 - (i - 1) * 14, 3.2 - (i - 1) * 0.35)
+			end
+		end
+
+		if info.aureola or info.coroa then
+			a.aureola = anel(1, 0.9, cor2, 360, 0)
+			a.aureola2 = anel(1.3, 1.26, cor, 270, 0.2)
+		end
+		if info.coroa then
+			for i = 1, 8 do
+				local base, topo = ponto(), ponto()
+				feixe(base, topo, 0.3, 0, cor2, BRANCO, 0, 0.2)
+				a.coroa[i] = { base = base, topo = topo, h = i % 2 == 0 and 1.1 or 0.65 }
+			end
+		end
+
+		for i = 1, info.cortina do
+			local base, topo = ponto(), ponto()
+			feixe(base, topo, 1.3, 0.1, cor, cor2, 0.4, 1)
+			a.cortina[i] = { base = base, topo = topo }
+		end
+
+		for i = 1, info.cometas do
+			local a0, a1 = ponto(), ponto()
+			add("Trail", hrp, {
+				Attachment0 = a0, Attachment1 = a1, Lifetime = 0.7, LightEmission = 1, LightInfluence = 0,
+				FaceCamera = true, MinLength = 0.02, Color = ColorSequence.new(BRANCO, cor),
+				Transparency = NumberSequence.new(0, 1), WidthScale = NumberSequence.new(1, 0),
+			})
+			a.cometas[i] = { a0 = a0, a1 = a1 }
+		end
+
+		local base = ponto(Vector3.new(0, a.chao, 0))
+		add("ParticleEmitter", base, {
+			Texture = "rbxasset://textures/particles/sparkles_main.dds",
+			Color = ColorSequence.new(cor2, cor), LightEmission = 1, LightInfluence = 0, Rate = info.faiscas,
+			Lifetime = NumberRange.new(1.5, 2.5), Speed = NumberRange.new(1, 3), Drag = 1,
+			Acceleration = Vector3.new(0, 1.5, 0), SpreadAngle = Vector2.new(50, 50),
+			Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-40, 40),
+			Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.3, 0.45), NumberSequenceKeypoint.new(1, 0),
+			}),
+		})
+		if info.pilar then
+			feixe(base, ponto(Vector3.new(0, a.chao + (info.coroa and 18 or 11), 0)),
+				info.raio, 1, cor, cor2, 0.82, 1)
+		end
+
+		auras[player] = a
+	end
+
+	table.insert(conexoes, RunService.RenderStepped:Connect(function()
+		local t = os.clock()
+		local deitado = CFrame.Angles(math.rad(90), 0, 0)
+		local volta = math.pi * 2
+		local camera = Workspace.CurrentCamera
+		if not camera then return end
+
+		for _, a in pairs(auras) do
+			if a.hrp.Parent and (camera.CFrame.Position - a.hrp.Position).Magnitude < DISTANCIA_EFEITOS then
+				local info = a.info
+				local k = math.min((t - a.nasceu) / 1.4, 1)
+				local surgir = 1 - (1 - k) ^ 3
+				local pulso = math.sin(t * 2.2)
+				local chao = CFrame.new(0, a.chao, 0)
+
+				a.brilho.FillTransparency = info.preench + pulso * 0.05
+				a.brilho.OutlineColor = info.cor:Lerp(info.cor2, (pulso + 1) / 2)
+				a.luz.Brightness = 1.8 + pulso * 0.6
+
+				a.disco.CFrame = chao * deitado
+				a.disco.Transparency = 0.9 + pulso * 0.04
+				a.externo.CFrame = chao * deitado
+				a.interno.CFrame = chao * deitado
+				for i, arco in ipairs(a.arcos) do
+					arco.CFrame = chao * CFrame.Angles(0, t + i * volta / #a.arcos, 0) * deitado
+				end
+				for i, onda in ipairs(a.ondas) do
+					local p = (t * 0.45 + i / #a.ondas) % 1
+					onda.Radius = 1 + p * (info.raio + 2)
+					onda.InnerRadius = onda.Radius - 0.1
+					onda.Transparency = p
+					onda.CFrame = chao * deitado
+				end
+				for i, aro in ipairs(a.subida) do
+					local p = (t * 0.3 + i / #a.subida) % 1
+					aro.Radius = 2.3 - p
+					aro.InnerRadius = aro.Radius - 0.05
+					aro.Transparency = 1 - math.sin(p * math.pi) * 0.7
+					aro.CFrame = CFrame.new(0, a.chao + p * 6, 0) * deitado
+				end
+
+				for _, f in ipairs(a.penas) do
+					local bater = math.sin(t * 1.8 - f.i * 0.2) * (5 + f.i)
+					local ang = math.rad(f.ang + bater)
+					local dir = Vector3.new(f.lado * math.cos(ang), math.sin(ang), 0.25).Unit
+					f.a1.Position = f.raiz + dir * (f.comp * surgir)
+				end
+
+				local altura = 2.5 + math.sin(t * 1.6) * 0.12
+				if a.aureola then
+					a.aureola.CFrame = CFrame.new(0, altura, 0) * deitado
+					a.aureola2.CFrame = CFrame.new(0, altura + 0.08, 0) * CFrame.Angles(0, t * 2, 0) * deitado
+				end
+				for i, c in ipairs(a.coroa) do
+					local ang = t * 0.9 + i * volta / #a.coroa
+					local lado = Vector3.new(math.cos(ang), 0, math.sin(ang))
+					c.base.Position = lado * 0.95 + Vector3.new(0, altura, 0)
+					c.topo.Position = lado * 1.1 + Vector3.new(0, altura + c.h * surgir, 0)
+				end
+				for i, c in ipairs(a.cortina) do
+					local ang = t * 0.8 + i * volta / #a.cortina
+					local lado = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 2.8
+					c.base.Position = lado + Vector3.new(0, a.chao, 0)
+					c.topo.Position = lado + Vector3.new(0, a.chao + (3.5 + math.sin(t * 2 + i)) * surgir, 0)
+				end
+				for i, c in ipairs(a.cometas) do
+					local fase = i * volta / #a.cometas
+					local ang = t * 2.3 + fase
+					local y = a.chao + 3 + math.sin(t * 1.2 + fase) * 2.6
+					local pos = Vector3.new(math.cos(ang) * 2.7 * surgir, y, math.sin(ang) * 2.7 * surgir)
+					c.a0.Position = pos + Vector3.new(0, 0.2, 0)
+					c.a1.Position = pos - Vector3.new(0, 0.2, 0)
+				end
+			end
+		end
+	end))
+
+	---------------- PROTEÇÃO DE CARGOS ----------------
+	local vistos = setmetatable({}, { __mode = "k" })
+
+	local function nivelDe(nome)
+		local info = getCargoInfo(nome)
+		return info and info.level or 0, info
+	end
+
+	local function acharUsuario(texto)
+		local user = texto:match("@([%w_]+)")
+		if user then return user end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.DisplayName == texto then return p.Name end
+		end
+		return texto
+	end
+
+	local function punir(vitima, info)
+		local lp = getLocalPlayer()
+		local char = lp and lp.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then hum.Health = 0 end
+
+		if info.level < 2 then
+			aviso("⚠️ ATENÇÃO", "Você matou " .. vitima .. " (" .. string.lower(info.cargo) .. "). Seu personagem foi resetado.",
+				RGB(255, 190, 40), false, 4)
+			return
+		end
+
+		env.SwatViolacoes += 1
+		if env.SwatViolacoes >= KICK_CONFIG.MaxViolacoesAntesKick then
+			aviso("⛔ EXPULSÃO", "Você matou " .. vitima .. " (" .. string.upper(info.cargo)
+				.. ") novamente. Você será expulso do servidor agora.", RGB(255, 30, 45), true, 6)
+			task.delay(KICK_CONFIG.DelayAntesDeExpulsar, function()
+				local p = getLocalPlayer()
+				if p then
+					p:Kick("\n[" .. KICK_CONFIG.NomeExibicao .. "]\n" .. KICK_CONFIG.Motivo)
+				end
+			end)
+		else
+			aviso("🚨 AVISO GRAVE", "Você matou " .. vitima .. " (" .. string.upper(info.cargo)
+				.. "). Seu personagem foi resetado.\nAviso " .. env.SwatViolacoes .. "/" .. KICK_CONFIG.MaxViolacoesAntesKick
+				.. ": na próxima você será EXPULSO.", RGB(255, 30, 45), true, 6)
+		end
+	end
+
+	local function tratarMorte(entry)
+		if vistos[entry] then return end
+		local killer, victim = entry.Name:match("^.-%s*%(@(.-)%)%s*killed%s+(.-)%s+with%s+.+$")
+		if not killer then return end
+		vistos[entry] = true
+
+		local lp = getLocalPlayer()
+		if not lp then return end
+		local eu = string.lower(lp.Name)
+		local usuario = acharUsuario(victim)
+
+		if string.lower(killer) ~= eu then return end
+		local nivelVitima, info = nivelDe(usuario)
+		if info and nivelVitima > nivelDe(lp.Name) then
+			punir(usuario, info)
+		end
+	end
+
+	local function vigiar(raiz)
+		for _, d in ipairs(raiz:GetDescendants()) do
+			if d:IsA("IntValue") then vistos[d] = true end
+		end
+		table.insert(conexoes, raiz.DescendantAdded:Connect(function(d)
+			if d:IsA("IntValue") then task.defer(tratarMorte, d) end
+		end))
+	end
+
+	vigiar(ReplicatedStorage)
+	vigiar(Workspace)
+
+	---------------- DETECÇÃO E SINCRONIZAÇÃO AUTOMÁTICA ----------------
+	local function limparConexoesJogador(player)
+		local cList = charConns[player]
+		if cList then
+			for _, c in ipairs(cList) do
+				pcall(function() c:Disconnect() end)
+			end
+			charConns[player] = nil
+		end
+	end
+
+	local function preparar(player)
+		local lp = getLocalPlayer()
+		if not player or player == lp then return end
+		local info = getCargoInfo(player)
+		if not info then
+			removerAura(player)
+			limparConexoesJogador(player)
+			notificados[player] = nil
+			return
+		end
+
+		-- Notifica apenas UMA vez enquanto o jogador permanecer no servidor
+		if not notificados[player] then
+			notificados[player] = true
+			task.spawn(notificar, player, info)
+		end
+
+		-- Evita duplicar CharacterAdded / CharacterRemoving
+		if not charConns[player] then
+			charConns[player] = {
+				player.CharacterAdded:Connect(function(char)
+					local curInfo = getCargoInfo(player)
+					if curInfo then criarAura(player, char, curInfo) end
+				end),
+				player.CharacterRemoving:Connect(function()
+					removerAura(player)
+				end),
+			}
+		end
+
+		if player.Character and not auras[player] then
+			task.spawn(criarAura, player, player.Character, info)
+		end
+	end
+
+	local function syncAllPlayers()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			preparar(plr)
+		end
+	end
+
+	local function notifyListeners(reason)
+		rebuildCache()
+		syncAllPlayers()
+		if type(_G.SwatRefreshAllLists) == "function" then
+			pcall(_G.SwatRefreshAllLists)
+		end
+		for _, cb in ipairs(listeners) do
+			pcall(cb, DESTAQUES, reason)
+		end
+	end
+
+	local proxy = setmetatable({}, {
+		__index = function(_, k)
+			return DESTAQUES[k]
+		end,
+		__newindex = function(_, k, v)
+			DESTAQUES[k] = v
+			notifyListeners("edit:" .. tostring(k))
+		end,
+		__pairs = function()
+			return pairs(DESTAQUES)
+		end,
+	})
+
+	local function computeSignature()
+		local keys = {}
+		for k in pairs(DESTAQUES) do table.insert(keys, tostring(k)) end
+		table.sort(keys)
+		local parts = {}
+		for _, k in ipairs(keys) do
+			local v = DESTAQUES[k]
+			if type(v) == "table" then
+				table.insert(parts, k .. ":" .. tostring(v.tipo) .. ":" .. tostring(v.cargo) .. ":" .. tostring(v.icone) .. ":" .. tostring(v.level))
+			else
+				table.insert(parts, k .. ":" .. tostring(v))
+			end
+		end
+		return table.concat(parts, "|")
+	end
+
+	local lastSignature = computeSignature()
+	task.spawn(function()
+		while vivos and task.wait(0.5) do
+			local sig = computeSignature()
+			if sig ~= lastSignature then
+				lastSignature = sig
+				notifyListeners("watch")
+			end
+		end
+	end)
+
+	table.insert(conexoes, Players.PlayerAdded:Connect(function(plr)
+		task.wait(0.2)
+		preparar(plr)
+		notifyListeners("player_added")
+	end))
+	table.insert(conexoes, Players.PlayerRemoving:Connect(function(plr)
+		removerAura(plr)
+		limparConexoesJogador(plr)
+		notificados[plr] = nil -- Limpa aqui para notificar de novo apenas se sair e entrar
+		task.wait(0.2)
+		notifyListeners("player_removing")
+	end))
+
+	env.SwatLimpar = function()
+		vivos = false
+		for _, c in ipairs(conexoes) do pcall(function() c:Disconnect() end) end
+		for plr in pairs(charConns) do limparConexoesJogador(plr) end
+		for player in pairs(auras) do removerAura(player) end
+		table.clear(notificados)
+		pcall(function() gui:Destroy() end)
+	end
+
+	_G.SwatDestaquesRaw = DESTAQUES
 	_G.SwatGetCargoInfo = getCargoInfo
+	_G.SwatGetRoleLevel = getRoleLevel
 	_G.SwatGetMyLevel = getMyLevel
 	_G.SwatCanSeeTarget = canSeeTarget
 	_G.SwatCanUsePowerOn = canUsePowerOn
@@ -102,24 +789,41 @@ pcall(function()
 	_G.SwatResolveFilteredPlayer = resolveFilteredPlayer
 	_G.SwatGetDestaqueInfo = getCargoInfo
 	_G.SwatIsDestaque = function(plr) return getCargoInfo(plr) ~= nil end
-
-	if type(_G.SwatRefreshAllLists) == "function" then
-		pcall(_G.SwatRefreshAllLists)
+	_G.SwatGetESPContainer = getESPContainer
+	_G.SwatSetDestaque = function(username, cargo, icone, level, tipo, cor, cor2)
+		DESTAQUES[tostring(username)] = {
+			tipo = tipo,
+			cargo = cargo or "VIP",
+			icone = icone or "",
+			level = tonumber(level) or 1,
+			cor = cor,
+			cor2 = cor2,
+		}
+		lastSignature = computeSignature()
+		notifyListeners("set")
+	end
+	_G.SwatOnDestaquesChanged = function(cb)
+		if type(cb) == "function" then table.insert(listeners, cb) end
 	end
 
-	if not _G.SwatPlayerAddedConn then
-		_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
-			task.wait(0.2)
-			if type(_G.SwatRefreshAllLists) == "function" then pcall(_G.SwatRefreshAllLists) end
-		end)
-	end
-	if not _G.SwatPlayerRemovingConn then
-		_G.SwatPlayerRemovingConn = Players.PlayerRemoving:Connect(function()
-			task.wait(0.2)
-			if type(_G.SwatRefreshAllLists) == "function" then pcall(_G.SwatRefreshAllLists) end
-		end)
-	end
-end)
+	notifyListeners("init")
+	aviso("🛡️ SWAT-SECURITY", "Proteção ativa: matar Dono, Sub Dono ou Admin reseta você e pode expulsar.",
+		RGB(0, 170, 255), false, 5)
+
+	return {
+		Table = proxy,
+		Raw = DESTAQUES,
+		GetCargoInfo = getCargoInfo,
+		GetRoleLevel = getRoleLevel,
+		GetMyLevel = getMyLevel,
+		CanSeeTarget = canSeeTarget,
+		CanUsePowerOn = canUsePowerOn,
+		GetFilteredPlayerList = getFilteredPlayerList,
+		ResolveFilteredPlayer = resolveFilteredPlayer,
+		GetESPContainer = getESPContainer,
+		Refresh = function() notifyListeners("manual") end,
+	}
+end)()
 
 local SwatUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Libraryswat/refs/heads/main/The%20code"))()
 
@@ -3662,35 +4366,7 @@ pcall(function()
 	local Camera = Workspace.CurrentCamera
 	local env = (type(getgenv) == "function" and getgenv()) or _G
 
-	local DESTAQUES = {
-		["abbyjune"] = 3,
-		["swat07_script07"] = 4,
-		["oiiiiididkdi4"] = 3,
-		["XLEGENDS_VINDICATOR"] = 2,
-	}
-
-	local function getRoleLevel(plr)
-		if not plr then return 0 end
-		local n = string.lower(tostring(plr.Name or ""))
-		local d = string.lower(tostring(plr.DisplayName or ""))
-		for name, l in pairs(DESTAQUES) do
-			local ln = string.lower(name)
-			if ln == n or ln == d then return l end
-		end
-		return 0
-	end
-
-	local function canUsePowerOn(targetPlayer)
-		if not LocalPlayer or not targetPlayer or targetPlayer == LocalPlayer then return false end
-		local myL = getRoleLevel(LocalPlayer)
-		local tgL = getRoleLevel(targetPlayer)
-		-- Quem tem cargo pode usar em todos; quem nao tem cargo so nao pode usar em quem tem cargo
-		if myL > 0 then
-			return true
-		end
-		return tgL == 0
-	end
-
+	
 	rawset(_G, "SwatCanUsePowerOn", canUsePowerOn)
 	rawset(env, "SwatCanUsePowerOn", canUsePowerOn)
 	rawset(_G, "SwatCanAutoShoot", function() return true end)
@@ -4105,7 +4781,7 @@ pcall(function()
 	end)
 end)
 
--- ================= AUTO SHOOT (COMPLETO) =================
+-- ================= AUTO SHOOT (COMPLETO + SYNC DESTAQUES) =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -4165,8 +4841,41 @@ pcall(function()
 	local dynamicSlotEntries = {}
 	local dynamicOrderBase = 5000
 
+	-- Extrai o username real de rótulos como "Display (@Username)" ou retorna o texto puro
+	local function extractUsername(val)
+		if type(val) == "table" then
+			val = val[1] or val.Value or val.Name
+		end
+		if not val then return nil end
+		local str = tostring(val)
+		local atUser = string.match(str, "@([^%)%s]+)")
+		if atUser then return atUser end
+		return str
+	end
+
+	local function resolvePlayerFromLabelOrName(val)
+		local uname = extractUsername(val)
+		if not uname or uname == "" then return nil end
+		if type(_G.SwatResolveFilteredPlayer) == "function" then
+			local resolved = _G.SwatResolveFilteredPlayer(val)
+			if resolved then return resolved end
+		end
+		local direct = Players:FindFirstChild(uname)
+		if direct then return direct end
+		local lower = string.lower(uname)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if string.lower(plr.Name) == lower or string.lower(plr.DisplayName) == lower then
+				return plr
+			end
+		end
+		return nil
+	end
+
 	local function canShootTarget(targetPlayer)
-		if not targetPlayer then return false end
+		if not targetPlayer or targetPlayer == player then return false end
+		if type(_G.SwatCanSeeTarget) == "function" then
+			if not _G.SwatCanSeeTarget(targetPlayer) then return false end
+		end
 		if type(_G.SwatCanUsePowerOn) == "function" then
 			return _G.SwatCanUsePowerOn(targetPlayer)
 		end
@@ -4223,14 +4932,15 @@ pcall(function()
 	local function getPlayerNamesList()
 		local list = {}
 		if type(_G.SwatGetFilteredPlayerList) == "function" then
-			return _G.SwatGetFilteredPlayerList()
-		end
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= player then
-				table.insert(list, plr.Name)
+			list = _G.SwatGetFilteredPlayerList() or {}
+		else
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= player then
+					table.insert(list, plr.DisplayName .. " (@" .. plr.Name .. ")")
+				end
 			end
+			table.sort(list)
 		end
-		table.sort(list)
 		return list
 	end
 
@@ -4268,7 +4978,8 @@ pcall(function()
 					Default = weaponState.SlotTargets[idx] or names[1],
 					Callback = function(Value)
 						local picked = extractPickedValue(Value)
-						weaponState.SlotTargets[idx] = picked and tostring(picked) or nil
+						local resolved = resolvePlayerFromLabelOrName(picked)
+						weaponState.SlotTargets[idx] = resolved and resolved.Name or extractUsername(picked)
 					end,
 				})
 				local tg = WeaponTab:CreateToggle({
@@ -4289,10 +5000,20 @@ pcall(function()
 				setElementVisible(entry.dropdown, show)
 				setElementVisible(entry.toggle, show)
 				if show then
-					local current = weaponState.SlotTargets[i]
-					if current and table.find(names, current) then
-						syncDropdownOptions(entry.dropdown, names, current)
+					local currentName = weaponState.SlotTargets[i]
+					local matchedLabel = nil
+					if currentName then
+						for _, lbl in ipairs(names) do
+							if extractUsername(lbl) == currentName or lbl == currentName then
+								matchedLabel = lbl
+								break
+							end
+						end
+					end
+					if matchedLabel then
+						syncDropdownOptions(entry.dropdown, names, matchedLabel)
 					else
+						weaponState.SlotTargets[i] = names[1] and extractUsername(names[1]) or nil
 						syncDropdownOptions(entry.dropdown, names, names[1])
 					end
 				end
@@ -4312,14 +5033,24 @@ pcall(function()
 		return names
 	end
 
-	if _G.SwatRefreshAllLists then
+	-- Encadeia com o refresh global sem recursão infinita
+	if not rawget(env, "_SwatAutoShootRefreshHooked") then
+		rawset(env, "_SwatAutoShootRefreshHooked", true)
 		local oldRefresh = _G.SwatRefreshAllLists
 		_G.SwatRefreshAllLists = function()
-			pcall(oldRefresh)
+			if type(oldRefresh) == "function" then
+				pcall(oldRefresh)
+			end
 			pcall(refreshAllPlayerLists)
 		end
-	else
-		_G.SwatRefreshAllLists = refreshAllPlayerLists
+	end
+
+	-- Escuta mudanças dinâmicas na lista DESTAQUES / cargos
+	if type(_G.SwatOnDestaquesChanged) == "function" and not rawget(env, "_SwatAutoShootDestaquesHooked") then
+		rawset(env, "_SwatAutoShootDestaquesHooked", true)
+		_G.SwatOnDestaquesChanged(function()
+			task.defer(refreshAllPlayerLists)
+		end)
 	end
 
 	local function isPlayerIgnored(plr)
@@ -4427,8 +5158,7 @@ pcall(function()
 	local function isSameTeam(other)
 		if not other or other == player then return true end
 		if type(_G.SwatCanUsePowerOn) == "function" then
-			local myAllowed = _G.SwatCanUsePowerOn(other)
-			if myAllowed == false then return true end
+			if _G.SwatCanUsePowerOn(other) == false then return true end
 		end
 		if player.Team and other.Team and player.Team == other.Team then
 			return weaponState.FilterMode ~= "None"
@@ -4855,8 +5585,9 @@ pcall(function()
 			Default = initialNames[1],
 			Callback = function(Value)
 				local picked = extractPickedValue(Value)
-				if picked then
-					selectedPlayerName = tostring(picked)
+				local resolved = resolvePlayerFromLabelOrName(picked)
+				selectedPlayerName = resolved and resolved.Name or extractUsername(picked)
+				if selectedPlayerName then
 					weaponState.IgnoredPlayers[selectedPlayerName] = true
 				end
 			end,
@@ -4874,12 +5605,12 @@ pcall(function()
 		setElementVisible(refreshPlayersButton, false)
 	end)
 
-	if _G.SwatPlayerAddedConn then pcall(function() _G.SwatPlayerAddedConn:Disconnect() end) end
-	if _G.SwatPlayerRemovingConn then pcall(function() _G.SwatPlayerRemovingConn:Disconnect() end) end
-	_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
+	if _G.SwatWeaponPlayerAddedConn then pcall(function() _G.SwatWeaponPlayerAddedConn:Disconnect() end) end
+	if _G.SwatWeaponPlayerRemovingConn then pcall(function() _G.SwatWeaponPlayerRemovingConn:Disconnect() end) end
+	_G.SwatWeaponPlayerAddedConn = Players.PlayerAdded:Connect(function()
 		task.defer(refreshAllPlayerLists)
 	end)
-	_G.SwatPlayerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
+	_G.SwatWeaponPlayerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
 		weaponState.IgnoredPlayers[plr.Name] = nil
 		weaponState.IgnoredPlayers[tostring(plr.UserId)] = nil
 		task.defer(refreshAllPlayerLists)
@@ -4958,6 +5689,7 @@ pcall(function()
 		end)
 	end)
 end)
+
 
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
@@ -6284,7 +7016,9 @@ pcall(function()
 	local CoreGui = game:GetService("CoreGui")
 
 	local player = Players.LocalPlayer
-	local ESPTab = ESPTab or Window:CreateTab("ESP", "eye")
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+	local ESPTab = ESPTab or rawget(_G, "ESPTab") or rawget(env, "ESPTab") or (Window and Window:CreateTab("ESP", "eye"))
+	if not ESPTab then return end
 
 	local espState = {
 		-- 3 funções de equipe (marcam o corpo do jogador na cor do time)
@@ -6303,14 +7037,11 @@ pcall(function()
 
 	local espStorage = {}
 
-	-- ================= JOGADORES COM DESTAQUE =================
-	local DESTAQUES = {
-		["abbyjune"] = { cargo = "SUB DONO", icone = "" },
-		["swat07_script07"] = { cargo = "DONO", icone = "" },
-		["oiiiiididkdi4"] = { cargo = "SUB DONO", icone = "" },
-	}
-
-	local function getESPContainer()
+	local function getESPContainerSafe()
+		if type(_G.SwatGetESPContainer) == "function" then
+			local ok, folder = pcall(_G.SwatGetESPContainer, player)
+			if ok and folder then return folder end
+		end
 		local okGui, pGui = pcall(function()
 			return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 3)
 		end)
@@ -6323,7 +7054,6 @@ pcall(function()
 			end
 			return folder
 		end
-
 		local okCore, cGui = pcall(function()
 			local folder = CoreGui:FindFirstChild("SwatESPFolder")
 			if not folder then
@@ -6333,11 +7063,38 @@ pcall(function()
 			end
 			return folder
 		end)
-		if okCore and cGui then
-			return cGui
-		end
+		return (okCore and cGui) or workspace
+	end
 
-		return workspace
+	local function getEspecialInfo(targetPlayer)
+		if not targetPlayer then return nil end
+		if type(_G.SwatGetCargoInfo) == "function" then
+			local ok, info = pcall(_G.SwatGetCargoInfo, targetPlayer)
+			if ok and type(info) == "table" then
+				return info
+			end
+		end
+		local raw = rawget(_G, "SwatDestaquesRaw")
+		if type(raw) == "table" then
+			local n = string.lower(tostring(targetPlayer.Name or ""))
+			local d = string.lower(tostring(targetPlayer.DisplayName or ""))
+			for k, v in pairs(raw) do
+				local lk = string.lower(tostring(k))
+				if lk == n or lk == d then
+					if type(v) == "table" then return v end
+				end
+			end
+		end
+		return nil
+	end
+
+	local function canSeeESPTarget(targetPlayer)
+		if not targetPlayer or targetPlayer == player then return false end
+		if type(_G.SwatCanSeeTarget) == "function" then
+			local ok, allowed = pcall(_G.SwatCanSeeTarget, targetPlayer)
+			if ok then return allowed == true end
+		end
+		return true
 	end
 
 	local function getTeamCategory(targetPlayer)
@@ -6492,7 +7249,7 @@ pcall(function()
 			bindCharacterLifecycle(targetPlayer, entry)
 		end
 
-		local container = getESPContainer()
+		local container = getESPContainerSafe()
 
 		if not entry.Billboard or not entry.Billboard.Parent then
 			pcall(function()
@@ -6573,12 +7330,17 @@ pcall(function()
 		for _, otherPlayer in ipairs(Players:GetPlayers()) do
 			if otherPlayer ~= player then
 				pcall(function()
+					if not canSeeESPTarget(otherPlayer) then
+						clearPlayerESP(otherPlayer)
+						return
+					end
+
 					local char = otherPlayer.Character
 					local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
 					local hum = char and char:FindFirstChildOfClass("Humanoid")
 					local isAlive = char and head and hum and hum.Health > 0
 
-					local especial = DESTAQUES[string.lower(otherPlayer.Name)]
+					local especial = getEspecialInfo(otherPlayer)
 					local category = getTeamCategory(otherPlayer)
 					local teamColor = getTeamColor(otherPlayer, category)
 					local showBodyTeam = isTeamEnabled(category)
@@ -6603,10 +7365,10 @@ pcall(function()
 							entry.Highlight.Adornee = char
 							entry.Highlight.FillColor = teamColor
 							if especial then
-								-- cor do time, com contorno branco e brilho pulsando
 								local pulso = (math.sin(os.clock() * 5) + 1) / 2
+								local corEspecial = especial.cor or teamColor
 								entry.Highlight.OutlineColor = Color3.new(1, 1, 1)
-								entry.Highlight.FillColor = teamColor:Lerp(Color3.new(1, 1, 1), pulso * 0.35)
+								entry.Highlight.FillColor = corEspecial:Lerp(Color3.new(1, 1, 1), pulso * 0.35)
 								entry.Highlight.FillTransparency = 0.05 + pulso * 0.35
 							else
 								entry.Highlight.OutlineColor = teamColor
@@ -6620,21 +7382,31 @@ pcall(function()
 						if especial then
 							entry.Billboard.Size = UDim2.new(0, 260, 0, 44)
 							entry.Billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+						else
+							entry.Billboard.Size = UDim2.new(0, 200, 0, 38)
+							entry.Billboard.StudsOffset = Vector3.new(0, 2.3, 0)
 						end
 					end
 
 					if entry.NickLabel then
 						entry.NickLabel.Visible = showNick
 						if showNick then
-							entry.NickLabel.TextColor3 = teamColor
 							if especial then
+								local icone = tostring(especial.icone or "⭐")
+								local cargo = string.upper(tostring(especial.cargo or "DESTAQUE"))
+								entry.NickLabel.TextColor3 = especial.cor or teamColor
 								entry.NickLabel.Size = UDim2.new(1, 0, 0, 22)
 								entry.NickLabel.Font = Enum.Font.GothamBlack
 								entry.NickLabel.TextSize = 17
 								entry.NickLabel.TextStrokeTransparency = 0
-								entry.NickLabel.Text = especial.icone .. " " .. otherPlayer.DisplayName
-									.. " [" .. especial.cargo .. "] " .. especial.icone
+								entry.NickLabel.Text = icone .. " " .. otherPlayer.DisplayName
+									.. " [" .. cargo .. "] " .. icone
 							else
+								entry.NickLabel.TextColor3 = teamColor
+								entry.NickLabel.Size = UDim2.new(1, 0, 0, 18)
+								entry.NickLabel.Font = Enum.Font.GothamBold
+								entry.NickLabel.TextSize = 13
+								entry.NickLabel.TextStrokeTransparency = 0.2
 								entry.NickLabel.Text = otherPlayer.DisplayName .. " (@" .. otherPlayer.Name .. ")"
 							end
 						end
@@ -6646,7 +7418,7 @@ pcall(function()
 							local tName = otherPlayer.Team and tostring(otherPlayer.Team.Name) or category
 							entry.TeamNameLabel.Position = UDim2.new(0, 0, 0, especial and 23 or 18)
 							entry.TeamNameLabel.Text = "[" .. tName .. "]"
-							entry.TeamNameLabel.TextColor3 = teamColor
+							entry.TeamNameLabel.TextColor3 = (especial and especial.cor) or teamColor
 						end
 					end
 				end)
@@ -6734,6 +7506,13 @@ pcall(function()
 		})
 	end)
 
+	if type(_G.SwatOnDestaquesChanged) == "function" and not rawget(env, "_SwatESPDestaquesHooked") then
+		rawset(env, "_SwatESPDestaquesHooked", true)
+		_G.SwatOnDestaquesChanged(function()
+			task.defer(updateAllESP)
+		end)
+	end
+
 	if _G.SwatESPPlayerRemoving then
 		pcall(function()
 			_G.SwatESPPlayerRemoving:Disconnect()
@@ -6755,6 +7534,7 @@ pcall(function()
 		updateAllESP()
 	end)
 end)
+
 pcall(function()
 	local Players = game:GetService("Players")
 	local player = Players.LocalPlayer
