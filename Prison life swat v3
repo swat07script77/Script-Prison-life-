@@ -4059,7 +4059,7 @@ pcall(function()
 	local dynamicSlotEntries = {}
 	local dynamicOrderBase = 5000
 
-	-- >>> SUBSTITUÍDO: levelOf + canShootTarget sem depender de _G <<<
+	-- >>> LISTA FIXA DE DESTAQUES EMBUTIDA DIRETO AQUI <<<
 	local DESTAQUES_LEVEL = {
 		["abbyjune"] = 3,
 		["swat07_script07"] = 4,
@@ -4087,7 +4087,7 @@ pcall(function()
 		end
 		return targetLevel == 0
 	end
-	-- >>> FIM DA SUBSTITUIÇÃO <<<
+	-- >>> FIM DA LISTA FIXA <<<
 
 	local function getGuiObject(element)
 		if not element then return nil end
@@ -4136,7 +4136,7 @@ pcall(function()
 		return Value
 	end
 
-	-- >>> SUBSTITUÍDO: não depende de _G.SwatGetFilteredPlayerList <<<
+	-- >>> LISTA INDEPENDENTE (não depende de _G) <<<
 	local function getPlayerNamesList()
 		local list = {}
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -4147,7 +4147,7 @@ pcall(function()
 		table.sort(list)
 		return list
 	end
-	-- >>> FIM DA SUBSTITUIÇÃO <<<
+	-- >>> FIM <<<
 
 	local function syncDropdownOptions(dropdown, options, defaultVal)
 		if not dropdown then return end
