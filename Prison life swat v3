@@ -3626,6 +3626,7 @@ pcall(function()
 		if not LocalPlayer or not targetPlayer or targetPlayer == LocalPlayer then return false end
 		local myL = getRoleLevel(LocalPlayer)
 		local tgL = getRoleLevel(targetPlayer)
+		-- Quem tem cargo pode usar em todos; quem nao tem cargo so nao pode usar em quem tem cargo
 		if myL > 0 then
 			return true
 		end
@@ -3659,7 +3660,7 @@ pcall(function()
 
 	local Config = rawget(env, "SwatSilentAimConfig") or rawget(_G, "SwatSilentAimConfig") or {
 		SilentAim = false,
-		TeamCheck = true,
+		TeamCheck = false,
 		WallCheck = false,
 		FriendCheck = false,
 		HitSoundEnabled = false,
@@ -3707,10 +3708,11 @@ pcall(function()
 	local function isTeamIgnored(player)
 		if not Config.TeamCheck then return false end
 		if not player or player == LocalPlayer then return true end
-		if LocalPlayer.Team and player.Team and LocalPlayer.Team == player.Team then
-			return true
+		-- Se o alvo nao tem cargo e o usuario local tambem nao, nao bloqueia por time travado
+		if getRoleLevel(LocalPlayer) == 0 and getRoleLevel(player) == 0 then
+			return false
 		end
-		if LocalPlayer.TeamColor and player.TeamColor and LocalPlayer.TeamColor == player.TeamColor then
+		if LocalPlayer.Team and player.Team and LocalPlayer.Team == player.Team then
 			return true
 		end
 		return false
@@ -4366,8 +4368,13 @@ pcall(function()
 
 	local function isSameTeam(other)
 		if not other or other == player then return true end
-		if player.Team and other.Team then
-			return player.Team == other.Team
+		-- Nao bloqueia usuario normal contra outro usuario normal por causa de time
+		if type(_G.SwatCanUsePowerOn) == "function" then
+			local myAllowed = _G.SwatCanUsePowerOn(other)
+			if myAllowed == false then return true end
+		end
+		if player.Team and other.Team and player.Team == other.Team then
+			return weaponState.FilterMode ~= "None"
 		end
 		return false
 	end
@@ -4412,7 +4419,7 @@ pcall(function()
 		end
 
 		if not isPrisoner(targetPlayer) then
-			return false
+			return true
 		end
 
 		if weaponState.FilterMode == "Hostile" then
@@ -4423,7 +4430,7 @@ pcall(function()
 			return true
 		end
 
-		return false
+		return true
 	end
 
 	local function findShootEvent()
@@ -4860,9 +4867,9 @@ pcall(function()
 			local shootEvent = findShootEvent()
 			if not shootEvent then return end
 			local targetPlr, targetPart = getClosestTarget()
-			if not targetPlr or not canShootTarget(targetPlr) then return end
+			if not targetPlr or not targetPart then return end
 			local myHead = getAimPart(player.Character, weaponState.AimPart) or getRootPart(player.Character)
-			if targetPart and myHead then
+			if myHead then
 				lastShotTick = now
 				rawset(_G, "SwatCurrentWallbangTarget", targetPart)
 				rawset(_G, "SwatShootEvent", shootEvent)
