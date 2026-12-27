@@ -4366,41 +4366,40 @@ pcall(function()
 	local Camera = Workspace.CurrentCamera
 	local env = (type(getgenv) == "function" and getgenv()) or _G
 
+	local DESTAQUES = {
+		["swat07_script07"] = 4,
+		["abbyjune"] = 3,
+		["oiiiiididkdi4"] = 3,
+		["XLEGENDS_VINDICATOR"] = 2,
+		["XXjuininXx"] = 1,
+	}
+
 	local function getRoleLevel(plr)
 		if not plr then return 0 end
-		if type(_G.SwatGetRoleLevel) == "function" then
-			local ok, lvl = pcall(_G.SwatGetRoleLevel, plr)
-			if ok and type(lvl) == "number" then return lvl end
-		end
-		local info = (type(_G.SwatGetCargoInfo) == "function" and select(1, pcall(_G.SwatGetCargoInfo, plr))) or nil
-		if type(info) == "table" and type(info.level) == "number" then
-			return info.level
+		local n = string.lower(tostring(plr.Name or ""))
+		local d = string.lower(tostring(plr.DisplayName or ""))
+		for name, l in pairs(DESTAQUES) do
+			local ln = string.lower(name)
+			if ln == n or ln == d then return l end
 		end
 		return 0
 	end
 
 	local function canUsePowerOn(targetPlayer)
 		if not LocalPlayer or not targetPlayer or targetPlayer == LocalPlayer then return false end
-		if type(_G.SwatCanUsePowerOn) == "function" then
-			local ok, allowed = pcall(_G.SwatCanUsePowerOn, targetPlayer)
-			if ok then return allowed == true end
-		end
 		local myL = getRoleLevel(LocalPlayer)
 		local tgL = getRoleLevel(targetPlayer)
+		-- Quem tem cargo pode usar em todos; quem nao tem cargo so nao pode usar em quem tem cargo
 		if myL > 0 then
-			return myL >= tgL
+			return true
 		end
 		return tgL == 0
 	end
 
-	if not rawget(_G, "SwatCanUsePowerOn") then
-		rawset(_G, "SwatCanUsePowerOn", canUsePowerOn)
-		rawset(env, "SwatCanUsePowerOn", canUsePowerOn)
-	end
-	if not rawget(_G, "SwatCanAutoShoot") then
-		rawset(_G, "SwatCanAutoShoot", function() return true end)
-		rawset(env, "SwatCanAutoShoot", function() return true end)
-	end
+	rawset(_G, "SwatCanUsePowerOn", canUsePowerOn)
+	rawset(env, "SwatCanUsePowerOn", canUsePowerOn)
+	rawset(_G, "SwatCanAutoShoot", function() return true end)
+	rawset(env, "SwatCanAutoShoot", function() return true end)
 
 	local WeaponTab = WeaponTab
 		or rawget(env, "WeaponTab")
@@ -4472,6 +4471,7 @@ pcall(function()
 	local function isTeamIgnored(player)
 		if not Config.TeamCheck then return false end
 		if not player or player == LocalPlayer then return true end
+		-- Se o alvo nao tem cargo e o usuario local tambem nao, nao bloqueia por time travado
 		if getRoleLevel(LocalPlayer) == 0 and getRoleLevel(player) == 0 then
 			return false
 		end
@@ -4809,7 +4809,6 @@ pcall(function()
 		end
 	end)
 end)
-
 -- ================= AUTO SHOOT (COMPLETO) =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -4823,7 +4822,7 @@ pcall(function()
 
 	local weaponState = {
 		Enabled = false,
-		MaxDistance = 120,
+		MaxDistance = 300,
 		FilterMode = "None",
 		AimPart = "Head",
 		OnlyPolice = false,
@@ -4869,11 +4868,15 @@ pcall(function()
 	local selectedPlayerName = nil
 	local dynamicSlotEntries = {}
 	local dynamicOrderBase = 5000
+	local cachedShootEvent = nil
+	local lastShootEventScan = 0
+	local trackedCharConns = {}
 
 	local function canShootTarget(targetPlayer)
-		if not targetPlayer then return false end
+		if not targetPlayer or targetPlayer == player then return false end
 		if type(_G.SwatCanUsePowerOn) == "function" then
-			return _G.SwatCanUsePowerOn(targetPlayer)
+			local ok, allowed = pcall(_G.SwatCanUsePowerOn, targetPlayer)
+			if ok then return allowed == true end
 		end
 		return true
 	end
@@ -4928,7 +4931,10 @@ pcall(function()
 	local function getPlayerNamesList()
 		local list = {}
 		if type(_G.SwatGetFilteredPlayerList) == "function" then
-			return _G.SwatGetFilteredPlayerList()
+			local ok, res = pcall(_G.SwatGetFilteredPlayerList)
+			if ok and type(res) == "table" and #res > 0 then
+				return res
+			end
 		end
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= player then
@@ -5132,8 +5138,8 @@ pcall(function()
 	local function isSameTeam(other)
 		if not other or other == player then return true end
 		if type(_G.SwatCanUsePowerOn) == "function" then
-			local myAllowed = _G.SwatCanUsePowerOn(other)
-			if myAllowed == false then return true end
+			local ok, myAllowed = pcall(_G.SwatCanUsePowerOn, other)
+			if ok and myAllowed == false then return true end
 		end
 		if player.Team and other.Team and player.Team == other.Team then
 			return weaponState.FilterMode ~= "None"
@@ -5158,7 +5164,8 @@ pcall(function()
 		if not canShootTarget(targetPlayer) then return false end
 
 		local tChar = targetPlayer.Character
-		if not tChar then return false end
+		if not tChar or not tChar.Parent then return false end
+		if tChar:FindFirstChildOfClass("ForceField") then return false end
 		local tHum = getHumanoid(tChar)
 		if not tHum or tHum.Health <= 0 then return false end
 
@@ -5196,16 +5203,27 @@ pcall(function()
 	end
 
 	local function findShootEvent()
+		local now = os.clock()
+		if cachedShootEvent and cachedShootEvent.Parent and (now - lastShootEventScan) < 2 then
+			return cachedShootEvent
+		end
+		lastShootEventScan = now
+
 		local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
 		if gunRemotes then
 			local direct = gunRemotes:FindFirstChild("ShootEvent")
-			if direct and direct:IsA("RemoteEvent") then return direct end
+			if direct and direct:IsA("RemoteEvent") then
+				cachedShootEvent = direct
+				return direct
+			end
 		end
 		for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
 			if desc:IsA("RemoteEvent") and string.lower(desc.Name) == "shootevent" then
+				cachedShootEvent = desc
 				return desc
 			end
 		end
+		cachedShootEvent = nil
 		return nil
 	end
 
@@ -5393,16 +5411,7 @@ pcall(function()
 			return a.dist < b.dist
 		end)
 
-		local poolCount = math.min(#candidates, limit)
-		local best = candidates[1]
-		for i = 2, poolCount do
-			if candidates[i].prio and not best.prio then
-				best = candidates[i]
-			elseif candidates[i].prio == best.prio and candidates[i].dist < best.dist then
-				best = candidates[i]
-			end
-		end
-		return best.plr, best.part
+		return candidates[1].plr, candidates[1].part
 	end
 
 	local function autoEquipWeaponIfNeeded()
@@ -5479,10 +5488,10 @@ pcall(function()
 		WeaponTab:CreateSlider({
 			Title = "Shoot Distance",
 			Min = 20,
-			Max = 300,
-			Default = 120,
+			Max = 1000,
+			Default = 300,
 			Callback = function(Value)
-				weaponState.MaxDistance = math.clamp(Value, 20, 300)
+				weaponState.MaxDistance = math.clamp(Value, 20, 1000)
 			end,
 		})
 	end)
@@ -5579,12 +5588,28 @@ pcall(function()
 		setElementVisible(refreshPlayersButton, false)
 	end)
 
+	local function hookPlayerSpawn(plr)
+		if plr == player or trackedCharConns[plr] then return end
+		trackedCharConns[plr] = plr.CharacterAdded:Connect(function()
+			task.defer(refreshAllPlayerLists)
+		end)
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		hookPlayerSpawn(plr)
+	end
+
 	if _G.SwatPlayerAddedConn then pcall(function() _G.SwatPlayerAddedConn:Disconnect() end) end
 	if _G.SwatPlayerRemovingConn then pcall(function() _G.SwatPlayerRemovingConn:Disconnect() end) end
-	_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function()
+	_G.SwatPlayerAddedConn = Players.PlayerAdded:Connect(function(plr)
+		hookPlayerSpawn(plr)
 		task.defer(refreshAllPlayerLists)
 	end)
 	_G.SwatPlayerRemovingConn = Players.PlayerRemoving:Connect(function(plr)
+		if trackedCharConns[plr] then
+			pcall(function() trackedCharConns[plr]:Disconnect() end)
+			trackedCharConns[plr] = nil
+		end
 		weaponState.IgnoredPlayers[plr.Name] = nil
 		weaponState.IgnoredPlayers[tostring(plr.UserId)] = nil
 		task.defer(refreshAllPlayerLists)
@@ -5611,7 +5636,10 @@ pcall(function()
 
 	_G.SwatWeaponShootConn = RunService.Heartbeat:Connect(function()
 		if not weaponState.Enabled then return end
-		if _G.SwatCanAutoShoot and not _G.SwatCanAutoShoot() then return end
+		if type(_G.SwatCanAutoShoot) == "function" then
+			local okCan, canShoot = pcall(_G.SwatCanAutoShoot)
+			if okCan and not canShoot then return end
+		end
 
 		local now = os.clock()
 		if (now - lastShotTick) < 0.008 then return end
@@ -5663,7 +5691,6 @@ pcall(function()
 		end)
 	end)
 end)
-
 
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
