@@ -123,7 +123,7 @@ end)
 
 local SwatUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Libraryswat/refs/heads/main/The%20code"))()
 
-local Window = SwatUI:CreateWindow("prison life v4")
+local Window = SwatUI:CreateWindow("ST SCRIPT PRISON LIFE v4")
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -656,7 +656,6 @@ pcall(function()
 		})
 	end
 end)
-
 -- ================= AUTO GUN + BYPASS (FE INVISIBLE) =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -666,6 +665,7 @@ pcall(function()
 
 	if not MainTab then return end
 
+	local MAX_GUN_LIMIT = 2
 	local GUN_ORDER = { "MP5", "Dozer", "AK47", "M4A1", "M700", "FAL" }
 	local autoGunState = {
 		MP5 = false,
@@ -685,6 +685,7 @@ pcall(function()
 		FAL = { Title = "Auto FAL", Names = { "fal" }, Pos = Vector3.new(-900.7, 92.6, 2046.1) },
 	}
 
+	local rng = Random.new()
 	local lastAutoCheckClock = 0
 	local isGrabbingGun = false
 	local activeTweens = {}
@@ -737,12 +738,46 @@ pcall(function()
 		return false
 	end
 
+	local function countEnabledGuns()
+		local n = 0
+		for _, key in ipairs(GUN_ORDER) do
+			if autoGunState[key] then
+				n += 1
+			end
+		end
+		return math.min(n, MAX_GUN_LIMIT)
+	end
+
+	local function countOwnedGuns()
+		local n = 0
+		for _, key in ipairs(GUN_ORDER) do
+			if hasGun(key) then
+				n += 1
+			end
+		end
+		return n
+	end
+
+	local function pickRandomEnabledMissingGun()
+		local pool = {}
+		for _, key in ipairs(GUN_ORDER) do
+			if autoGunState[key] and not hasGun(key) then
+				table.insert(pool, key)
+			end
+		end
+		if #pool == 0 then return nil end
+		return pool[rng:NextInteger(1, #pool)]
+	end
+
 	_G.SwatHasGun = hasGun
 	_G.SwatGunBusy = false
 
 	local function ownGrabGun(gunKey)
 		local cfg = GUN_CONFIG[gunKey]
 		if not cfg or isGrabbingGun then return false end
+
+		local ownedNow = countOwnedGuns()
+		if ownedNow >= MAX_GUN_LIMIT then return false end
 
 		local char, hum, root = getCharacterParts(player.Character)
 		if not char or not hum or not root or hum.Health <= 0 then return false end
@@ -755,20 +790,33 @@ pcall(function()
 		pcall(function()
 			local savedCF = root.CFrame
 			local wasAnchored = root.Anchored
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-			root.CFrame = CFrame.new(cfg.Pos + Vector3.new(0, 1.5, 0))
+			local targetPos = cfg.Pos + Vector3.new(0, 1.5, 0)
+			local startClock = os.clock()
+			local deadline = startClock + 0.22
 
-			for _, obj in ipairs(workspace:GetChildren()) do
-				if obj:IsA("Tool") and matchesGunName(obj, cfg) then
-					pcall(function() hum:EquipTool(obj) end)
-					break
-				end
-			end
-
-			local deadline = os.clock() + 0.35
 			repeat
-				task.wait(0.05)
+				local _, curHum, curRoot = getCharacterParts(player.Character)
+				if not curHum or not curRoot or curHum.Health <= 0 then break end
+				if countOwnedGuns() >= MAX_GUN_LIMIT then break end
+
+				-- Tremor rápido e controlado para evitar travamento durante coleta
+				local tremor = Vector3.new(
+					rng:NextNumber(-0.14, 0.14),
+					rng:NextNumber(-0.08, 0.08),
+					rng:NextNumber(-0.14, 0.14)
+				)
+				curRoot.AssemblyLinearVelocity = Vector3.zero
+				curRoot.AssemblyAngularVelocity = Vector3.zero
+				curRoot.CFrame = CFrame.new(targetPos + tremor)
+
+				for _, obj in ipairs(workspace:GetChildren()) do
+					if obj:IsA("Tool") and matchesGunName(obj, cfg) then
+						pcall(function() curHum:EquipTool(obj) end)
+						break
+					end
+				end
+
+				RunService.Heartbeat:Wait()
 			until hasGun(gunKey) or os.clock() >= deadline
 
 			local _, curHum, curRoot = getCharacterParts(player.Character)
@@ -977,7 +1025,11 @@ pcall(function()
 				Callback = function(state)
 					autoGunState[key] = (state == true)
 					if autoGunState[key] then
-						task.spawn(ownGrabGun, key)
+						local ownedCount = countOwnedGuns()
+						local targetCount = countEnabledGuns()
+						if ownedCount < MAX_GUN_LIMIT and ownedCount < targetCount and not hasGun(key) then
+							task.spawn(ownGrabGun, key)
+						end
 					end
 				end,
 			})
@@ -989,22 +1041,28 @@ pcall(function()
 	end
 
 	_G.SwatAutoGunConn = RunService.Heartbeat:Connect(function()
-		if isGrabbingGun then return end
+		if isGrabbingGun or _G.SwatGunBusy then return end
 		local now = os.clock()
-		if (now - lastAutoCheckClock) < 0.55 then return end
+		if (now - lastAutoCheckClock) < 0.30 then return end
 
 		local _, hum, root = getCharacterParts(player.Character)
 		if not hum or not root or hum.Health <= 0 then return end
 
-		for _, key in ipairs(GUN_ORDER) do
-			if autoGunState[key] and not hasGun(key) then
-				lastAutoCheckClock = now
-				task.spawn(ownGrabGun, key)
-				break
-			end
+		local ownedCount = countOwnedGuns()
+		if ownedCount >= MAX_GUN_LIMIT then return end
+
+		local targetCount = countEnabledGuns()
+		if targetCount == 0 or ownedCount >= targetCount then return end
+
+		local chosenKey = pickRandomEnabledMissingGun()
+		if chosenKey then
+			lastAutoCheckClock = now
+			task.spawn(ownGrabGun, chosenKey)
 		end
 	end)
 end)
+
+
 pcall(function()
 	local Players = game:GetService("Players")
 	local player = Players.LocalPlayer
