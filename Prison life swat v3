@@ -3140,9 +3140,12 @@ pcall(function()
 		return closestPlayer
 	end
 
-	-- ================= AUTO KILL DROPDOWN COM FILTRO =================
+	-- ================= AUTO KILL DROPDOWN COM FILTRO (AUTO REFRESH) =================
 pcall(function()
 	local Players = game:GetService("Players")
+
+	local lastListSignature = ""
+	local autoRefreshRunning = true
 
 	local function getSafeFilteredList()
 		local rawList = {}
@@ -3167,7 +3170,17 @@ pcall(function()
 		return cleanList
 	end
 
-	local function applyDropdownList(list)
+	local function makeSignature(list)
+		return table.concat(list, "|")
+	end
+
+	local function applyDropdownList(list, force)
+		local signature = makeSignature(list)
+		if not force and signature == lastListSignature then
+			return
+		end
+		lastListSignature = signature
+
 		if #list == 0 then
 			autoKillState.SelectedPlayerName = nil
 		elseif not table.find(list, autoKillState.SelectedPlayerName) then
@@ -3210,7 +3223,7 @@ pcall(function()
 					autoKillState.SelectedPlayerName = chosen
 				else
 					autoKillState.SelectedPlayerName = nil
-					applyDropdownList(getSafeFilteredList())
+					applyDropdownList(getSafeFilteredList(), true)
 				end
 			end,
 		})
@@ -3221,19 +3234,34 @@ pcall(function()
 		if type(prevRefresh) == "function" then
 			pcall(prevRefresh)
 		end
-		applyDropdownList(getSafeFilteredList())
+		applyDropdownList(getSafeFilteredList(), true)
 	end
 
 	pcall(function()
 		targetTab:CreateButton({
 			Title = "Refresh Target List",
 			Callback = function()
-				applyDropdownList(getSafeFilteredList())
+				applyDropdownList(getSafeFilteredList(), true)
 			end,
 		})
 	end)
-end)
 
+	task.spawn(function()
+		while autoRefreshRunning do
+			task.wait(2)
+			if autoRefreshRunning then
+				local ok, list = pcall(getSafeFilteredList)
+				if ok and type(list) == "table" then
+					pcall(applyDropdownList, list, false)
+				end
+			end
+		end
+	end)
+
+	_G.SwatStopAutoRefresh = function()
+		autoRefreshRunning = false
+	end
+end)
 	pcall(function()
 		targetTab:CreateToggle({
 			Title = "Auto Kill",
@@ -10335,6 +10363,7 @@ pcall(function()
 		end
 	end
 
+
 	local initialList = getSafeAdminList()
 	selectedTargetName = initialList[1]
 
@@ -10377,8 +10406,27 @@ pcall(function()
 			end,
 		})
 	end)
-end)
 
+	if _G.SwatAdminAutoRefreshRunning then
+		_G.SwatAdminAutoRefreshRunning = false
+	end
+	_G.SwatAdminAutoRefreshRunning = true
+
+	task.spawn(function()
+		while _G.SwatAdminAutoRefreshRunning do
+			task.wait(2)
+			if not _G.SwatAdminAutoRefreshRunning then break end
+			pcall(function()
+				local newList = getSafeAdminList()
+				local sig = table.concat(newList, "|")
+				if sig ~= _G.SwatAdminLastSig then
+					_G.SwatAdminLastSig = sig
+					applyAdminDropdownList(newList)
+				end
+			end)
+		end
+	end)
+end)
 
 	pcall(function()
 		AdminTab:CreateButton({
@@ -21547,7 +21595,7 @@ local function toggleKnifeMenuTeam(state)
         for i = 1, 12 do stopKnifeSlotTeam(i) end
     end
 end
-    local slotOptions = {}
+        local slotOptions = {}
     for i = 1, 12 do table.insert(slotOptions, tostring(i)) end
 
     if TeamTab.CreateDropdown then
@@ -21620,14 +21668,14 @@ end
         })
     end)
 
-    Players.PlayerAdded:Connect(function()
-        task.wait(0.3)
-        local list = getPlayerListTeam()
+    local function refreshAllTeamWidgets(list)
         local function refresh(widgets)
             for _, w in ipairs(widgets) do
                 pcall(function()
                     if w.dropdown and type(w.dropdown.Update) == "function" then
                         w.dropdown:Update({ Options = list, Values = list })
+                    elseif w.dropdown and type(w.dropdown.Set) == "function" then
+                        w.dropdown:Set({ Options = list, Values = list })
                     end
                 end)
             end
@@ -21635,9 +21683,47 @@ end
         refresh(arrestWidgetsTeam)
         refresh(hvhWidgetsTeam)
         refresh(knifeWidgetsTeam)
+    end
+
+    if _G.SwatTeamAutoRefreshRunning then
+        _G.SwatTeamAutoRefreshRunning = false
+    end
+    _G.SwatTeamAutoRefreshRunning = true
+    _G.SwatTeamLastSig = ""
+
+    task.spawn(function()
+        while _G.SwatTeamAutoRefreshRunning do
+            task.wait(2)
+            if not _G.SwatTeamAutoRefreshRunning then break end
+            pcall(function()
+                local list = getPlayerListTeam()
+                local sig = table.concat(list, "|")
+                if sig ~= _G.SwatTeamLastSig then
+                    _G.SwatTeamLastSig = sig
+                    refreshAllTeamWidgets(list)
+                end
+            end)
+        end
+    end)
+
+    Players.PlayerAdded:Connect(function()
+        task.wait(0.3)
+        local list = getPlayerListTeam()
+        _G.SwatTeamLastSig = table.concat(list, "|")
+        refreshAllTeamWidgets(list)
+    end)
+
+    Players.PlayerRemoving:Connect(function(leaving)
+        task.wait(0.3)
+        pcall(function()
+            local list = getPlayerListTeam()
+            _G.SwatTeamLastSig = table.concat(list, "|")
+            refreshAllTeamWidgets(list)
+        end)
     end)
 
     getgenv()._SWAT_TEAM_CLEANUP = function()
+        _G.SwatTeamAutoRefreshRunning = false
         toggleArrestMenuTeam(false)
         toggleHvhMenuTeam(false)
         toggleKnifeMenuTeam(false)
