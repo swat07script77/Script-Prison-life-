@@ -1,6 +1,4 @@
 loadstring(game:HttpGet("https://pastebin.com/raw/szJzUbZd"))()
--- ================= FILTRO DE DESTAQUES (TOPO) =================
--- ================= CARGOS + FILTRO (TOPO) =================
 pcall(function()
 	local Players = game:GetService("Players")
 
@@ -35,11 +33,11 @@ pcall(function()
 
 	local function canSeeTarget(targetPlayer)
 		local lp = getLocalPlayer()
-		if not targetPlayer or targetPlayer == lp then return false end
+		if not lp or not targetPlayer or targetPlayer == lp then return false end
 		local myLevel = getMyLevel()
 		local targetInfo = getCargoInfo(targetPlayer)
 		local targetLevel = targetInfo and targetInfo.level or 0
-		if targetLevel > 0 and targetLevel >= myLevel then
+		if targetLevel > myLevel then
 			return false
 		end
 		return true
@@ -47,7 +45,7 @@ pcall(function()
 
 	local function canUsePowerOn(targetPlayer)
 		local lp = getLocalPlayer()
-		if not targetPlayer or targetPlayer == lp then return false end
+		if not lp or not targetPlayer or targetPlayer == lp then return false end
 		local myLevel = getMyLevel()
 		local targetInfo = getCargoInfo(targetPlayer)
 		local targetLevel = targetInfo and targetInfo.level or 0
@@ -3141,9 +3139,58 @@ pcall(function()
 
 		return closestPlayer
 	end
--- ================= AUTO KILL DROPDOWN COM FILTRO =================
+
+	-- ================= AUTO KILL DROPDOWN COM FILTRO =================
 pcall(function()
-	local initialList = _G.SwatGetFilteredPlayerList()
+	local Players = game:GetService("Players")
+
+	local function getSafeFilteredList()
+		local rawList = {}
+		if type(_G.SwatGetFilteredPlayerList) == "function" then
+			local ok, res = pcall(_G.SwatGetFilteredPlayerList)
+			if ok and type(res) == "table" then
+				rawList = res
+			end
+		end
+
+		local cleanList = {}
+		for _, entry in ipairs(rawList) do
+			local resolved = nil
+			if type(_G.SwatResolveFilteredPlayer) == "function" then
+				local ok, plr = pcall(_G.SwatResolveFilteredPlayer, entry)
+				if ok then resolved = plr end
+			end
+			if resolved and resolved ~= Players.LocalPlayer then
+				table.insert(cleanList, tostring(entry))
+			end
+		end
+		return cleanList
+	end
+
+	local function applyDropdownList(list)
+		if #list == 0 then
+			autoKillState.SelectedPlayerName = nil
+		elseif not table.find(list, autoKillState.SelectedPlayerName) then
+			autoKillState.SelectedPlayerName = list[1]
+		end
+
+		if TargetDropdown then
+			pcall(function()
+				if type(TargetDropdown.Update) == "function" then
+					TargetDropdown:Update({ Options = list, Values = list, Default = autoKillState.SelectedPlayerName })
+				elseif type(TargetDropdown.Set) == "function" then
+					TargetDropdown:Set({ Options = list, Values = list, Default = autoKillState.SelectedPlayerName })
+				elseif type(TargetDropdown.Refresh) == "function" then
+					TargetDropdown:Refresh(list)
+				end
+				if type(TargetDropdown.SetValue) == "function" then
+					TargetDropdown:SetValue(autoKillState.SelectedPlayerName)
+				end
+			end)
+		end
+	end
+
+	local initialList = getSafeFilteredList()
 	autoKillState.SelectedPlayerName = initialList[1]
 
 	pcall(function()
@@ -3153,37 +3200,40 @@ pcall(function()
 			Values = initialList,
 			Default = autoKillState.SelectedPlayerName,
 			Callback = function(Value)
-				if type(Value) == "table" then
-					autoKillState.SelectedPlayerName = Value[1]
+				local chosen = type(Value) == "table" and Value[1] or Value
+				local resolved = nil
+				if chosen and type(_G.SwatResolveFilteredPlayer) == "function" then
+					local ok, plr = pcall(_G.SwatResolveFilteredPlayer, chosen)
+					if ok then resolved = plr end
+				end
+				if resolved then
+					autoKillState.SelectedPlayerName = chosen
 				else
-					autoKillState.SelectedPlayerName = Value
+					autoKillState.SelectedPlayerName = nil
+					applyDropdownList(getSafeFilteredList())
 				end
 			end,
 		})
 	end)
 
+	local prevRefresh = _G.SwatRefreshAllLists
+	_G.SwatRefreshAllLists = function()
+		if type(prevRefresh) == "function" then
+			pcall(prevRefresh)
+		end
+		applyDropdownList(getSafeFilteredList())
+	end
+
 	pcall(function()
 		targetTab:CreateButton({
 			Title = "Refresh Target List",
 			Callback = function()
-				local list = _G.SwatGetFilteredPlayerList()
-				autoKillState.SelectedPlayerName = list[1]
-				if TargetDropdown then
-					pcall(function()
-						if type(TargetDropdown.Update) == "function" then
-							TargetDropdown:Update({ Options = list, Values = list })
-						elseif type(TargetDropdown.Set) == "function" then
-							TargetDropdown:Set({ Options = list, Values = list })
-						elseif type(TargetDropdown.Refresh) == "function" then
-							TargetDropdown:Refresh(list)
-						end
-					end)
-				end
+				applyDropdownList(getSafeFilteredList())
 			end,
 		})
 	end)
 end)
-	
+
 	pcall(function()
 		targetTab:CreateToggle({
 			Title = "Auto Kill",
@@ -10237,7 +10287,55 @@ pcall(function()
 
 -- ================= UI DA ABA ADMIN =================
 pcall(function()
-	local initialList = _G.SwatGetFilteredPlayerList()
+	local Players = game:GetService("Players")
+
+	local function getSafeAdminList()
+		local rawList = {}
+		if type(_G.SwatGetFilteredPlayerList) == "function" then
+			local ok, res = pcall(_G.SwatGetFilteredPlayerList)
+			if ok and type(res) == "table" then
+				rawList = res
+			end
+		end
+
+		local cleanList = {}
+		for _, entry in ipairs(rawList) do
+			local resolved = nil
+			if type(_G.SwatResolveFilteredPlayer) == "function" then
+				local ok, plr = pcall(_G.SwatResolveFilteredPlayer, entry)
+				if ok then resolved = plr end
+			end
+			if resolved and resolved ~= Players.LocalPlayer then
+				table.insert(cleanList, tostring(entry))
+			end
+		end
+		return cleanList
+	end
+
+	local function applyAdminDropdownList(list)
+		if #list == 0 then
+			selectedTargetName = nil
+		elseif not table.find(list, selectedTargetName) then
+			selectedTargetName = list[1]
+		end
+
+		if targetDropdown then
+			pcall(function()
+				if type(targetDropdown.Update) == "function" then
+					targetDropdown:Update({ Options = list, Values = list, Default = selectedTargetName })
+				elseif type(targetDropdown.Set) == "function" then
+					targetDropdown:Set({ Options = list, Values = list, Default = selectedTargetName })
+				elseif type(targetDropdown.Refresh) == "function" then
+					targetDropdown:Refresh(list)
+				end
+				if type(targetDropdown.SetValue) == "function" then
+					targetDropdown:SetValue(selectedTargetName)
+				end
+			end)
+		end
+	end
+
+	local initialList = getSafeAdminList()
 	selectedTargetName = initialList[1]
 
 	pcall(function()
@@ -10247,36 +10345,40 @@ pcall(function()
 			Values = initialList,
 			Default = selectedTargetName,
 			Callback = function(Value)
-				if type(Value) == "table" then
-					selectedTargetName = Value[1]
+				local chosen = type(Value) == "table" and Value[1] or Value
+				local resolved = nil
+				if chosen and type(_G.SwatResolveFilteredPlayer) == "function" then
+					local ok, plr = pcall(_G.SwatResolveFilteredPlayer, chosen)
+					if ok then resolved = plr end
+				end
+				if resolved then
+					selectedTargetName = chosen
 				else
-					selectedTargetName = Value
+					selectedTargetName = nil
+					applyAdminDropdownList(getSafeAdminList())
 				end
 			end,
 		})
 	end)
 
+	local prevAdminRefresh = _G.SwatRefreshAllLists
+	_G.SwatRefreshAllLists = function()
+		if type(prevAdminRefresh) == "function" then
+			pcall(prevAdminRefresh)
+		end
+		applyAdminDropdownList(getSafeAdminList())
+	end
+
 	pcall(function()
 		AdminTab:CreateButton({
 			Title = "Refresh Target List",
 			Callback = function()
-				local list = _G.SwatGetFilteredPlayerList()
-				selectedTargetName = list[1]
-				if targetDropdown then
-					pcall(function()
-						if type(targetDropdown.Update) == "function" then
-							targetDropdown:Update({ Options = list, Values = list })
-						elseif type(targetDropdown.Set) == "function" then
-							targetDropdown:Set({ Options = list, Values = list })
-						elseif type(targetDropdown.Refresh) == "function" then
-							targetDropdown:Refresh(list)
-						end
-					end)
-				end
+				applyAdminDropdownList(getSafeAdminList())
 			end,
 		})
 	end)
 end)
+
 
 	pcall(function()
 		AdminTab:CreateButton({
@@ -21053,7 +21155,8 @@ pcall(function()
         end)
     end
 
-    -- ================= SLOTS TEAM COM FILTRO =================
+    
+-- ================= SLOTS TEAM COM FILTRO =================
 local arrestMenuVisibleTeam = false
 local hvhMenuVisibleTeam = false
 local knifeMenuVisibleTeam = false
@@ -21061,6 +21164,70 @@ local knifeMenuVisibleTeam = false
 local arrestWidgetsTeam = {}
 local hvhWidgetsTeam = {}
 local knifeWidgetsTeam = {}
+
+local function getSafeTeamPlayerList()
+    local Players = game:GetService("Players")
+    local rawList = {}
+    if type(_G.SwatGetFilteredPlayerList) == "function" then
+        local ok, res = pcall(_G.SwatGetFilteredPlayerList)
+        if ok and type(res) == "table" then
+            rawList = res
+        end
+    end
+
+    local cleanList = {}
+    for _, entry in ipairs(rawList) do
+        local resolved = nil
+        if type(_G.SwatResolveFilteredPlayer) == "function" then
+            local ok, plr = pcall(_G.SwatResolveFilteredPlayer, entry)
+            if ok then resolved = plr end
+        end
+        if resolved and resolved ~= Players.LocalPlayer then
+            table.insert(cleanList, tostring(entry))
+        end
+    end
+    return cleanList
+end
+
+local function resolveSafeTeamTarget(sel)
+    local Players = game:GetService("Players")
+    if not sel or sel == "" then return nil end
+    local resolved = nil
+    if type(_G.SwatResolveFilteredPlayer) == "function" then
+        local ok, plr = pcall(_G.SwatResolveFilteredPlayer, sel)
+        if ok then resolved = plr end
+    end
+    if not resolved or resolved == Players.LocalPlayer then return nil end
+    if type(_G.SwatCanUsePowerOn) == "function" then
+        local ok, allowed = pcall(_G.SwatCanUsePowerOn, resolved)
+        if not ok or not allowed then return nil end
+    end
+    return resolved
+end
+
+local function syncDropdownWidget(dropdownWidget, list, currentSelected)
+    if not dropdownWidget then return currentSelected end
+    local nextSelected = currentSelected
+    if #list == 0 then
+        nextSelected = ""
+    elseif not table.find(list, nextSelected) then
+        nextSelected = list[1]
+    end
+
+    pcall(function()
+        if type(dropdownWidget.Update) == "function" then
+            dropdownWidget:Update({ Options = list, Values = list, List = list, Items = list, Default = nextSelected })
+        elseif type(dropdownWidget.Set) == "function" then
+            dropdownWidget:Set({ Options = list, Values = list, List = list, Items = list, Default = nextSelected })
+        elseif type(dropdownWidget.Refresh) == "function" then
+            dropdownWidget:Refresh(list)
+        end
+        if type(dropdownWidget.SetValue) == "function" then
+            dropdownWidget:SetValue(nextSelected)
+        end
+    end)
+    return nextSelected
+end
 
 local function destroyWidgetsTeam(widgets)
     for _, w in ipairs(widgets) do
@@ -21088,14 +21255,30 @@ local function buildArrestSlotTeam(slotIndex)
         arrestSlotsStateTeam[slotIndex] = slotState
     end
 
-    local playerList = _G.SwatGetFilteredPlayerList()
+    local playerList = getSafeTeamPlayerList()
     local defaultTarget = playerList[1] or ""
     local selected = defaultTarget
     local dropdownWidget = nil
     local toggleWidget = nil
 
     local function getCurrentTarget()
-        return _G.SwatResolveFilteredPlayer(selected)
+        return resolveSafeTeamTarget(selected)
+    end
+
+    local function handlePicked(v)
+        local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+        local candidate = picked and tostring(picked) or ""
+        if resolveSafeTeamTarget(candidate) then
+            selected = candidate
+        else
+            selected = ""
+            stopArrestSlotTeam(slotIndex)
+            pcall(function()
+                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+            end)
+            playerList = getSafeTeamPlayerList()
+            selected = syncDropdownWidget(dropdownWidget, playerList, selected)
+        end
     end
 
     if TeamTab.CreateDropdown then
@@ -21107,18 +21290,12 @@ local function buildArrestSlotTeam(slotIndex)
                 List = playerList,
                 Items = playerList,
                 Default = defaultTarget,
-                Callback = function(v)
-                    local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-                    if picked then selected = tostring(picked) end
-                end,
+                Callback = handlePicked,
             })
         end)
     elseif TeamTab.AddDropdown then
         pcall(function()
-            dropdownWidget = TeamTab:AddDropdown("Arrest Team - Target " .. tostring(slotIndex), playerList, defaultTarget, function(v)
-                local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-                if picked then selected = tostring(picked) end
-            end)
+            dropdownWidget = TeamTab:AddDropdown("Arrest Team - Target " .. tostring(slotIndex), playerList, defaultTarget, handlePicked)
         end)
     end
 
@@ -21129,13 +21306,34 @@ local function buildArrestSlotTeam(slotIndex)
             Callback = function(state)
                 if state then
                     local target = getCurrentTarget()
-                    if target then startArrestSlotTeam(slotIndex, target, getCurrentTarget) end
+                    if target then
+                        startArrestSlotTeam(slotIndex, target, getCurrentTarget)
+                    else
+                        pcall(function()
+                            if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+                        end)
+                    end
                 else
                     stopArrestSlotTeam(slotIndex)
                 end
             end,
         })
     end)
+
+    local prevRefresh = _G.SwatRefreshAllLists
+    _G.SwatRefreshAllLists = function()
+        if type(prevRefresh) == "function" then
+            pcall(prevRefresh)
+        end
+        playerList = getSafeTeamPlayerList()
+        selected = syncDropdownWidget(dropdownWidget, playerList, selected)
+        if not resolveSafeTeamTarget(selected) then
+            stopArrestSlotTeam(slotIndex)
+            pcall(function()
+                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+            end)
+        end
+    end
 
     return { dropdown = dropdownWidget, toggle = toggleWidget }
 end
@@ -21152,14 +21350,30 @@ local function buildHvhSlotTeam(slotIndex)
         hvhSlotsStateTeam[slotIndex] = slotState
     end
 
-    local playerList = _G.SwatGetFilteredPlayerList()
+    local playerList = getSafeTeamPlayerList()
     local defaultTarget = playerList[1] or ""
     local selected = defaultTarget
     local dropdownWidget = nil
     local toggleWidget = nil
 
     local function getCurrentTarget()
-        return _G.SwatResolveFilteredPlayer(selected)
+        return resolveSafeTeamTarget(selected)
+    end
+
+    local function handlePicked(v)
+        local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+        local candidate = picked and tostring(picked) or ""
+        if resolveSafeTeamTarget(candidate) then
+            selected = candidate
+        else
+            selected = ""
+            stopHvhSlotTeam(slotIndex)
+            pcall(function()
+                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+            end)
+            playerList = getSafeTeamPlayerList()
+            selected = syncDropdownWidget(dropdownWidget, playerList, selected)
+        end
     end
 
     if TeamTab.CreateDropdown then
@@ -21171,18 +21385,12 @@ local function buildHvhSlotTeam(slotIndex)
                 List = playerList,
                 Items = playerList,
                 Default = defaultTarget,
-                Callback = function(v)
-                    local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-                    if picked then selected = tostring(picked) end
-                end,
+                Callback = handlePicked,
             })
         end)
     elseif TeamTab.AddDropdown then
         pcall(function()
-            dropdownWidget = TeamTab:AddDropdown("HvH V2 Team - Target " .. tostring(slotIndex), playerList, defaultTarget, function(v)
-                local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-                if picked then selected = tostring(picked) end
-            end)
+            dropdownWidget = TeamTab:AddDropdown("HvH V2 Team - Target " .. tostring(slotIndex), playerList, defaultTarget, handlePicked)
         end)
     end
 
@@ -21193,13 +21401,34 @@ local function buildHvhSlotTeam(slotIndex)
             Callback = function(state)
                 if state then
                     local target = getCurrentTarget()
-                    if target then startHvhSlotTeam(slotIndex, target, getCurrentTarget) end
+                    if target then
+                        startHvhSlotTeam(slotIndex, target, getCurrentTarget)
+                    else
+                        pcall(function()
+                            if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+                        end)
+                    end
                 else
                     stopHvhSlotTeam(slotIndex)
                 end
             end,
         })
     end)
+
+    local prevRefresh = _G.SwatRefreshAllLists
+    _G.SwatRefreshAllLists = function()
+        if type(prevRefresh) == "function" then
+            pcall(prevRefresh)
+        end
+        playerList = getSafeTeamPlayerList()
+        selected = syncDropdownWidget(dropdownWidget, playerList, selected)
+        if not resolveSafeTeamTarget(selected) then
+            stopHvhSlotTeam(slotIndex)
+            pcall(function()
+                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+            end)
+        end
+    end
 
     return { dropdown = dropdownWidget, toggle = toggleWidget }
 end
