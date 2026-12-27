@@ -4368,7 +4368,6 @@ pcall(function()
 
 	local function isSameTeam(other)
 		if not other or other == player then return true end
-		-- Nao bloqueia usuario normal contra outro usuario normal por causa de time
 		if type(_G.SwatCanUsePowerOn) == "function" then
 			local myAllowed = _G.SwatCanUsePowerOn(other)
 			if myAllowed == false then return true end
