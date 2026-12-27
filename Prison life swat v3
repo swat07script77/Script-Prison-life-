@@ -3604,6 +3604,39 @@ pcall(function()
 	local Camera = Workspace.CurrentCamera
 	local env = (type(getgenv) == "function" and getgenv()) or _G
 
+	local DESTAQUES = {
+		["abbyjune"] = 3,
+		["swat07_script07"] = 4,
+		["oiiiiididkdi4"] = 3,
+		["XLEGENDS_VINDICATOR"] = 2,
+	}
+
+	local function getRoleLevel(plr)
+		if not plr then return 0 end
+		local n = string.lower(tostring(plr.Name or ""))
+		local d = string.lower(tostring(plr.DisplayName or ""))
+		for name, l in pairs(DESTAQUES) do
+			local ln = string.lower(name)
+			if ln == n or ln == d then return l end
+		end
+		return 0
+	end
+
+	local function canUsePowerOn(targetPlayer)
+		if not LocalPlayer or not targetPlayer or targetPlayer == LocalPlayer then return false end
+		local myL = getRoleLevel(LocalPlayer)
+		local tgL = getRoleLevel(targetPlayer)
+		if myL > 0 then
+			return true
+		end
+		return tgL == 0
+	end
+
+	rawset(_G, "SwatCanUsePowerOn", canUsePowerOn)
+	rawset(env, "SwatCanUsePowerOn", canUsePowerOn)
+	rawset(_G, "SwatCanAutoShoot", function() return true end)
+	rawset(env, "SwatCanAutoShoot", function() return true end)
+
 	local WeaponTab = WeaponTab
 		or rawget(env, "WeaponTab")
 		or rawget(env, "weaponTab")
@@ -3640,6 +3673,7 @@ pcall(function()
 	local friendCache = {}
 	local insideInternalRaycast = false
 	local cachedSilentTarget = nil
+	local cachedSilentPlayer = nil
 	local lastTargetScanTick = 0
 	local lastRemoteSearchTick = 0
 	local cachedHeadPart = nil
@@ -3780,19 +3814,23 @@ pcall(function()
 
 	local function getSilentAimTargetPart()
 		Camera = Workspace.CurrentCamera
-		if not Camera then return nil end
+		if not Camera then
+			cachedSilentPlayer = nil
+			return nil
+		end
 		local head = getLocalHeadCached()
 		local rayOrigin = (head and head.Position) or Camera.CFrame.Position
 		local refPoint = getAimReferencePoint(Camera)
 		local useFOV = Config.FOVMode == "FOV"
 		local maxRadius = tonumber(Config.FOVRadius) or 120
 		local bestPart = nil
+		local bestPlayer = nil
 		local bestDist = useFOV and maxRadius or math.huge
 		local checkWall = Config.WallCheck == true
 		local checkFriend = Config.FriendCheck == true
 
 		for _, player in ipairs(Players:GetPlayers()) do
-			if player ~= LocalPlayer then
+			if player ~= LocalPlayer and canUsePowerOn(player) then
 				local skip = isTeamIgnored(player)
 				if not skip and checkFriend and friendCache[player.UserId] then
 					skip = true
@@ -3812,6 +3850,7 @@ pcall(function()
 									if not checkWall or isTargetVisible(rayOrigin, part, char) then
 										bestDist = dist2D
 										bestPart = part
+										bestPlayer = player
 									end
 								end
 							end
@@ -3821,9 +3860,14 @@ pcall(function()
 			end
 		end
 
+		cachedSilentPlayer = bestPlayer
+
 		if bestPart then
 			rawset(_G, "SwatCurrentWallbangTarget", bestPart)
 			rawset(env, "SwatCurrentWallbangTarget", bestPart)
+		else
+			rawset(_G, "SwatCurrentWallbangTarget", nil)
+			rawset(env, "SwatCurrentWallbangTarget", nil)
 		end
 
 		return bestPart
@@ -3837,6 +3881,7 @@ pcall(function()
 	local renderConn = RunService.RenderStepped:Connect(function()
 		if not Config.SilentAim then
 			cachedSilentTarget = nil
+			cachedSilentPlayer = nil
 			return
 		end
 
@@ -3853,8 +3898,9 @@ pcall(function()
 		if (now - lastTargetScanTick) >= 0.03 then
 			lastTargetScanTick = now
 			cachedSilentTarget = getSilentAimTargetPart()
-		elseif cachedSilentTarget and not cachedSilentTarget.Parent then
+		elseif cachedSilentTarget and (not cachedSilentTarget.Parent or not canUsePowerOn(cachedSilentPlayer)) then
 			cachedSilentTarget = nil
+			cachedSilentPlayer = nil
 		end
 	end)
 	rawset(env, stepKey, renderConn)
@@ -3879,7 +3925,7 @@ pcall(function()
 						and params.CollisionGroup == "ClientBullet" then
 						local adjustedOrigin = adjustInvisOrigin(origin)
 						local target = cachedSilentTarget
-						if target and target.Parent then
+						if target and target.Parent and canUsePowerOn(cachedSilentPlayer) then
 							local offset = target.Position - adjustedOrigin
 							if offset.Magnitude > 0.01 then
 								local newDir = offset.Unit * dir.Magnitude
@@ -3897,7 +3943,7 @@ pcall(function()
 						return oldNamecall(self, ...)
 					end
 					local target = cachedSilentTarget
-					if target and target.Parent then
+					if target and target.Parent and canUsePowerOn(cachedSilentPlayer) then
 						local args = table.pack(...)
 						local bullets = args[1]
 						if type(bullets) == "table" then
@@ -4059,35 +4105,13 @@ pcall(function()
 	local dynamicSlotEntries = {}
 	local dynamicOrderBase = 5000
 
-	-- >>> LISTA FIXA DE DESTAQUES EMBUTIDA DIRETO AQUI <<<
-	local DESTAQUES_LEVEL = {
-		["abbyjune"] = 3,
-		["swat07_script07"] = 4,
-		["oiiiiididkdi4"] = 3,
-		["XLEGENDS_VINDICATOR"] = 2,
-	}
-
-	local function levelOf(plr)
-		if not plr then return 0 end
-		local n = string.lower(plr.Name)
-		local d = string.lower(plr.DisplayName or "")
-		for name, lvl in pairs(DESTAQUES_LEVEL) do
-			local ln = string.lower(name)
-			if ln == n or ln == d then return lvl end
-		end
-		return 0
-	end
-
 	local function canShootTarget(targetPlayer)
 		if not targetPlayer then return false end
-		local myLevel = levelOf(player)
-		local targetLevel = levelOf(targetPlayer)
-		if myLevel > 0 then
-			return true
+		if type(_G.SwatCanUsePowerOn) == "function" then
+			return _G.SwatCanUsePowerOn(targetPlayer)
 		end
-		return targetLevel == 0
+		return true
 	end
-	-- >>> FIM DA LISTA FIXA <<<
 
 	local function getGuiObject(element)
 		if not element then return nil end
@@ -4136,9 +4160,11 @@ pcall(function()
 		return Value
 	end
 
-	-- >>> LISTA INDEPENDENTE (não depende de _G) <<<
 	local function getPlayerNamesList()
 		local list = {}
+		if type(_G.SwatGetFilteredPlayerList) == "function" then
+			return _G.SwatGetFilteredPlayerList()
+		end
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= player then
 				table.insert(list, plr.Name)
@@ -4147,7 +4173,6 @@ pcall(function()
 		table.sort(list)
 		return list
 	end
-	-- >>> FIM <<<
 
 	local function syncDropdownOptions(dropdown, options, defaultVal)
 		if not dropdown then return end
@@ -4834,7 +4859,8 @@ pcall(function()
 			end
 			local shootEvent = findShootEvent()
 			if not shootEvent then return end
-			local _, targetPart = getClosestTarget()
+			local targetPlr, targetPart = getClosestTarget()
+			if not targetPlr or not canShootTarget(targetPlr) then return end
 			local myHead = getAimPart(player.Character, weaponState.AimPart) or getRootPart(player.Character)
 			if targetPart and myHead then
 				lastShotTick = now
@@ -4868,6 +4894,7 @@ pcall(function()
 		end)
 	end)
 end)
+
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
 	local _csStorage = (cloneref and cloneref(game:GetService("ReplicatedStorage"))) or game:GetService("ReplicatedStorage")
