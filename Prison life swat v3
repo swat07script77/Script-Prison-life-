@@ -3589,7 +3589,6 @@ WeaponTab:CreateSlider({
 		if fireDelayEnabled then updateAllWeapons() end
 	end,
 })
-
 -- ================= SILENT AIM =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -3818,7 +3817,6 @@ pcall(function()
 			end
 		end
 
-		-- 🔥 Expor o alvo atual do Silent Aim para o Wallbang
 		if bestPart then
 			rawset(_G, "SwatCurrentWallbangTarget", bestPart)
 			rawset(env, "SwatCurrentWallbangTarget", bestPart)
@@ -4057,6 +4055,7 @@ pcall(function()
 	local dynamicSlotEntries = {}
 	local dynamicOrderBase = 5000
 
+	-- >>> ÚNICA MUDANÇA: agora respeita cargo (DESTAQUES) <<<
 	local function canShootTarget(targetPlayer)
 		if not targetPlayer then return false end
 		if type(_G.SwatCanUsePowerOn) == "function" then
@@ -4064,6 +4063,7 @@ pcall(function()
 		end
 		return true
 	end
+	-- >>> FIM DA MUDANÇA <<<
 
 	local function getGuiObject(element)
 		if not element then return nil end
@@ -4715,7 +4715,7 @@ pcall(function()
 	pcall(function()
 		WeaponTab:CreateToggle({
 			Title = "Auto Reload",
-				Default = false,
+			Default = false,
 			Callback = function(Value)
 				autoReloadEnabled = (Value == true)
 			end,
@@ -22174,4 +22174,4 @@ pcall(function()
         stopAutoArrestAll()
         stopAutoKick()
     end
-end)
+end) 
