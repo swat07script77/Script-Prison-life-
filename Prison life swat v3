@@ -24793,7 +24793,6 @@ pcall(function()
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and char:FindFirstChild("HumanoidRootPart")
 
-			-- Quem confirma a ação é sempre o próprio alvo, nunca o dono/sub
 			if action == "kill" or action == "killall" then
 				sendChatMessage("confirme st " .. LocalPlayer.Name .. " " .. action)
 				task.wait(0.15)
@@ -25298,15 +25297,6 @@ pcall(function()
 			end,
 		})
 	end
-
-	task.spawn(function()
-		while active do
-			task.wait(2.0)
-			updateDropdown()
-		end
-	end)
-
-	task.defer(updateDropdown)
 
 	env._SWAT_ADMIN_CARGO_CLEANUP = function()
 		active = false
