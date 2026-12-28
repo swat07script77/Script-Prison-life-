@@ -24708,6 +24708,7 @@ pcall(function()
 	end
 
 	local conns = {}
+	local active = true
 	local function trackConn(c)
 		table.insert(conns, c)
 		return c
@@ -24947,10 +24948,8 @@ pcall(function()
 		if type(messageText) ~= "string" then return end
 		handleNormalUserChat(senderPlayer, messageText)
 
-		if isSTConfirmation(messageText) then
-			if senderPlayer then
-				registerSTUser(senderPlayer)
-			end
+		if isSTConfirmation(messageText) and senderPlayer then
+			registerSTUser(senderPlayer)
 		end
 	end
 
@@ -25000,6 +24999,7 @@ pcall(function()
 
 	if not isDonoOuSub(LocalPlayer) then
 		env._SWAT_ADMIN_CARGO_CLEANUP = function()
+			active = false
 			for i = #conns, 1, -1 do
 				pcall(function() conns[i]:Disconnect() end)
 				conns[i] = nil
@@ -25169,7 +25169,7 @@ pcall(function()
 	end
 
 	task.spawn(function()
-		while env._SWAT_ADMIN_CARGO_CLEANUP do
+		while active do
 			task.wait(2.0)
 			updateDropdown()
 		end
@@ -25178,10 +25178,12 @@ pcall(function()
 	task.defer(updateDropdown)
 
 	env._SWAT_ADMIN_CARGO_CLEANUP = function()
+		active = false
 		for i = #conns, 1, -1 do
 			pcall(function() conns[i]:Disconnect() end)
 			conns[i] = nil
 		end
 	end
 end)
+
 
