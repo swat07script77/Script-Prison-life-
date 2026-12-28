@@ -24672,3 +24672,331 @@ pcall(function()
         stopAutoKick()
     end
 end)
+pcall(function()
+	local Players = game:GetService("Players")
+	local TextChatService = game:GetService("TextChatService")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local LocalPlayer = Players.LocalPlayer
+
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+	if env._SWAT_ADMIN_CARGO_CLEANUP then
+		pcall(env._SWAT_ADMIN_CARGO_CLEANUP)
+	end
+
+	local function RGB(r, g, b)
+		return Color3.fromRGB(r, g, b)
+	end
+
+	local DESTAQUES = {
+		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
+		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
+		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "⭐", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
+		["xlegends_vindicator"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+		["xxjuininxx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+	}
+
+	local function getCargoInfo(plr)
+		if not plr then return nil end
+		local key = string.lower(tostring(plr.Name or ""))
+		return DESTAQUES[key]
+	end
+
+	local function isDonoOuSub(plr)
+		local info = getCargoInfo(plr)
+		if not info then return false end
+		return info.tipo == "dono" or info.tipo == "sub"
+	end
+
+	local conns = {}
+	local function trackConn(c)
+		table.insert(conns, c)
+		return c
+	end
+
+	local function sendChatMessage(msg)
+		pcall(function()
+			if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+				local channels = TextChatService:FindFirstChild("TextChannels")
+				local general = channels and (channels:FindFirstChild("RBXGeneral") or channels:FindFirstChildOfClass("TextChannel"))
+				if general then
+					general:SendAsync(msg)
+					return
+				end
+			end
+			local sayEvent = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+				and ReplicatedStorage.DefaultChatSystemChatEvents:FindFirstChild("SayMessageRequest")
+			if sayEvent then
+				sayEvent:FireServer(msg, "All")
+			end
+		end)
+	end
+
+	local lastReplyAt = 0
+	local function handleNormalUserCheck(senderPlayer, messageText)
+		if isDonoOuSub(LocalPlayer) then return end
+		if not senderPlayer or senderPlayer == LocalPlayer then return end
+		if not isDonoOuSub(senderPlayer) then return end
+		if type(messageText) ~= "string" then return end
+
+		local lowerMsg = string.lower(messageText)
+		if string.find(lowerMsg, "st user check", 1, true) then
+			local now = os.clock()
+			if now - lastReplyAt < 6.0 then return end
+			lastReplyAt = now
+			task.delay(0.35, function()
+				sendChatMessage("I'm using ST SCRIPT")
+			end)
+		end
+	end
+
+	local ACTION_CONFIG = {
+		st_check = { delay = 5.0, lastUsed = 0, dots = 0 },
+		kill     = { delay = 1.0, lastUsed = 0, dots = 0 },
+		kick     = { delay = 1.0, lastUsed = 0, dots = 0 },
+	}
+
+	local function performSignalAction(actionType)
+		local char = LocalPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum then return end
+
+		local originalCFrame = root.CFrame
+		local rng = Random.new()
+
+		if actionType == "st_check" then
+			local offset = Vector3.new(rng:NextNumber(-2.5, 2.5), rng:NextNumber(0.5, 2.0), rng:NextNumber(-2.5, 2.5))
+			pcall(function()
+				root.CFrame = originalCFrame * CFrame.new(offset)
+				task.wait(0.12)
+				root.CFrame = originalCFrame
+			end)
+		elseif actionType == "kill" then
+			local offset = Vector3.new(rng:NextNumber(-6, -2), rng:NextNumber(1.5, 4.0), rng:NextNumber(2, 6))
+			pcall(function()
+				root.CFrame = originalCFrame * CFrame.new(offset) * CFrame.Angles(0, math.rad(rng:NextInteger(45, 135)), 0)
+				task.wait(0.15)
+				root.CFrame = originalCFrame
+			end)
+		elseif actionType == "kick" then
+			local offset = Vector3.new(rng:NextNumber(2, 6), rng:NextNumber(3.0, 6.0), rng:NextNumber(-6, -2))
+			pcall(function()
+				root.CFrame = originalCFrame * CFrame.new(offset) * CFrame.Angles(0, math.rad(rng:NextInteger(-135, -45)), 0)
+				task.wait(0.15)
+				root.CFrame = originalCFrame
+			end)
+		end
+	end
+
+	local detectedSTUsers = {}
+	local detectedSet = {}
+	local selectedSTUser = nil
+	local awaitingSTCheck = false
+	local stCheckExpiresAt = 0
+	local stDropdown = nil
+
+	local function formatDropdownList()
+		if #detectedSTUsers == 0 then
+			return { "No ST user" }
+		end
+		return detectedSTUsers
+	end
+
+	local function updateDropdown()
+		if not stDropdown then return end
+		local list = formatDropdownList()
+		pcall(function()
+			if stDropdown.SetValues then
+				stDropdown:SetValues(list)
+			elseif stDropdown.Refresh then
+				stDropdown:Refresh(list, true)
+			elseif stDropdown.Update then
+				stDropdown:Update(list)
+			end
+		end)
+	end
+
+	local function registerSTUser(plr)
+		if not plr or plr == LocalPlayer then return end
+		if detectedSet[plr.Name] then return end
+		detectedSet[plr.Name] = true
+		table.insert(detectedSTUsers, plr.Name)
+		if not selectedSTUser then
+			selectedSTUser = plr.Name
+		end
+		updateDropdown()
+	end
+
+	local function onChatReceived(senderPlayer, messageText)
+		if not senderPlayer or type(messageText) ~= "string" then return end
+		handleNormalUserCheck(senderPlayer, messageText)
+
+		local normalized = string.lower(messageText)
+		if string.find(normalized, "i'm using st script", 1, true) then
+			if awaitingSTCheck and os.clock() <= stCheckExpiresAt then
+				registerSTUser(senderPlayer)
+			end
+		end
+	end
+
+	pcall(function()
+		trackConn(TextChatService.MessageReceived:Connect(function(textChatMessage)
+			if not textChatMessage or not textChatMessage.TextSource then return end
+			local sender = Players:GetPlayerByUserId(textChatMessage.TextSource.UserId)
+			onChatReceived(sender, textChatMessage.Text)
+		end))
+	end)
+
+	pcall(function()
+		local function bindPlayerChat(plr)
+			trackConn(plr.Chatted:Connect(function(msg)
+				onChatReceived(plr, msg)
+			end))
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			bindPlayerChat(plr)
+		end
+		trackConn(Players.PlayerAdded:Connect(bindPlayerChat))
+	end)
+
+	trackConn(Players.PlayerRemoving:Connect(function(plr)
+		if detectedSet[plr.Name] then
+			detectedSet[plr.Name] = nil
+			for i = #detectedSTUsers, 1, -1 do
+				if detectedSTUsers[i] == plr.Name then
+					table.remove(detectedSTUsers, i)
+				end
+			end
+			if selectedSTUser == plr.Name then
+				selectedSTUser = detectedSTUsers[1]
+			end
+			updateDropdown()
+		end
+	end))
+
+	if not isDonoOuSub(LocalPlayer) then
+		env._SWAT_ADMIN_CARGO_CLEANUP = function()
+			for i = #conns, 1, -1 do
+				pcall(function() conns[i]:Disconnect() end)
+				conns[i] = nil
+			end
+		end
+		return
+	end
+
+	local WindowObj = rawget(env, "Window") or rawget(_G, "Window") or rawget(env, "SwatWindow") or rawget(_G, "SwatWindow") or Window
+	if not WindowObj or not WindowObj.CreateTab then return end
+
+	local cargotab = WindowObj:CreateTab("Admin", "shield")
+	if not cargotab then return end
+
+	local function createButton(cfg)
+		pcall(function()
+			if cargotab.CreateButton then
+				cargotab:CreateButton(cfg)
+			elseif cargotab.AddButton then
+				cargotab:AddButton(cfg.Title, cfg.Callback)
+			end
+		end)
+	end
+
+	createButton({
+		Title = "ST User",
+		Callback = function()
+			local now = os.clock()
+			local cfg = ACTION_CONFIG.st_check
+			if now - cfg.lastUsed < cfg.delay then
+				return
+			end
+			cfg.lastUsed = now
+			cfg.dots += 1
+
+			awaitingSTCheck = true
+			stCheckExpiresAt = now + 8.0
+
+			task.spawn(function()
+				performSignalAction("st_check")
+				local suffix = string.rep(".", cfg.dots)
+				sendChatMessage("ST user check" .. suffix)
+			end)
+		end,
+	})
+
+	pcall(function()
+		if cargotab.CreateDropdown then
+			stDropdown = cargotab:CreateDropdown({
+				Title = "ST Users",
+				Options = formatDropdownList(),
+				Values = formatDropdownList(),
+				List = formatDropdownList(),
+				Items = formatDropdownList(),
+				Default = "No ST user",
+				Callback = function(v)
+					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+					picked = tostring(picked)
+					if picked ~= "No ST user" then
+						selectedSTUser = picked
+					end
+				end,
+			})
+		elseif cargotab.AddDropdown then
+			stDropdown = cargotab:AddDropdown("ST Users", formatDropdownList(), "No ST user", function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				picked = tostring(picked)
+				if picked ~= "No ST user" then
+					selectedSTUser = picked
+				end
+			end)
+		end
+	end)
+
+	createButton({
+		Title = "Kill ST",
+		Callback = function()
+			if not selectedSTUser or selectedSTUser == "No ST user" then return end
+			local now = os.clock()
+			local cfg = ACTION_CONFIG.kill
+			if now - cfg.lastUsed < cfg.delay then
+				return
+			end
+			cfg.lastUsed = now
+			cfg.dots += 1
+
+			task.spawn(function()
+				performSignalAction("kill")
+				local suffix = string.rep(".", cfg.dots)
+				sendChatMessage("kill " .. selectedSTUser .. suffix)
+			end)
+		end,
+	})
+
+	createButton({
+		Title = "Kick ST",
+		Callback = function()
+			if not selectedSTUser or selectedSTUser == "No ST user" then return end
+			local now = os.clock()
+			local cfg = ACTION_CONFIG.kick
+			if now - cfg.lastUsed < cfg.delay then
+				return
+			end
+			cfg.lastUsed = now
+			cfg.dots += 1
+
+			task.spawn(function()
+				performSignalAction("kick")
+				local suffix = string.rep(".", cfg.dots)
+				sendChatMessage("kick " .. selectedSTUser .. suffix)
+			end)
+		end,
+	})
+
+	env._SWAT_ADMIN_CARGO_CLEANUP = function()
+		awaitingSTCheck = false
+		for i = #conns, 1, -1 do
+			pcall(function() conns[i]:Disconnect() end)
+			conns[i] = nil
+		end
+		table.clear(detectedSTUsers)
+		table.clear(detectedSet)
+	end
+end)
