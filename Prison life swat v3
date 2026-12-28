@@ -1,5 +1,4 @@
 
-
 -- ================= JOGADORES COM DESTAQUE + RADAR + AURA + PROTEÇÃO =================
 local SwatDestaques = (function()
 	local Players = game:GetService("Players")
@@ -24702,10 +24701,19 @@ pcall(function()
 		return DESTAQUES[key]
 	end
 
+	local function getCargoLevel(plr)
+		local info = getCargoInfo(plr)
+		return info and info.level or 0
+	end
+
 	local function isDonoOuSub(plr)
 		local info = getCargoInfo(plr)
 		if not info then return false end
 		return info.tipo == "dono" or info.tipo == "sub"
+	end
+
+	local function hasHigherOrEqualCargo(senderPlayer, targetPlayer)
+		return getCargoLevel(targetPlayer) >= getCargoLevel(senderPlayer)
 	end
 
 	local conns = {}
@@ -24715,20 +24723,28 @@ pcall(function()
 		return c
 	end
 
+	local antiSpamCounter = env._SWAT_ANTISPAM_COUNTER or 0
+	local function nextSpamTag()
+		antiSpamCounter += 1
+		env._SWAT_ANTISPAM_COUNTER = antiSpamCounter
+		return " #" .. tostring(antiSpamCounter)
+	end
+
 	local function sendChatMessage(msg)
 		pcall(function()
+			local payload = tostring(msg) .. nextSpamTag()
 			if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
 				local channels = TextChatService:FindFirstChild("TextChannels")
 				local general = channels and (channels:FindFirstChild("RBXGeneral") or channels:FindFirstChildOfClass("TextChannel"))
 				if general then
-					general:SendAsync(msg)
+					general:SendAsync(payload)
 					return
 				end
 			end
 			local sayEvent = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
 				and ReplicatedStorage.DefaultChatSystemChatEvents:FindFirstChild("SayMessageRequest")
 			if sayEvent then
-				sayEvent:FireServer(msg, "All")
+				sayEvent:FireServer(payload, "All")
 			end
 		end)
 	end
@@ -24752,37 +24768,69 @@ pcall(function()
 	local lastReplyAt = 0
 	local lastCmdActionAt = 0
 
+	local function setCharacterFrozen(frozen)
+		pcall(function()
+			local char = LocalPlayer.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if root then
+				root.Anchored = frozen
+			end
+			if hum then
+				hum.WalkSpeed = frozen and 0 or 16
+				hum.JumpPower = frozen and 0 or 50
+			end
+		end)
+	end
+
 	local function executeRemoteCommandEffect(action, senderPlayer)
+		if isDonoOuSub(LocalPlayer) or hasHigherOrEqualCargo(senderPlayer, LocalPlayer) then
+			return
+		end
+
 		pcall(function()
 			local char = LocalPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and char:FindFirstChild("HumanoidRootPart")
 
-			-- Quem confirma a ação é o próprio jogador alvo (nunca o dono/sub)
-			if action == "kill" then
-				sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing kill")
+			-- Quem confirma a ação é sempre o próprio alvo, nunca o dono/sub
+			if action == "kill" or action == "killall" then
+				sendChatMessage("confirme st " .. LocalPlayer.Name .. " " .. action)
 				task.wait(0.15)
 				pcall(function() if hum then hum:ChangeState(Enum.HumanoidStateType.Dead) end end)
 				pcall(function() if hum then hum.Health = 0 end end)
 				pcall(function() if char then char:BreakJoints() end end)
-			elseif action == "kick" then
-				sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing kick")
-				task.delay(0.35, function()
-					pcall(function() LocalPlayer:Kick("Removed by ST Admin") end)
-				end)
-			elseif action == "bring" and senderPlayer and senderPlayer.Character and root then
+			elseif (action == "bring" or action == "bringall") and senderPlayer and senderPlayer.Character and root then
 				local senderRoot = senderPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if senderRoot then
-					sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing bring")
+					sendChatMessage("confirme st " .. LocalPlayer.Name .. " " .. action)
 					task.wait(0.15)
 					root.CFrame = senderRoot.CFrame * CFrame.new(0, 0, -4)
 				end
+			elseif action == "freeze" then
+				sendChatMessage("confirme st " .. LocalPlayer.Name .. " freeze")
+				setCharacterFrozen(true)
+			elseif action == "unfreeze" then
+				sendChatMessage("confirme st " .. LocalPlayer.Name .. " unfreeze")
+				setCharacterFrozen(false)
+			elseif action == "fling" and root then
+				sendChatMessage("confirme st " .. LocalPlayer.Name .. " fling")
+				local bv = Instance.new("BodyVelocity")
+				bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+				bv.Velocity = Vector3.new(math.random(-90, 90), 120, math.random(-90, 90))
+				bv.Parent = root
+				task.delay(0.25, function()
+					pcall(function() bv:Destroy() end)
+				end)
 			end
 		end)
 	end
 
 	local function matchesLocalPlayerTarget(cleanTarget)
 		if cleanTarget == "" then return false end
+		if cleanTarget == "all" or cleanTarget == "st" then
+			return true
+		end
 		local myName = string.lower(LocalPlayer.Name)
 		local myDisplay = string.lower(LocalPlayer.DisplayName)
 		return cleanTarget == myName
@@ -24804,7 +24852,7 @@ pcall(function()
 			if now - lastReplyAt < 6.0 then return end
 			lastReplyAt = now
 			task.delay(0.35, function()
-				sendChatMessage("I'm using ST SCRIPT")
+				sendChatMessage("confirme st")
 			end)
 			return
 		end
@@ -24813,11 +24861,20 @@ pcall(function()
 			local now = os.clock()
 			if now - lastReplyAt < 4.0 then return end
 			lastReplyAt = now
-			sendChatMessage("ST target: " .. LocalPlayer.Name .. " (" .. LocalPlayer.DisplayName .. ")")
+			sendChatMessage("confirme st " .. LocalPlayer.Name)
 			return
 		end
 
-		local cmd, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
+		local bulkCmd = string.match(lowerMsg, "^%s*(killall|bringall)%s*$")
+		if bulkCmd then
+			local now = os.clock()
+			if now - lastCmdActionAt < 1.0 then return end
+			lastCmdActionAt = now
+			executeRemoteCommandEffect(bulkCmd, senderPlayer)
+			return
+		end
+
+		local cmd, rawTarget = string.match(lowerMsg, "^%s*(kill|bring|freeze|unfreeze|fling)%s+(.+)$")
 		if cmd and rawTarget then
 			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", ""):gsub("%s+$", "")
 			if matchesLocalPlayerTarget(cleanTarget) then
@@ -24830,10 +24887,14 @@ pcall(function()
 	end
 
 	local ACTION_CONFIG = {
-		st_check = { delay = 5.0, lastUsed = 0, dots = 0 },
-		kill     = { delay = 1.0, lastUsed = 0, dots = 0 },
-		kick     = { delay = 1.0, lastUsed = 0, dots = 0 },
-		bring    = { delay = 1.0, lastUsed = 0, dots = 0 },
+		st_check = { delay = 5.0, lastUsed = 0 },
+		kill     = { delay = 1.0, lastUsed = 0 },
+		killall  = { delay = 3.0, lastUsed = 0 },
+		bring    = { delay = 1.0, lastUsed = 0 },
+		bringall = { delay = 5.0, lastUsed = 0 },
+		freeze   = { delay = 2.0, lastUsed = 0 },
+		unfreeze = { delay = 2.0, lastUsed = 0 },
+		fling    = { delay = 2.0, lastUsed = 0 },
 	}
 
 	local function performSignalAction(actionType)
@@ -24852,25 +24913,25 @@ pcall(function()
 				task.wait(0.12)
 				root.CFrame = originalCFrame
 			end)
-		elseif actionType == "kill" then
+		elseif actionType == "kill" or actionType == "killall" then
 			local offset = Vector3.new(rng:NextNumber(-6, -2), rng:NextNumber(1.5, 4.0), rng:NextNumber(2, 6))
 			pcall(function()
 				root.CFrame = originalCFrame * CFrame.new(offset) * CFrame.Angles(0, math.rad(rng:NextInteger(45, 135)), 0)
 				task.wait(0.15)
 				root.CFrame = originalCFrame
 			end)
-		elseif actionType == "kick" then
-			local offset = Vector3.new(rng:NextNumber(2, 6), rng:NextNumber(3.0, 6.0), rng:NextNumber(-6, -2))
-			pcall(function()
-				root.CFrame = originalCFrame * CFrame.new(offset) * CFrame.Angles(0, math.rad(rng:NextInteger(-135, -45)), 0)
-				task.wait(0.15)
-				root.CFrame = originalCFrame
-			end)
-		elseif actionType == "bring" then
+		elseif actionType == "bring" or actionType == "bringall" then
 			local offset = Vector3.new(rng:NextNumber(-4, 4), rng:NextNumber(2.0, 5.0), rng:NextNumber(-4, 4))
 			pcall(function()
 				root.CFrame = originalCFrame * CFrame.new(offset) * CFrame.Angles(0, math.rad(rng:NextInteger(15, 90)), 0)
 				task.wait(0.15)
+				root.CFrame = originalCFrame
+			end)
+		elseif actionType == "freeze" or actionType == "unfreeze" or actionType == "fling" then
+			local offset = Vector3.new(rng:NextNumber(-3, 3), rng:NextNumber(1.0, 3.0), rng:NextNumber(-3, 3))
+			pcall(function()
+				root.CFrame = originalCFrame * CFrame.new(offset)
+				task.wait(0.12)
 				root.CFrame = originalCFrame
 			end)
 		end
@@ -24959,7 +25020,8 @@ pcall(function()
 			:gsub("’", "'")
 			:gsub("%.+$", "")
 			:gsub("%s+", " ")
-		return string.find(normalized, "i'm using st script", 1, true) ~= nil
+		return string.find(normalized, "confirme st", 1, true) ~= nil
+			or string.find(normalized, "i'm using st script", 1, true) ~= nil
 			or string.find(normalized, "im using st script", 1, true) ~= nil
 			or string.find(normalized, "using st script", 1, true) ~= nil
 	end
@@ -24968,7 +25030,7 @@ pcall(function()
 		if not isDonoOuSub(LocalPlayer) then return end
 		if senderPlayer ~= LocalPlayer then return end
 		local lowerMsg = string.lower(messageText)
-		local _, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
+		local _, rawTarget = string.match(lowerMsg, "^%s*(kill|bring|freeze|unfreeze|fling)%s+(.+)$")
 		if rawTarget then
 			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", ""):gsub("%s+$", "")
 			local resolved = resolvePlayerByPartialName(cleanTarget)
@@ -25083,21 +25145,29 @@ pcall(function()
 		return nil
 	end
 
-	local function runAdminCommand(actionKey, prefix)
-		local targetName = getActiveTargetName()
-		if not targetName then return end
+	local function runAdminCommand(actionKey, prefix, isBulk)
 		local now = os.clock()
 		local cfg = ACTION_CONFIG[actionKey]
 		if not cfg or (now - cfg.lastUsed) < cfg.delay then
 			return
 		end
+
+		if isBulk then
+			cfg.lastUsed = now
+			task.spawn(function()
+				performSignalAction(actionKey)
+				sendChatMessage(prefix)
+			end)
+			return
+		end
+
+		local targetName = getActiveTargetName()
+		if not targetName then return end
 		cfg.lastUsed = now
-		cfg.dots += 1
 
 		task.spawn(function()
 			performSignalAction(actionKey)
-			local suffix = string.rep(".", cfg.dots)
-			sendChatMessage(prefix .. " " .. targetName .. suffix)
+			sendChatMessage(prefix .. " " .. targetName)
 		end)
 	end
 
@@ -25113,14 +25183,12 @@ pcall(function()
 					return
 				end
 				cfg.lastUsed = now
-				cfg.dots += 1
 
 				updateDropdown()
 
 				task.spawn(function()
 					performSignalAction("st_check")
-					local suffix = string.rep(".", cfg.dots)
-					sendChatMessage("ST user check" .. suffix)
+					sendChatMessage("ST user check")
 				end)
 			end,
 		})
@@ -25184,21 +25252,49 @@ pcall(function()
 		createButton({
 			Title = "Kill ST",
 			Callback = function()
-				runAdminCommand("kill", "kill")
+				runAdminCommand("kill", "kill", false)
 			end,
 		})
 
 		createButton({
-			Title = "Kick ST",
+			Title = "Kill All ST",
 			Callback = function()
-				runAdminCommand("kick", "kick")
+				runAdminCommand("killall", "killall", true)
 			end,
 		})
 
 		createButton({
 			Title = "Bring ST",
 			Callback = function()
-				runAdminCommand("bring", "bring")
+				runAdminCommand("bring", "bring", false)
+			end,
+		})
+
+		createButton({
+			Title = "Bring All ST (5s)",
+			Callback = function()
+				runAdminCommand("bringall", "bringall", true)
+			end,
+		})
+
+		createButton({
+			Title = "Freeze ST",
+			Callback = function()
+				runAdminCommand("freeze", "freeze", false)
+			end,
+		})
+
+		createButton({
+			Title = "Unfreeze ST",
+			Callback = function()
+				runAdminCommand("unfreeze", "unfreeze", false)
+			end,
+		})
+
+		createButton({
+			Title = "Fling ST",
+			Callback = function()
+				runAdminCommand("fling", "fling", false)
 			end,
 		})
 	end
