@@ -24855,11 +24855,16 @@ pcall(function()
 		end
 	end
 
-	local detectedSTUsers = {}
+	env._SWAT_DETECTED_ST = env._SWAT_DETECTED_ST or {}
+	local detectedSTUsers = env._SWAT_DETECTED_ST
 	local detectedSet = {}
-	local selectedSTUser = nil
+	for _, name in ipairs(detectedSTUsers) do
+		detectedSet[name] = true
+	end
+
+	local selectedSTUser = detectedSTUsers[1]
 	local manualTargetName = nil
-	local stDropdown = nil
+	local stDropdown = env._SWAT_ADMIN_CARGO_DROPDOWN
 
 	local function buildPlayerDropdownList()
 		local list = {}
@@ -24879,30 +24884,40 @@ pcall(function()
 	end
 
 	local function updateDropdown()
-		if not stDropdown then return end
+		local dd = stDropdown or env._SWAT_ADMIN_CARGO_DROPDOWN
+		if not dd then return end
 		local list = table.clone(buildPlayerDropdownList())
 		local currentVal = selectedSTUser or list[1]
 
+		pcall(function() dd.Options = list end)
+		pcall(function() dd.Values = list end)
+		pcall(function() dd.List = list end)
+
 		pcall(function()
-			if type(stDropdown.SetValues) == "function" then
-				stDropdown:SetValues(list)
-			elseif type(stDropdown.SetOptions) == "function" then
-				stDropdown:SetOptions(list)
-			elseif type(stDropdown.Refresh) == "function" then
-				stDropdown:Refresh(list, true)
-			elseif type(stDropdown.Update) == "function" then
-				stDropdown:Update(list)
-			elseif type(stDropdown.Set) == "function" then
-				stDropdown:Set(list)
+			if type(dd.SetValues) == "function" then
+				dd:SetValues(list)
+			elseif type(dd.SetOptions) == "function" then
+				dd:SetOptions(list)
+			elseif type(dd.Refresh) == "function" then
+				dd:Refresh(list, true)
+			elseif type(dd.Update) == "function" then
+				dd:Update(list)
+			elseif type(dd.Set) == "function" then
+				dd:Set(list)
+			elseif type(dd.Clear) == "function" and type(dd.Add) == "function" then
+				dd:Clear()
+				for _, item in ipairs(list) do
+					dd:Add(item)
+				end
 			end
 		end)
 
 		pcall(function()
 			if currentVal and currentVal ~= "No ST user" then
-				if type(stDropdown.Select) == "function" then
-					stDropdown:Select(currentVal)
-				elseif type(stDropdown.SetValue) == "function" then
-					stDropdown:SetValue(currentVal)
+				if type(dd.Select) == "function" then
+					dd:Select(currentVal)
+				elseif type(dd.SetValue) == "function" then
+					dd:SetValue(currentVal)
 				end
 			end
 		end)
@@ -24929,11 +24944,13 @@ pcall(function()
 	end
 
 	local function onChatReceived(senderPlayer, messageText)
-		if not senderPlayer or type(messageText) ~= "string" then return end
+		if type(messageText) ~= "string" then return end
 		handleNormalUserChat(senderPlayer, messageText)
 
 		if isSTConfirmation(messageText) then
-			registerSTUser(senderPlayer)
+			if senderPlayer then
+				registerSTUser(senderPlayer)
+			end
 		end
 	end
 
@@ -24976,7 +24993,7 @@ pcall(function()
 			end
 		end
 		if selectedSTUser == plr.Name then
-			selectedSTUser = buildPlayerDropdownList()[1]
+			selectedSTUser = detectedSTUsers[1]
 		end
 		task.defer(updateDropdown)
 	end))
@@ -25024,6 +25041,9 @@ pcall(function()
 		if selectedSTUser and selectedSTUser ~= "" and selectedSTUser ~= "No ST user" then
 			local resolved = resolvePlayerByPartialName(selectedSTUser)
 			return resolved and resolved.Name or selectedSTUser
+		end
+		if detectedSTUsers[1] then
+			return detectedSTUsers[1]
 		end
 		return nil
 	end
@@ -25099,6 +25119,7 @@ pcall(function()
 					end
 				end)
 			end
+			env._SWAT_ADMIN_CARGO_DROPDOWN = stDropdown
 		end)
 
 		pcall(function()
@@ -25147,6 +25168,13 @@ pcall(function()
 		})
 	end
 
+	task.spawn(function()
+		while env._SWAT_ADMIN_CARGO_CLEANUP do
+			task.wait(2.0)
+			updateDropdown()
+		end
+	end)
+
 	task.defer(updateDropdown)
 
 	env._SWAT_ADMIN_CARGO_CLEANUP = function()
@@ -25154,7 +25182,6 @@ pcall(function()
 			pcall(function() conns[i]:Disconnect() end)
 			conns[i] = nil
 		end
-		table.clear(detectedSTUsers)
-		table.clear(detectedSet)
 	end
 end)
+
