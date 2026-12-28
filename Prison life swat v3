@@ -24731,22 +24731,50 @@ pcall(function()
 	end
 
 	local function sendChatMessage(msg)
+		local sent = false
 		pcall(function()
 			local payload = tostring(msg) .. nextSpamTag()
-			if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
-				local channels = TextChatService:FindFirstChild("TextChannels")
-				local general = channels and (channels:FindFirstChild("RBXGeneral") or channels:FindFirstChildOfClass("TextChannel"))
-				if general then
-					general:SendAsync(payload)
-					return
+
+			-- 1) tenta todos os canais do TextChatService
+			if TextChatService then
+				local okV, ver = pcall(function() return TextChatService.ChatVersion end)
+				if okV and ver == Enum.ChatVersion.TextChatService then
+					local channels = TextChatService:FindFirstChild("TextChannels")
+					if channels then
+						for _, ch in ipairs(channels:GetChildren()) do
+							if ch:IsA("TextChannel") then
+								local okS = pcall(function()
+									ch:SendAsync(payload)
+								end)
+								if okS then
+									sent = true
+									break
+								end
+							end
+						end
+					end
 				end
 			end
-			local sayEvent = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
-				and ReplicatedStorage.DefaultChatSystemChatEvents:FindFirstChild("SayMessageRequest")
-			if sayEvent then
-				sayEvent:FireServer(payload, "All")
+
+			-- 2) fallback: chat antigo
+			if not sent then
+				local sayEvent = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+					and ReplicatedStorage.DefaultChatSystemChatEvents:FindFirstChild("SayMessageRequest")
+				if sayEvent then
+					pcall(function()
+						sayEvent:FireServer(payload, "All")
+					end)
+					sent = true
+				end
 			end
 		end)
+
+		-- debug no console
+		pcall(function()
+			print("[AdminCargo] sendChatMessage:", tostring(msg), sent and "OK" or "FALHOU")
+		end)
+
+		return sent
 	end
 
 	local function resolvePlayerByPartialName(rawName)
@@ -24886,14 +24914,14 @@ pcall(function()
 	end
 
 	local ACTION_CONFIG = {
-		st_check = { delay = 5.0, lastUsed = 0 },
-		kill     = { delay = 1.0, lastUsed = 0 },
-		killall  = { delay = 3.0, lastUsed = 0 },
-		bring    = { delay = 1.0, lastUsed = 0 },
-		bringall = { delay = 5.0, lastUsed = 0 },
-		freeze   = { delay = 2.0, lastUsed = 0 },
-		unfreeze = { delay = 2.0, lastUsed = 0 },
-		fling    = { delay = 2.0, lastUsed = 0 },
+		st_check = { delay = 3.0, lastUsed = 0 },
+		kill     = { delay = 0.5, lastUsed = 0 },
+		killall  = { delay = 1.5, lastUsed = 0 },
+		bring    = { delay = 0.5, lastUsed = 0 },
+		bringall = { delay = 1.5, lastUsed = 0 },
+		freeze   = { delay = 0.5, lastUsed = 0 },
+		unfreeze = { delay = 0.5, lastUsed = 0 },
+		fling    = { delay = 0.5, lastUsed = 0 },
 	}
 
 	local function performSignalAction(actionType)
