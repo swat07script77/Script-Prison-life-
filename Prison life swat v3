@@ -4385,7 +4385,7 @@ local function canUsePowerOnRole(player)
 end
 
 local CFG = {
-	enabled   = true,
+	enabled   = false,
 	wallbang  = false,
 	wallbangrange = 20,
 
@@ -5143,7 +5143,7 @@ local ShootEvent = ReplicatedStorage:WaitForChild("GunRemotes"):WaitForChild("Sh
 do
 	local installed = false
 	local function handler(old, self, ...)
-		if CFG.wallbang and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
+		if CFG.wallbang and CFG.enabled and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
 			local okM, method = pcall(getnamecallmethod)
 			if okM and method == "FireServer" then
 				local rewritten = wallbangRewriteShots((...))
@@ -5266,7 +5266,7 @@ local function triggerAutoReload(gun)
 	end)
 end
 
-local function autoShoot()
+local function autoShootWallbang()
 	local gun = State.currentGun
 	if not CFG.autoshoot or not CFG.enabled or not gun or not canUsePowerOnRole(LocalPlayer) then return end
 	if not State.manualFiring and not gun:GetAttribute("Local_IsShooting") then return end
@@ -5362,6 +5362,7 @@ pcall(function()
 
 	if not WeaponTab then return end
 
+	CFG.enabled = false
 	CFG.autoshoot = false
 	CFG.wallbang = false
 	CFG.autoreload = false
@@ -5369,10 +5370,11 @@ pcall(function()
 
 	if WeaponTab.CreateToggle then
 		WeaponTab:CreateToggle({
-			Title = "Auto Shoot wallbang",
+			Title = "Auto Shoot Wallbang",
 			Default = false,
 			Callback = function(Value)
 				CFG.autoshoot = (Value == true)
+				CFG.enabled = CFG.autoshoot or CFG.wallbang
 				if not CFG.autoshoot then
 					lastAutoTarget = nil
 				end
@@ -5383,6 +5385,7 @@ pcall(function()
 			Default = false,
 			Callback = function(Value)
 				CFG.wallbang = (Value == true)
+				CFG.enabled = CFG.autoshoot or CFG.wallbang
 				if not CFG.wallbang then
 					wallbangPending = nil
 				end
@@ -5396,14 +5399,16 @@ pcall(function()
 			end,
 		})
 	elseif WeaponTab.AddToggle then
-		WeaponTab:AddToggle("Auto Shoot", false, function(Value)
+		WeaponTab:AddToggle("Auto Shoot Wallbang", false, function(Value)
 			CFG.autoshoot = (Value == true)
+			CFG.enabled = CFG.autoshoot or CFG.wallbang
 			if not CFG.autoshoot then
 				lastAutoTarget = nil
 			end
 		end)
 		WeaponTab:AddToggle("Wallbang", false, function(Value)
 			CFG.wallbang = (Value == true)
+			CFG.enabled = CFG.autoshoot or CFG.wallbang
 			if not CFG.wallbang then
 				wallbangPending = nil
 			end
@@ -5430,11 +5435,12 @@ trackConn(RunService.Heartbeat:Connect(function()
 		end
 	end
 	if CFG.autoshoot then
-		pcall(autoShoot)
+		pcall(autoShootWallbang)
 	end
 end))
 
 genv.__SilentAimWallbangCleanup = function()
+	CFG.enabled = false
 	CFG.autoshoot = false
 	CFG.wallbang = false
 	CFG.autoreload = false
