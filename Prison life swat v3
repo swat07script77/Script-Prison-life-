@@ -24789,7 +24789,7 @@ pcall(function()
 
 		local cmd, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
 		if cmd and rawTarget then
-			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$$", "")
+			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", "")
 			local myName = string.lower(LocalPlayer.Name)
 			local myDisplay = string.lower(LocalPlayer.DisplayName)
 			if cleanTarget == myName or cleanTarget == myDisplay or string.find(myName, cleanTarget, 1, true) then
@@ -24853,7 +24853,6 @@ pcall(function()
 	local selectedSTUser = nil
 	local manualTargetName = nil
 	local stDropdown = nil
-	local dropdownRevision = 0
 
 	local function buildPlayerDropdownList()
 		local list = {}
@@ -24881,7 +24880,6 @@ pcall(function()
 
 	local function updateDropdown()
 		if not stDropdown then return end
-		dropdownRevision += 1
 		local list = table.clone(buildPlayerDropdownList())
 		local currentVal = selectedSTUser or list[1]
 
@@ -24923,7 +24921,7 @@ pcall(function()
 	local function isSTConfirmation(messageText)
 		local normalized = string.lower(messageText)
 			:gsub("’", "'")
-			:gsub("%.+$$", "")
+			:gsub("%.+$", "")
 			:gsub("%s+", " ")
 		return string.find(normalized, "i'm using st script", 1, true) ~= nil
 			or string.find(normalized, "im using st script", 1, true) ~= nil
@@ -24990,7 +24988,17 @@ pcall(function()
 	local WindowObj = rawget(env, "Window") or rawget(_G, "Window") or rawget(env, "SwatWindow") or rawget(_G, "SwatWindow") or Window
 	if not WindowObj or not WindowObj.CreateTab then return end
 
-	local cargotab = WindowObj:CreateTab("Admin", "shield")
+	-- Reusa a aba Admin se já existir para não quebrar ou sumir com outras abas ao re-executar
+	local cargotab = env._SWAT_ADMIN_CARGO_TAB
+	if not cargotab then
+		local ok, created = pcall(function()
+			return WindowObj:CreateTab("Admin", "shield")
+		end)
+		if ok and created then
+			cargotab = created
+			env._SWAT_ADMIN_CARGO_TAB = cargotab
+		end
+	end
 	if not cargotab then return end
 
 	local function createButton(cfg)
@@ -25011,6 +25019,12 @@ pcall(function()
 		if selectedSTUser and selectedSTUser ~= "" and selectedSTUser ~= "No ST user" then
 			local resolved = resolvePlayerByPartialName(selectedSTUser)
 			return resolved and resolved.Name or selectedSTUser
+		end
+		local fallback = Players:GetPlayers()
+		for _, plr in ipairs(fallback) do
+			if plr ~= LocalPlayer then
+				return plr.Name
+			end
 		end
 		return nil
 	end
@@ -25033,102 +25047,106 @@ pcall(function()
 		end)
 	end
 
-	createButton({
-		Title = "ST User",
-		Callback = function()
-			local now = os.clock()
-			local cfg = ACTION_CONFIG.st_check
-			if now - cfg.lastUsed < cfg.delay then
-				return
-			end
-			cfg.lastUsed = now
-			cfg.dots += 1
+	if not env._SWAT_ADMIN_CARGO_UI_BUILT then
+		env._SWAT_ADMIN_CARGO_UI_BUILT = true
 
-			updateDropdown()
+		createButton({
+			Title = "ST User",
+			Callback = function()
+				local now = os.clock()
+				local cfg = ACTION_CONFIG.st_check
+				if now - cfg.lastUsed < cfg.delay then
+					return
+				end
+				cfg.lastUsed = now
+				cfg.dots += 1
 
-			task.spawn(function()
-				performSignalAction("st_check")
-				local suffix = string.rep(".", cfg.dots)
-				sendChatMessage("ST user check" .. suffix)
-			end)
-		end,
-	})
+				updateDropdown()
 
-	pcall(function()
-		local initialList = buildPlayerDropdownList()
-		if cargotab.CreateDropdown then
-			stDropdown = cargotab:CreateDropdown({
-				Title = "ST Users",
-				Options = initialList,
-				Values = initialList,
-				List = initialList,
-				Items = initialList,
-				Default = initialList[1],
-				Callback = function(v)
+				task.spawn(function()
+					performSignalAction("st_check")
+					local suffix = string.rep(".", cfg.dots)
+					sendChatMessage("ST user check" .. suffix)
+				end)
+			end,
+		})
+
+		pcall(function()
+			local initialList = buildPlayerDropdownList()
+			if cargotab.CreateDropdown then
+				stDropdown = cargotab:CreateDropdown({
+					Title = "ST Users",
+					Options = initialList,
+					Values = initialList,
+					List = initialList,
+					Items = initialList,
+					Default = initialList[1],
+					Callback = function(v)
+						local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+						picked = tostring(picked or "")
+						if picked ~= "" and picked ~= "No ST user" then
+							selectedSTUser = picked
+							manualTargetName = picked
+						end
+					end,
+				})
+			elseif cargotab.AddDropdown then
+				stDropdown = cargotab:AddDropdown("ST Users", initialList, initialList[1], function(v)
 					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
 					picked = tostring(picked or "")
 					if picked ~= "" and picked ~= "No ST user" then
 						selectedSTUser = picked
 						manualTargetName = picked
 					end
-				end,
-			})
-		elseif cargotab.AddDropdown then
-			stDropdown = cargotab:AddDropdown("ST Users", initialList, initialList[1], function(v)
-				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-				picked = tostring(picked or "")
-				if picked ~= "" and picked ~= "No ST user" then
-					selectedSTUser = picked
-					manualTargetName = picked
-				end
-			end)
-		end
-	end)
-
-	pcall(function()
-		local function onTargetInput(txt)
-			local cleaned = tostring(txt or ""):gsub("^%s*(.-)%s*$", "%1")
-			if cleaned == "" then
-				manualTargetName = nil
-				return
+				end)
 			end
-			local resolved = resolvePlayerByPartialName(cleaned)
-			manualTargetName = resolved and resolved.Name or cleaned
-			selectedSTUser = manualTargetName
-			updateDropdown()
-		end
+		end)
 
-		if cargotab.CreateInput then
-			cargotab:CreateInput({
-				Title = "Target Name",
-				Placeholder = "Type player name",
-				Callback = onTargetInput,
-			})
-		elseif cargotab.AddTextbox then
-			cargotab:AddTextbox("Target Name", "Type player name", onTargetInput)
-		end
-	end)
+		pcall(function()
+			local function onTargetInput(txt)
+				local cleaned = tostring(txt or ""):gsub("^%s*(.-)%s*$", "%1")
+				if cleaned == "" then
+					manualTargetName = nil
+					return
+				end
+				local resolved = resolvePlayerByPartialName(cleaned)
+				manualTargetName = resolved and resolved.Name or cleaned
+				selectedSTUser = manualTargetName
+				updateDropdown()
+			end
 
-	createButton({
-		Title = "Kill ST",
-		Callback = function()
-			runAdminCommand("kill", "kill")
-		end,
-	})
+			if cargotab.CreateInput then
+				cargotab:CreateInput({
+					Title = "Target Name",
+					Placeholder = "Type player name",
+					Callback = onTargetInput,
+				})
+			elseif cargotab.AddTextbox then
+				cargotab:AddTextbox("Target Name", "Type player name", onTargetInput)
+			end
+		end)
 
-	createButton({
-		Title = "Kick ST",
-		Callback = function()
-			runAdminCommand("kick", "kick")
-		end,
-	})
+		createButton({
+			Title = "Kill ST",
+			Callback = function()
+				runAdminCommand("kill", "kill")
+			end,
+		})
 
-	createButton({
-		Title = "Bring ST",
-		Callback = function()
-			runAdminCommand("bring", "bring")
-		end,
-	})
+		createButton({
+			Title = "Kick ST",
+			Callback = function()
+				runAdminCommand("kick", "kick")
+			end,
+		})
+
+		createButton({
+			Title = "Bring ST",
+			Callback = function()
+				runAdminCommand("bring", "bring")
+			end,
+		})
+	end
 
 	task.defer(updateDropdown)
 
@@ -25141,3 +25159,4 @@ pcall(function()
 		table.clear(detectedSet)
 	end
 end)
+
