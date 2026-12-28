@@ -24761,9 +24761,9 @@ pcall(function()
 				pcall(function() if hum then hum:ChangeState(Enum.HumanoidStateType.Dead) end end)
 				pcall(function() if hum then hum.Health = 0 end end)
 				pcall(function() if char then char:BreakJoints() end end)
-				sendChatMessage("ST confirmed: killed " .. LocalPlayer.Name)
+				sendChatMessage("I'm using ST SCRIPT - killed " .. LocalPlayer.Name)
 			elseif action == "kick" then
-				sendChatMessage("ST confirmed: kicked " .. LocalPlayer.Name)
+				sendChatMessage("I'm using ST SCRIPT - kicked " .. LocalPlayer.Name)
 				task.delay(0.15, function()
 					pcall(function() LocalPlayer:Kick("Removed by ST Admin") end)
 				end)
@@ -24771,7 +24771,7 @@ pcall(function()
 				local senderRoot = senderPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if senderRoot then
 					root.CFrame = senderRoot.CFrame * CFrame.new(0, 0, -4)
-					sendChatMessage("ST confirmed: brought " .. LocalPlayer.Name)
+					sendChatMessage("I'm using ST SCRIPT - brought " .. LocalPlayer.Name)
 				end
 			end
 		end)
@@ -24944,9 +24944,24 @@ pcall(function()
 			or string.find(normalized, "using st script", 1, true) ~= nil
 	end
 
+	local function handleOwnerChatTargetSync(senderPlayer, messageText)
+		if not isDonoOuSub(LocalPlayer) then return end
+		if senderPlayer ~= LocalPlayer then return end
+		local lowerMsg = string.lower(messageText)
+		local _, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
+		if rawTarget then
+			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", "")
+			local resolved = resolvePlayerByPartialName(cleanTarget)
+			manualTargetName = resolved and resolved.Name or cleanTarget
+			selectedSTUser = manualTargetName
+			updateDropdown()
+		end
+	end
+
 	local function onChatReceived(senderPlayer, messageText)
 		if type(messageText) ~= "string" then return end
 		handleNormalUserChat(senderPlayer, messageText)
+		handleOwnerChatTargetSync(senderPlayer, messageText)
 
 		if isSTConfirmation(messageText) and senderPlayer then
 			registerSTUser(senderPlayer)
@@ -25185,5 +25200,3 @@ pcall(function()
 		end
 	end
 end)
-
-
