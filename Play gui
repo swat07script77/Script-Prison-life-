@@ -5,17 +5,42 @@ local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
+---------------------------------------------------------------- MENU ÚNICO
+-- Se outro menu já estiver rodando, ele é fechado (e tudo nele desativado).
+local SHARED_KEY = "__PlayerPlaylistMenu"
+if shared[SHARED_KEY] and shared[SHARED_KEY].Destroy then
+	pcall(shared[SHARED_KEY].Destroy)
+end
+
+local alive = true
+local connections = {}
+
+local function track(conn)
+	table.insert(connections, conn)
+	return conn
+end
+
 local THEME = {
-	BgMain = Color3.fromRGB(12, 12, 12),
-	BgCard = Color3.fromRGB(18, 18, 18),
-	BgAction = Color3.fromRGB(28, 28, 28),
-	Stroke = Color3.fromRGB(45, 45, 45),
-	Text = Color3.fromRGB(240, 240, 240),
-	SubText = Color3.fromRGB(160, 160, 160),
-	Accent = Color3.fromRGB(220, 50, 50),
+	BgMain = Color3.fromRGB(14, 14, 17),
+	BgHeader = Color3.fromRGB(22, 22, 27),
+	BgCard = Color3.fromRGB(22, 22, 27),
+	BgCardHover = Color3.fromRGB(29, 29, 36),
+	BgAction = Color3.fromRGB(32, 32, 39),
+	Stroke = Color3.fromRGB(46, 46, 55),
+	Text = Color3.fromRGB(245, 245, 248),
+	SubText = Color3.fromRGB(140, 140, 152),
+	Accent = Color3.fromRGB(230, 60, 72),
+	White = Color3.fromRGB(255, 255, 255),
+	Neutral = Color3.fromRGB(110, 110, 120),
 }
 
-local TWEEN_FAST = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local TWEEN_FAST = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local TWEEN_OPEN = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local TWEEN_CLOSE = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+local HEADER_H = 60
+local ACTION_H = 34
+local ACTION_GAP = 6
 
 local function addCorner(parent, radius)
 	local c = Instance.new("UICorner")
@@ -52,69 +77,123 @@ local function makeDraggable(frame, handle)
 			dragInput = input
 		end
 	end)
-	UserInputService.InputChanged:Connect(function(input)
+	track(UserInputService.InputChanged:Connect(function(input)
 		if input == dragInput and dragging then
 			local delta = input.Position - dragStart
 			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 		end
-	end)
+	end))
 end
 
+---------------------------------------------------------------- ESTADO
+local isOpen = true
+local entries = {}
+local selectedUserId = nil
+local registeredActions = {}
+local actionOrder = 0
+
+---------------------------------------------------------------- GUI PRINCIPAL
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "PlayerPlaylistMenu"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
-local MainFrame = Instance.new("Frame")
+local MainFrame = Instance.new("CanvasGroup")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 310, 0, 410)
-MainFrame.Position = UDim2.new(0.5, -155, 0.5, -205)
+MainFrame.Size = UDim2.new(0, 320, 0, 440)
+MainFrame.Position = UDim2.new(0.5, -160, 0.5, -220)
 MainFrame.BackgroundColor3 = THEME.BgMain
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
 MainFrame.Parent = ScreenGui
-addCorner(MainFrame, 12)
+addCorner(MainFrame, 14)
 addStroke(MainFrame, THEME.Stroke, 1)
 
+local Scale = Instance.new("UIScale")
+Scale.Parent = MainFrame
+
 local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 42)
-TopBar.BackgroundColor3 = THEME.BgCard
+TopBar.Size = UDim2.new(1, 0, 0, 54)
+TopBar.BackgroundColor3 = THEME.BgHeader
 TopBar.BorderSizePixel = 0
 TopBar.Parent = MainFrame
-addCorner(TopBar, 12)
+addCorner(TopBar, 14)
+
+local Accent = Instance.new("Frame")
+Accent.Size = UDim2.new(0, 3, 0, 22)
+Accent.Position = UDim2.new(0, 14, 0.5, -11)
+Accent.BackgroundColor3 = THEME.Accent
+Accent.BorderSizePixel = 0
+Accent.Parent = TopBar
+addCorner(Accent, 2)
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -80, 1, 0)
-Title.Position = UDim2.new(0, 14, 0, 0)
+Title.Size = UDim2.new(1, -170, 0, 20)
+Title.Position = UDim2.new(0, 26, 0, 10)
 Title.BackgroundTransparency = 1
 Title.Font = Enum.Font.GothamBold
-Title.TextSize = 14
+Title.TextSize = 15
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.TextColor3 = THEME.Text
-Title.Text = "PLAYLIST DE JOGADORES"
+Title.Text = "pgui"
 Title.Parent = TopBar
 
+local Subtitle = Instance.new("TextLabel")
+Subtitle.Size = UDim2.new(1, -170, 0, 14)
+Subtitle.Position = UDim2.new(0, 26, 0, 29)
+Subtitle.BackgroundTransparency = 1
+Subtitle.Font = Enum.Font.Gotham
+Subtitle.TextSize = 11
+Subtitle.TextXAlignment = Enum.TextXAlignment.Left
+Subtitle.TextColor3 = THEME.SubText
+Subtitle.Text = "Playlist ao vivo"
+Subtitle.Parent = TopBar
+
+local CountBadge = Instance.new("Frame")
+CountBadge.Size = UDim2.new(0, 38, 0, 20)
+CountBadge.Position = UDim2.new(1, -118, 0.5, -10)
+CountBadge.BackgroundColor3 = THEME.BgAction
+CountBadge.BorderSizePixel = 0
+CountBadge.Parent = TopBar
+addCorner(CountBadge, 10)
+
 local CountLabel = Instance.new("TextLabel")
-CountLabel.Size = UDim2.new(0, 60, 1, 0)
-CountLabel.Position = UDim2.new(1, -70, 0, 0)
+CountLabel.Size = UDim2.new(1, 0, 1, 0)
 CountLabel.BackgroundTransparency = 1
-CountLabel.Font = Enum.Font.GothamMedium
-CountLabel.TextSize = 12
-CountLabel.TextXAlignment = Enum.TextXAlignment.Right
-CountLabel.TextColor3 = THEME.SubText
+CountLabel.Font = Enum.Font.GothamBold
+CountLabel.TextSize = 11
+CountLabel.TextColor3 = THEME.Text
 CountLabel.Text = "0"
-CountLabel.Parent = TopBar
+CountLabel.Parent = CountBadge
+
+local function makeTopButton(text, xOffset)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, 30, 0, 30)
+	b.Position = UDim2.new(1, xOffset, 0.5, -15)
+	b.BackgroundColor3 = THEME.BgAction
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 13
+	b.TextColor3 = THEME.SubText
+	b.Text = text
+	b.AutoButtonColor = false
+	b.Parent = TopBar
+	addCorner(b, 15)
+	return b
+end
+
+local MinBtn = makeTopButton("-", -76)
+local CloseBtn = makeTopButton("X", -40)
 
 makeDraggable(MainFrame, TopBar)
 
 local Scroll = Instance.new("ScrollingFrame")
-Scroll.Size = UDim2.new(1, -12, 1, -54)
-Scroll.Position = UDim2.new(0, 6, 0, 48)
+Scroll.Size = UDim2.new(1, -16, 1, -66)
+Scroll.Position = UDim2.new(0, 8, 0, 62)
 Scroll.BackgroundTransparency = 1
 Scroll.BorderSizePixel = 0
-Scroll.ScrollBarThickness = 4
-Scroll.ScrollBarImageColor3 = THEME.Stroke
+Scroll.ScrollBarThickness = 3
+Scroll.ScrollBarImageColor3 = THEME.Neutral
 Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 Scroll.Parent = MainFrame
@@ -124,32 +203,84 @@ ListLayout.Padding = UDim.new(0, 6)
 ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
 ListLayout.Parent = Scroll
 
-local entries = {}
-local selectedUserId = nil
-local registeredActions = {}
-local actionOrder = 0
+---------------------------------------------------------------- BOTÃO DE REABRIR
+local ReopenGui = Instance.new("ScreenGui")
+ReopenGui.Name = "PlayerPlaylistReopen"
+ReopenGui.ResetOnSpawn = false
+ReopenGui.Parent = PlayerGui
 
+local ReopenBtn = Instance.new("TextButton")
+ReopenBtn.Size = UDim2.new(0, 110, 0, 34)
+ReopenBtn.Position = UDim2.new(0, 12, 0, 12)
+ReopenBtn.BackgroundColor3 = THEME.BgHeader
+ReopenBtn.Font = Enum.Font.GothamBold
+ReopenBtn.TextSize = 12
+ReopenBtn.TextColor3 = THEME.Text
+ReopenBtn.Text = "pgui"
+ReopenBtn.AutoButtonColor = false
+ReopenBtn.Visible = false
+ReopenBtn.Parent = ReopenGui
+addCorner(ReopenBtn, 10)
+addStroke(ReopenBtn, THEME.Stroke, 1)
+
+---------------------------------------------------------------- HELPERS
 local function getExpandedHeight()
 	local count = #registeredActions
 	if count <= 0 then
-		return 52
+		return HEADER_H
 	end
 	local rows = math.ceil(count / 2)
-	return 62 + (rows * 34) + ((rows - 1) * 6)
+	return HEADER_H + 8 + (rows * ACTION_H) + ((rows - 1) * ACTION_GAP) + 8
 end
 
 local function updateCount()
 	CountLabel.Text = tostring(#Players:GetPlayers())
 end
 
+local function teamColorOf(player)
+	return player.Team and player.Team.TeamColor.Color or THEME.Neutral
+end
+
+local function paintToggle(btn, stroke, actionDef, state)
+	local activeColor = actionDef.color or THEME.Accent
+	TweenService:Create(btn, TWEEN_FAST, {
+		BackgroundColor3 = state and activeColor or THEME.BgAction,
+		TextColor3 = state and THEME.White or THEME.SubText,
+	}):Play()
+	btn.Text = string.format("%s  %s", actionDef.name, state and "ON" or "OFF")
+	if stroke then
+		stroke.Color = state and activeColor or THEME.Stroke
+	end
+end
+
+local function paintButton(btn, stroke, actionDef)
+	local baseColor = actionDef.color or THEME.BgAction
+	btn.BackgroundColor3 = baseColor
+	btn.TextColor3 = THEME.White
+	btn.Text = actionDef.name
+	if stroke then
+		stroke.Color = baseColor
+	end
+end
+
+-- Só executa callbacks com o menu aberto e vivo.
+local function runCallback(actionDef, ...)
+	if not isOpen or not alive then return end
+	if type(actionDef.callback) == "function" then
+		task.spawn(actionDef.callback, ...)
+	end
+end
+
+---------------------------------------------------------------- EXPANDIR / RECOLHER
 local function collapseEntry(userId)
 	local data = entries[userId]
 	if not data then return end
 	data.expanded = false
-	TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, 52)}):Play()
-	local actionsTween = TweenService:Create(data.actions, TWEEN_FAST, {Size = UDim2.new(1, -16, 0, 0)})
-	actionsTween:Play()
-	actionsTween.Completed:Connect(function()
+	TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, HEADER_H)}):Play()
+	TweenService:Create(data.chevron, TWEEN_FAST, {Rotation = 0}):Play()
+	local t = TweenService:Create(data.actions, TWEEN_FAST, {Size = UDim2.new(1, -16, 0, 0)})
+	t:Play()
+	t.Completed:Connect(function()
 		if not data.expanded and data.actions.Parent then
 			data.actions.Visible = false
 		end
@@ -161,32 +292,14 @@ local function expandEntry(userId)
 	if not data then return end
 	data.expanded = true
 	local targetHeight = getExpandedHeight()
-	local actionsHeight = math.max(0, targetHeight - 62)
+	local actionsHeight = math.max(0, targetHeight - HEADER_H - 8)
 	data.actions.Visible = #registeredActions > 0
 	TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, targetHeight)}):Play()
 	TweenService:Create(data.actions, TWEEN_FAST, {Size = UDim2.new(1, -16, 0, actionsHeight)}):Play()
+	TweenService:Create(data.chevron, TWEEN_FAST, {Rotation = 180}):Play()
 end
 
-local function paintToggleButton(btn, stroke, actionDef, state)
-	local activeColor = actionDef.color or THEME.Accent
-	btn.BackgroundColor3 = state and activeColor or THEME.BgAction
-	btn.TextColor3 = state and Color3.fromRGB(255, 255, 255) or THEME.Text
-	btn.Text = string.format("%s: %s", actionDef.name, state and "ON" or "OFF")
-	if stroke then
-		stroke.Color = state and activeColor or THEME.Stroke
-	end
-end
-
-local function paintActionButton(btn, stroke, actionDef)
-	local baseColor = actionDef.color or THEME.BgAction
-	btn.BackgroundColor3 = baseColor
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Text = actionDef.name
-	if stroke then
-		stroke.Color = baseColor
-	end
-end
-
+---------------------------------------------------------------- BOTÕES DE AÇÃO
 local function buildActionButton(actionDef, targetPlayer, parent, entryData)
 	local btn = Instance.new("TextButton")
 	btn.Name = "Action_" .. actionDef.id
@@ -196,37 +309,42 @@ local function buildActionButton(actionDef, targetPlayer, parent, entryData)
 	btn.AutoButtonColor = false
 	btn.LayoutOrder = actionDef.order
 	btn.Parent = parent
-	addCorner(btn, 6)
+	addCorner(btn, 8)
 	local stroke = addStroke(btn, THEME.Stroke, 1)
 
+	btn.MouseEnter:Connect(function()
+		if actionDef.kind == "button" then
+			TweenService:Create(btn, TWEEN_FAST, {BackgroundTransparency = 0.15}):Play()
+		end
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TWEEN_FAST, {BackgroundTransparency = 0}):Play()
+	end)
+
 	if actionDef.kind == "button" then
-		paintActionButton(btn, stroke, actionDef)
+		paintButton(btn, stroke, actionDef)
 		btn.MouseButton1Click:Connect(function()
-			local flashColor = Color3.fromRGB(255, 255, 255)
+			if not isOpen then return end
 			local baseColor = actionDef.color or THEME.BgAction
-			btn.BackgroundColor3 = flashColor
-			btn.TextColor3 = Color3.fromRGB(12, 12, 12)
+			btn.BackgroundColor3 = THEME.White
+			btn.TextColor3 = THEME.BgMain
 			task.delay(0.12, function()
 				if btn.Parent then
 					TweenService:Create(btn, TWEEN_FAST, {BackgroundColor3 = baseColor}):Play()
-					btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+					btn.TextColor3 = THEME.White
 				end
 			end)
-			if type(actionDef.callback) == "function" then
-				task.spawn(actionDef.callback, targetPlayer)
-			end
+			runCallback(actionDef, targetPlayer)
 		end)
 	else
 		local initialState = entryData.states[actionDef.id] == true
-		paintToggleButton(btn, stroke, actionDef, initialState)
-
+		paintToggle(btn, stroke, actionDef, initialState)
 		btn.MouseButton1Click:Connect(function()
+			if not isOpen then return end
 			local nextState = not (entryData.states[actionDef.id] == true)
 			entryData.states[actionDef.id] = nextState
-			paintToggleButton(btn, stroke, actionDef, nextState)
-			if type(actionDef.callback) == "function" then
-				task.spawn(actionDef.callback, targetPlayer, nextState)
-			end
+			paintToggle(btn, stroke, actionDef, nextState)
+			runCallback(actionDef, targetPlayer, nextState)
 		end)
 	end
 
@@ -253,66 +371,58 @@ local function rebuildEntryActions(userId)
 	end
 end
 
-local PlaylistAPI = {}
-
-function PlaylistAPI.RegisterAction(config)
-	if type(config) ~= "table" or type(config.name) ~= "string" then
-		return
-	end
-	local kind = (config.type == "button" or config.kind == "button") and "button" or "toggle"
-	actionOrder += 1
-	local actionDef = {
-		id = config.id or (config.name .. "_" .. tostring(actionOrder)),
-		name = config.name,
-		kind = kind,
-		color = config.color or (kind == "button" and THEME.BgAction or THEME.Accent),
-		callback = config.callback,
-		order = actionOrder,
-	}
-	table.insert(registeredActions, actionDef)
-
-	for userId in pairs(entries) do
-		rebuildEntryActions(userId)
-	end
-end
-
+---------------------------------------------------------------- ENTRADAS (JOGADORES)
 local function createEntry(player)
 	if entries[player.UserId] then return end
 
 	local container = Instance.new("Frame")
 	container.Name = tostring(player.UserId)
-	container.Size = UDim2.new(1, -6, 0, 52)
+	container.Size = UDim2.new(1, -6, 0, HEADER_H)
 	container.BackgroundColor3 = THEME.BgCard
 	container.BorderSizePixel = 0
 	container.ClipsDescendants = true
 	container.LayoutOrder = player.UserId
 	container.Parent = Scroll
-	addCorner(container, 8)
+	addCorner(container, 10)
 	addStroke(container, THEME.Stroke, 1)
 
 	local teamBar = Instance.new("Frame")
-	teamBar.Size = UDim2.new(0, 5, 1, -8)
-	teamBar.Position = UDim2.new(0, 4, 0, 4)
-	teamBar.BackgroundColor3 = player.Team and player.Team.TeamColor.Color or Color3.fromRGB(110, 110, 110)
+	teamBar.Size = UDim2.new(0, 3, 0, HEADER_H - 20)
+	teamBar.Position = UDim2.new(0, 0, 0, 10)
+	teamBar.BackgroundColor3 = teamColorOf(player)
 	teamBar.BorderSizePixel = 0
 	teamBar.Parent = container
-	addCorner(teamBar, 3)
+	addCorner(teamBar, 2)
 
 	local headerBtn = Instance.new("TextButton")
-	headerBtn.Size = UDim2.new(1, -12, 0, 52)
-	headerBtn.Position = UDim2.new(0, 12, 0, 0)
+	headerBtn.Size = UDim2.new(1, 0, 0, HEADER_H)
 	headerBtn.BackgroundTransparency = 1
 	headerBtn.Text = ""
 	headerBtn.AutoButtonColor = false
 	headerBtn.Parent = container
 
+	headerBtn.MouseEnter:Connect(function()
+		TweenService:Create(container, TWEEN_FAST, {BackgroundColor3 = THEME.BgCardHover}):Play()
+	end)
+	headerBtn.MouseLeave:Connect(function()
+		TweenService:Create(container, TWEEN_FAST, {BackgroundColor3 = THEME.BgCard}):Play()
+	end)
+
+	local avatarRing = Instance.new("Frame")
+	avatarRing.Size = UDim2.new(0, 40, 0, 40)
+	avatarRing.Position = UDim2.new(0, 12, 0.5, -20)
+	avatarRing.BackgroundTransparency = 1
+	avatarRing.Parent = headerBtn
+	addCorner(avatarRing, 20)
+	local ringStroke = addStroke(avatarRing, teamColorOf(player), 2)
+
 	local avatar = Instance.new("ImageLabel")
-	avatar.Size = UDim2.new(0, 38, 0, 38)
-	avatar.Position = UDim2.new(0, 4, 0.5, -19)
+	avatar.Size = UDim2.new(1, -6, 1, -6)
+	avatar.Position = UDim2.new(0, 3, 0, 3)
 	avatar.BackgroundColor3 = THEME.BgMain
 	avatar.BorderSizePixel = 0
-	avatar.Parent = headerBtn
-	addCorner(avatar, 19)
+	avatar.Parent = avatarRing
+	addCorner(avatar, 20)
 
 	task.spawn(function()
 		local ok, content = pcall(function()
@@ -324,37 +434,61 @@ local function createEntry(player)
 	end)
 
 	local nameLabel = Instance.new("TextLabel")
-	nameLabel.Size = UDim2.new(1, -56, 1, 0)
-	nameLabel.Position = UDim2.new(0, 52, 0, 0)
+	nameLabel.Size = UDim2.new(1, -110, 0, 18)
+	nameLabel.Position = UDim2.new(0, 64, 0, 14)
 	nameLabel.BackgroundTransparency = 1
-	nameLabel.Font = Enum.Font.GothamSemibold
+	nameLabel.Font = Enum.Font.GothamBold
 	nameLabel.TextSize = 13
 	nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	nameLabel.TextColor3 = THEME.Text
-	nameLabel.Text = player.DisplayName .. " (@" .. player.Name .. ")"
+	nameLabel.Text = player.DisplayName
 	nameLabel.Parent = headerBtn
+
+	local userLabel = Instance.new("TextLabel")
+	userLabel.Size = UDim2.new(1, -110, 0, 14)
+	userLabel.Position = UDim2.new(0, 64, 0, 32)
+	userLabel.BackgroundTransparency = 1
+	userLabel.Font = Enum.Font.Gotham
+	userLabel.TextSize = 11
+	userLabel.TextXAlignment = Enum.TextXAlignment.Left
+	userLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	userLabel.TextColor3 = THEME.SubText
+	userLabel.Text = "@" .. player.Name
+	userLabel.Parent = headerBtn
+
+	local chevron = Instance.new("TextLabel")
+	chevron.Size = UDim2.new(0, 20, 0, 20)
+	chevron.Position = UDim2.new(1, -30, 0.5, -10)
+	chevron.BackgroundTransparency = 1
+	chevron.Font = Enum.Font.GothamBold
+	chevron.TextSize = 12
+	chevron.TextColor3 = THEME.SubText
+	chevron.Text = "v"
+	chevron.Parent = headerBtn
 
 	local actions = Instance.new("Frame")
 	actions.Size = UDim2.new(1, -16, 0, 0)
-	actions.Position = UDim2.new(0, 8, 0, 56)
+	actions.Position = UDim2.new(0, 8, 0, HEADER_H)
 	actions.BackgroundTransparency = 1
 	actions.Visible = false
 	actions.Parent = container
 
 	local grid = Instance.new("UIGridLayout")
-	grid.CellSize = UDim2.new(0.49, -3, 0, 34)
-	grid.CellPadding = UDim2.new(0.02, 0, 0, 6)
+	grid.CellSize = UDim2.new(0.49, -3, 0, ACTION_H)
+	grid.CellPadding = UDim2.new(0.02, 0, 0, ACTION_GAP)
 	grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
 	grid.Parent = actions
 
-	local teamConn = player:GetPropertyChangedSignal("Team"):Connect(function()
-		TweenService:Create(teamBar, TWEEN_FAST, {
-			BackgroundColor3 = player.Team and player.Team.TeamColor.Color or Color3.fromRGB(110, 110, 110)
-		}):Play()
-	end)
+	local teamConn = track(player:GetPropertyChangedSignal("Team"):Connect(function()
+		local c = teamColorOf(player)
+		TweenService:Create(teamBar, TWEEN_FAST, {BackgroundColor3 = c}):Play()
+		TweenService:Create(ringStroke, TWEEN_FAST, {Color = c}):Play()
+	end))
 
 	headerBtn.MouseButton1Click:Connect(function()
+		if not isOpen then return end
 		if selectedUserId == player.UserId then
 			collapseEntry(player.UserId)
 			selectedUserId = nil
@@ -371,6 +505,7 @@ local function createEntry(player)
 		player = player,
 		container = container,
 		actions = actions,
+		chevron = chevron,
 		buttons = {},
 		states = {},
 		expanded = false,
@@ -395,17 +530,166 @@ local function removeEntry(player)
 	local shrink = TweenService:Create(data.container, TWEEN_FAST, {Size = UDim2.new(1, -6, 0, 0)})
 	shrink:Play()
 	shrink.Completed:Connect(function()
-		data.container:Destroy()
+		if data.container.Parent then
+			data.container:Destroy()
+		end
 		updateCount()
 	end)
 end
 
+---------------------------------------------------------------- DESATIVAR TUDO
+-- Desliga todos os toggles ligados, chamando o callback com false.
+local function deactivateAll()
+	for _, data in pairs(entries) do
+		for actionId, state in pairs(data.states) do
+			if state == true then
+				data.states[actionId] = false
+				local b = data.buttons[actionId]
+				if b then
+					paintToggle(b.button, b.stroke, b.def, false)
+					if type(b.def.callback) == "function" then
+						task.spawn(b.def.callback, data.player, false)
+					end
+				end
+			end
+		end
+	end
+end
+
+---------------------------------------------------------------- MINIMIZAR / ABRIR
+local function minimizeMenu()
+	if not isOpen or not alive then return end
+
+	deactivateAll()
+	isOpen = false
+
+	if selectedUserId then
+		collapseEntry(selectedUserId)
+		selectedUserId = nil
+	end
+
+	local fade = TweenService:Create(MainFrame, TWEEN_CLOSE, {GroupTransparency = 1})
+	TweenService:Create(Scale, TWEEN_CLOSE, {Scale = 0.9}):Play()
+	fade:Play()
+	fade.Completed:Connect(function()
+		if not isOpen and alive then
+			ScreenGui.Enabled = false
+		end
+	end)
+
+	ReopenBtn.Visible = true
+end
+
+local function openMenu()
+	if isOpen or not alive then return end
+	isOpen = true
+	ReopenBtn.Visible = false
+	ScreenGui.Enabled = true
+	MainFrame.GroupTransparency = 1
+	Scale.Scale = 0.9
+	TweenService:Create(MainFrame, TWEEN_FAST, {GroupTransparency = 0}):Play()
+	TweenService:Create(Scale, TWEEN_OPEN, {Scale = 1}):Play()
+end
+
+---------------------------------------------------------------- FECHAR TUDO (X)
+local function destroyMenu()
+	if not alive then return end
+
+	deactivateAll()
+	alive = false
+	isOpen = false
+
+	for _, conn in ipairs(connections) do
+		conn:Disconnect()
+	end
+	for _, data in pairs(entries) do
+		if data.teamConn then
+			data.teamConn:Disconnect()
+		end
+	end
+	entries = {}
+	selectedUserId = nil
+
+	if shared[SHARED_KEY] == PlaylistAPI then
+		shared[SHARED_KEY] = nil
+	end
+
+	ScreenGui:Destroy()
+	ReopenGui:Destroy()
+end
+
+---------------------------------------------------------------- API
+local PlaylistAPI = {}
+
+function PlaylistAPI.RegisterAction(config)
+	if not alive then return end
+	if type(config) ~= "table" or type(config.name) ~= "string" then
+		return
+	end
+	local kind = (config.type == "button" or config.kind == "button") and "button" or "toggle"
+	actionOrder += 1
+	local actionDef = {
+		id = config.id or (config.name .. "_" .. tostring(actionOrder)),
+		name = config.name,
+		kind = kind,
+		color = config.color or (kind == "button" and THEME.BgAction or THEME.Accent),
+		callback = config.callback,
+		order = actionOrder,
+	}
+	table.insert(registeredActions, actionDef)
+
+	for userId in pairs(entries) do
+		rebuildEntryActions(userId)
+	end
+end
+
+PlaylistAPI.Open = openMenu
+PlaylistAPI.Minimize = minimizeMenu
+PlaylistAPI.Destroy = destroyMenu
+
+shared[SHARED_KEY] = PlaylistAPI
+
+MinBtn.MouseEnter:Connect(function()
+	TweenService:Create(MinBtn, TWEEN_FAST, {BackgroundColor3 = THEME.Neutral, TextColor3 = THEME.White}):Play()
+end)
+MinBtn.MouseLeave:Connect(function()
+	TweenService:Create(MinBtn, TWEEN_FAST, {BackgroundColor3 = THEME.BgAction, TextColor3 = THEME.SubText}):Play()
+end)
+MinBtn.MouseButton1Click:Connect(minimizeMenu)
+
+CloseBtn.MouseEnter:Connect(function()
+	TweenService:Create(CloseBtn, TWEEN_FAST, {BackgroundColor3 = THEME.Accent, TextColor3 = THEME.White}):Play()
+end)
+CloseBtn.MouseLeave:Connect(function()
+	TweenService:Create(CloseBtn, TWEEN_FAST, {BackgroundColor3 = THEME.BgAction, TextColor3 = THEME.SubText}):Play()
+end)
+CloseBtn.MouseButton1Click:Connect(destroyMenu)
+
+ReopenBtn.MouseButton1Click:Connect(openMenu)
+
+---------------------------------------------------------------- INICIALIZAÇÃO
 for _, p in ipairs(Players:GetPlayers()) do
 	createEntry(p)
 end
 
-Players.PlayerAdded:Connect(createEntry)
-Players.PlayerRemoving:Connect(removeEntry)
+track(Players.PlayerAdded:Connect(createEntry))
+track(Players.PlayerRemoving:Connect(removeEntry))
+
+updateCount()
+
+-- ======================================================
+-- SEUS SCRIPTS AQUI (antes do return)
+-- ======================================================
+-- PlaylistAPI.RegisterAction({
+-- 	name = "Exemplo",
+-- 	type = "toggle",
+-- 	callback = function(player, ligado)
+-- 		print(player.Name, ligado and "ligou" or "desligou")
+-- 	end,
+-- })
+
+
+
 
 PlaylistAPI.RegisterAction({
 	name = "Arrest TP",
@@ -1793,3 +2077,4 @@ PlaylistAPI.RegisterAction({
 			fk.thread = threadRef
 		end,
 	})
+	return PlaylistAPI
