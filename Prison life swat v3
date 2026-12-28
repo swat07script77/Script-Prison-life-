@@ -24756,14 +24756,21 @@ pcall(function()
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and char:FindFirstChild("HumanoidRootPart")
 
-			if action == "kill" and hum then
-				hum.Health = 0
+			if action == "kill" then
+				pcall(function() if hum then hum:ChangeState(Enum.HumanoidStateType.Dead) end end)
+				pcall(function() if hum then hum.Health = 0 end end)
+				pcall(function() if char then char:BreakJoints() end end)
+				sendChatMessage("ST confirmed: killed " .. LocalPlayer.Name)
 			elseif action == "kick" then
-				LocalPlayer:Kick("Removed by ST Admin")
+				sendChatMessage("ST confirmed: kicked " .. LocalPlayer.Name)
+				task.delay(0.15, function()
+					pcall(function() LocalPlayer:Kick("Removed by ST Admin") end)
+				end)
 			elseif action == "bring" and senderPlayer and senderPlayer.Character and root then
 				local senderRoot = senderPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if senderRoot then
 					root.CFrame = senderRoot.CFrame * CFrame.new(0, 0, -4)
+					sendChatMessage("ST confirmed: brought " .. LocalPlayer.Name)
 				end
 			end
 		end)
@@ -24792,7 +24799,7 @@ pcall(function()
 			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", "")
 			local myName = string.lower(LocalPlayer.Name)
 			local myDisplay = string.lower(LocalPlayer.DisplayName)
-			if cleanTarget == myName or cleanTarget == myDisplay or string.find(myName, cleanTarget, 1, true) then
+			if cleanTarget == myName or cleanTarget == myDisplay or string.find(myName, cleanTarget, 1, true) or string.find(myDisplay, cleanTarget, 1, true) then
 				local now = os.clock()
 				if now - lastCmdActionAt < 1.0 then return end
 				lastCmdActionAt = now
@@ -24865,13 +24872,6 @@ pcall(function()
 			end
 		end
 
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and not seen[plr.Name] then
-				seen[plr.Name] = true
-				table.insert(list, plr.Name)
-			end
-		end
-
 		if #list == 0 then
 			return { "No ST user" }
 		end
@@ -24939,8 +24939,15 @@ pcall(function()
 
 	pcall(function()
 		trackConn(TextChatService.MessageReceived:Connect(function(textChatMessage)
-			if not textChatMessage or not textChatMessage.TextSource then return end
-			local sender = Players:GetPlayerByUserId(textChatMessage.TextSource.UserId)
+			if not textChatMessage then return end
+			local sender = nil
+			if textChatMessage.TextSource then
+				sender = Players:GetPlayerByUserId(textChatMessage.TextSource.UserId)
+			end
+			if not sender and textChatMessage.PrefixText then
+				local cleanPrefix = tostring(textChatMessage.PrefixText):gsub("[%[%]]", "")
+				sender = resolvePlayerByPartialName(cleanPrefix)
+			end
 			onChatReceived(sender, textChatMessage.Text)
 		end))
 	end)
@@ -24956,7 +24963,6 @@ pcall(function()
 		end
 		trackConn(Players.PlayerAdded:Connect(function(plr)
 			bindPlayerChat(plr)
-			task.defer(updateDropdown)
 		end))
 	end)
 
@@ -24988,7 +24994,6 @@ pcall(function()
 	local WindowObj = rawget(env, "Window") or rawget(_G, "Window") or rawget(env, "SwatWindow") or rawget(_G, "SwatWindow") or Window
 	if not WindowObj or not WindowObj.CreateTab then return end
 
-	-- Reusa a aba Admin se já existir para não quebrar ou sumir com outras abas ao re-executar
 	local cargotab = env._SWAT_ADMIN_CARGO_TAB
 	if not cargotab then
 		local ok, created = pcall(function()
@@ -25019,12 +25024,6 @@ pcall(function()
 		if selectedSTUser and selectedSTUser ~= "" and selectedSTUser ~= "No ST user" then
 			local resolved = resolvePlayerByPartialName(selectedSTUser)
 			return resolved and resolved.Name or selectedSTUser
-		end
-		local fallback = Players:GetPlayers()
-		for _, plr in ipairs(fallback) do
-			if plr ~= LocalPlayer then
-				return plr.Name
-			end
 		end
 		return nil
 	end
@@ -25159,4 +25158,3 @@ pcall(function()
 		table.clear(detectedSet)
 	end
 end)
-
