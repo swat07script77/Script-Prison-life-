@@ -24757,13 +24757,14 @@ pcall(function()
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and char:FindFirstChild("HumanoidRootPart")
 
+			-- Quem confirma a ação é o próprio jogador alvo (nunca o dono/sub)
 			if action == "kill" then
+				sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing kill")
 				pcall(function() if hum then hum:ChangeState(Enum.HumanoidStateType.Dead) end end)
 				pcall(function() if hum then hum.Health = 0 end end)
 				pcall(function() if char then char:BreakJoints() end end)
-				sendChatMessage("I'm using ST SCRIPT - killed " .. LocalPlayer.Name)
 			elseif action == "kick" then
-				sendChatMessage("I'm using ST SCRIPT - kicked " .. LocalPlayer.Name)
+				sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing kick")
 				task.delay(0.15, function()
 					pcall(function() LocalPlayer:Kick("Removed by ST Admin") end)
 				end)
@@ -24771,10 +24772,20 @@ pcall(function()
 				local senderRoot = senderPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if senderRoot then
 					root.CFrame = senderRoot.CFrame * CFrame.new(0, 0, -4)
-					sendChatMessage("I'm using ST SCRIPT - brought " .. LocalPlayer.Name)
+					sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing bring")
 				end
 			end
 		end)
+	end
+
+	local function matchesLocalPlayerTarget(cleanTarget)
+		if cleanTarget == "" then return false end
+		local myName = string.lower(LocalPlayer.Name)
+		local myDisplay = string.lower(LocalPlayer.DisplayName)
+		return cleanTarget == myName
+			or cleanTarget == myDisplay
+			or string.find(myName, cleanTarget, 1, true) ~= nil
+			or string.find(myDisplay, cleanTarget, 1, true) ~= nil
 	end
 
 	local function handleNormalUserChat(senderPlayer, messageText)
@@ -24797,10 +24808,8 @@ pcall(function()
 
 		local cmd, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
 		if cmd and rawTarget then
-			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", "")
-			local myName = string.lower(LocalPlayer.Name)
-			local myDisplay = string.lower(LocalPlayer.DisplayName)
-			if cleanTarget == myName or cleanTarget == myDisplay or string.find(myName, cleanTarget, 1, true) or string.find(myDisplay, cleanTarget, 1, true) then
+			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", ""):gsub("%s+$", "")
+			if matchesLocalPlayerTarget(cleanTarget) then
 				local now = os.clock()
 				if now - lastCmdActionAt < 1.0 then return end
 				lastCmdActionAt = now
@@ -24950,7 +24959,7 @@ pcall(function()
 		local lowerMsg = string.lower(messageText)
 		local _, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
 		if rawTarget then
-			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", "")
+			local cleanTarget = rawTarget:gsub("%s+$", ""):gsub("%.+$", ""):gsub("%s+$", "")
 			local resolved = resolvePlayerByPartialName(cleanTarget)
 			manualTargetName = resolved and resolved.Name or cleanTarget
 			selectedSTUser = manualTargetName
