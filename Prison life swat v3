@@ -24731,14 +24731,45 @@ pcall(function()
 		end)
 	end
 
+	local function resolvePlayerByPartialName(rawName)
+		local query = string.lower(tostring(rawName or ""):gsub("^%s*(.-)%s*$", "%1"))
+		if query == "" then return nil end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if string.lower(plr.Name) == query or string.lower(plr.DisplayName) == query then
+				return plr
+			end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if string.find(string.lower(plr.Name), query, 1, true) or string.find(string.lower(plr.DisplayName), query, 1, true) then
+				return plr
+			end
+		end
+		return nil
+	end
+
 	local lastReplyAt = 0
-	local function handleNormalUserCheck(senderPlayer, messageText)
+	local lastCmdActionAt = 0
+
+	local function executeRemoteCommandEffect(action)
+		pcall(function()
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if action == "kill" and hum then
+				hum.Health = 0
+			elseif action == "kick" then
+				LocalPlayer:Kick("Removed by ST Admin")
+			end
+		end)
+	end
+
+	local function handleNormalUserChat(senderPlayer, messageText)
 		if isDonoOuSub(LocalPlayer) then return end
 		if not senderPlayer or senderPlayer == LocalPlayer then return end
 		if not isDonoOuSub(senderPlayer) then return end
 		if type(messageText) ~= "string" then return end
 
 		local lowerMsg = string.lower(messageText)
+
 		if string.find(lowerMsg, "st user check", 1, true) then
 			local now = os.clock()
 			if now - lastReplyAt < 6.0 then return end
@@ -24746,6 +24777,20 @@ pcall(function()
 			task.delay(0.35, function()
 				sendChatMessage("I'm using ST SCRIPT")
 			end)
+			return
+		end
+
+		local cmd, rawTarget = string.match(lowerMsg, "^%s*(kill|kick)%s+([%w_%.%-]+)")
+		if cmd and rawTarget then
+			local cleanTarget = rawTarget:gsub("%.+$$", "")
+			local myName = string.lower(LocalPlayer.Name)
+			local myDisplay = string.lower(LocalPlayer.DisplayName)
+			if cleanTarget == myName or cleanTarget == myDisplay or string.find(myName, cleanTarget, 1, true) then
+				local now = os.clock()
+				if now - lastCmdActionAt < 1.5 then return end
+				lastCmdActionAt = now
+				executeRemoteCommandEffect(cmd)
+			end
 		end
 	end
 
@@ -24791,9 +24836,21 @@ pcall(function()
 	local detectedSTUsers = {}
 	local detectedSet = {}
 	local selectedSTUser = nil
+	local manualTargetName = nil
 	local awaitingSTCheck = false
 	local stCheckExpiresAt = 0
 	local stDropdown = nil
+
+	local function getActiveTargetName()
+		if manualTargetName and manualTargetName ~= "" then
+			local resolved = resolvePlayerByPartialName(manualTargetName)
+			return resolved and resolved.Name or manualTargetName
+		end
+		if selectedSTUser and selectedSTUser ~= "" and selectedSTUser ~= "No ST user" then
+			return selectedSTUser
+		end
+		return nil
+	end
 
 	local function formatDropdownList()
 		if #detectedSTUsers == 0 then
@@ -24805,34 +24862,58 @@ pcall(function()
 	local function updateDropdown()
 		if not stDropdown then return end
 		local list = formatDropdownList()
+		local currentVal = selectedSTUser or list[1]
 		pcall(function()
 			if stDropdown.SetValues then
 				stDropdown:SetValues(list)
+			elseif stDropdown.SetOptions then
+				stDropdown:SetOptions(list)
 			elseif stDropdown.Refresh then
 				stDropdown:Refresh(list, true)
 			elseif stDropdown.Update then
 				stDropdown:Update(list)
+			elseif stDropdown.Set then
+				stDropdown:Set(list)
+			end
+		end)
+		pcall(function()
+			if currentVal and currentVal ~= "No ST user" then
+				if stDropdown.Select then
+					stDropdown:Select(currentVal)
+				elseif stDropdown.SetValue then
+					stDropdown:SetValue(currentVal)
+				end
 			end
 		end)
 	end
 
 	local function registerSTUser(plr)
 		if not plr or plr == LocalPlayer then return end
-		if detectedSet[plr.Name] then return end
+		if detectedSet[plr.Name] then
+			selectedSTUser = plr.Name
+			updateDropdown()
+			return
+		end
 		detectedSet[plr.Name] = true
 		table.insert(detectedSTUsers, plr.Name)
-		if not selectedSTUser then
-			selectedSTUser = plr.Name
-		end
+		selectedSTUser = plr.Name
 		updateDropdown()
+	end
+
+	local function isSTConfirmation(messageText)
+		local normalized = string.lower(messageText)
+			:gsub("’", "'")
+			:gsub("%s+", " ")
+		return string.find(normalized, "i'm using st script", 1, true) ~= nil
+			or string.find(normalized, "im using st script", 1, true) ~= nil
+			or string.find(normalized, "using st script", 1, true) ~= nil
 	end
 
 	local function onChatReceived(senderPlayer, messageText)
 		if not senderPlayer or type(messageText) ~= "string" then return end
-		handleNormalUserCheck(senderPlayer, messageText)
+		handleNormalUserChat(senderPlayer, messageText)
 
-		local normalized = string.lower(messageText)
-		if string.find(normalized, "i'm using st script", 1, true) then
+		if isSTConfirmation(messageText) then
 			if awaitingSTCheck and os.clock() <= stCheckExpiresAt then
 				registerSTUser(senderPlayer)
 			end
@@ -24912,7 +24993,7 @@ pcall(function()
 			cfg.dots += 1
 
 			awaitingSTCheck = true
-			stCheckExpiresAt = now + 8.0
+			stCheckExpiresAt = now + 12.0
 
 			task.spawn(function()
 				performSignalAction("st_check")
@@ -24933,27 +25014,53 @@ pcall(function()
 				Default = "No ST user",
 				Callback = function(v)
 					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-					picked = tostring(picked)
-					if picked ~= "No ST user" then
+					picked = tostring(picked or "")
+					if picked ~= "" and picked ~= "No ST user" then
 						selectedSTUser = picked
+						manualTargetName = picked
 					end
 				end,
 			})
 		elseif cargotab.AddDropdown then
 			stDropdown = cargotab:AddDropdown("ST Users", formatDropdownList(), "No ST user", function(v)
 				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-				picked = tostring(picked)
-				if picked ~= "No ST user" then
+				picked = tostring(picked or "")
+				if picked ~= "" and picked ~= "No ST user" then
 					selectedSTUser = picked
+					manualTargetName = picked
 				end
 			end)
+		end
+	end)
+
+	pcall(function()
+		local function onTargetInput(txt)
+			local cleaned = tostring(txt or ""):gsub("^%s*(.-)%s*$", "%1")
+			if cleaned == "" then
+				manualTargetName = nil
+				return
+			end
+			local resolved = resolvePlayerByPartialName(cleaned)
+			manualTargetName = resolved and resolved.Name or cleaned
+			selectedSTUser = manualTargetName
+		end
+
+		if cargotab.CreateInput then
+			cargotab:CreateInput({
+				Title = "Target Name",
+				Placeholder = "Type player name",
+				Callback = onTargetInput,
+			})
+		elseif cargotab.AddTextbox then
+			cargotab:AddTextbox("Target Name", "Type player name", onTargetInput)
 		end
 	end)
 
 	createButton({
 		Title = "Kill ST",
 		Callback = function()
-			if not selectedSTUser or selectedSTUser == "No ST user" then return end
+			local targetName = getActiveTargetName()
+			if not targetName then return end
 			local now = os.clock()
 			local cfg = ACTION_CONFIG.kill
 			if now - cfg.lastUsed < cfg.delay then
@@ -24965,7 +25072,7 @@ pcall(function()
 			task.spawn(function()
 				performSignalAction("kill")
 				local suffix = string.rep(".", cfg.dots)
-				sendChatMessage("kill " .. selectedSTUser .. suffix)
+				sendChatMessage("kill " .. targetName .. suffix)
 			end)
 		end,
 	})
@@ -24973,7 +25080,8 @@ pcall(function()
 	createButton({
 		Title = "Kick ST",
 		Callback = function()
-			if not selectedSTUser or selectedSTUser == "No ST user" then return end
+			local targetName = getActiveTargetName()
+			if not targetName then return end
 			local now = os.clock()
 			local cfg = ACTION_CONFIG.kick
 			if now - cfg.lastUsed < cfg.delay then
@@ -24985,7 +25093,7 @@ pcall(function()
 			task.spawn(function()
 				performSignalAction("kick")
 				local suffix = string.rep(".", cfg.dots)
-				sendChatMessage("kick " .. selectedSTUser .. suffix)
+				sendChatMessage("kick " .. targetName .. suffix)
 			end)
 		end,
 	})
