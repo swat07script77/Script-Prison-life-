@@ -1,4 +1,5 @@
 
+
 -- ================= JOGADORES COM DESTAQUE + RADAR + AURA + PROTEÇÃO =================
 local SwatDestaques = (function()
 	local Players = game:GetService("Players")
@@ -12140,7 +12141,7 @@ pcall(function()
 	local RunService = game:GetService("RunService")
 
 	local player = Players.LocalPlayer
-	local AdminTab = Window:CreateTab("Admin", "shield")
+	local AdminTab = Window:CreateTab("pvp", "shield")
 
 	local selectedTargetName = nil
 	local targetDropdown = nil
@@ -24760,19 +24761,21 @@ pcall(function()
 			-- Quem confirma a ação é o próprio jogador alvo (nunca o dono/sub)
 			if action == "kill" then
 				sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing kill")
+				task.wait(0.15)
 				pcall(function() if hum then hum:ChangeState(Enum.HumanoidStateType.Dead) end end)
 				pcall(function() if hum then hum.Health = 0 end end)
 				pcall(function() if char then char:BreakJoints() end end)
 			elseif action == "kick" then
 				sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing kick")
-				task.delay(0.15, function()
+				task.delay(0.35, function()
 					pcall(function() LocalPlayer:Kick("Removed by ST Admin") end)
 				end)
 			elseif action == "bring" and senderPlayer and senderPlayer.Character and root then
 				local senderRoot = senderPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if senderRoot then
-					root.CFrame = senderRoot.CFrame * CFrame.new(0, 0, -4)
 					sendChatMessage("ST confirmed: " .. LocalPlayer.Name .. " executing bring")
+					task.wait(0.15)
+					root.CFrame = senderRoot.CFrame * CFrame.new(0, 0, -4)
 				end
 			end
 		end)
@@ -24803,6 +24806,14 @@ pcall(function()
 			task.delay(0.35, function()
 				sendChatMessage("I'm using ST SCRIPT")
 			end)
+			return
+		end
+
+		if string.find(lowerMsg, "st ping", 1, true) then
+			local now = os.clock()
+			if now - lastReplyAt < 4.0 then return end
+			lastReplyAt = now
+			sendChatMessage("ST target: " .. LocalPlayer.Name .. " (" .. LocalPlayer.DisplayName .. ")")
 			return
 		end
 
