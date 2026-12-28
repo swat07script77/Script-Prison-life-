@@ -24701,10 +24701,24 @@ pcall(function()
 		return DESTAQUES[key]
 	end
 
+	local function getCargoLevel(plr)
+		local info = getCargoInfo(plr)
+		return info and info.level or 0
+	end
+
+	local function hasAnyCargo(plr)
+		local info = getCargoInfo(plr)
+		return info ~= nil and (info.level or 0) > 0
+	end
+
 	local function isDonoOuSub(plr)
 		local info = getCargoInfo(plr)
 		if not info then return false end
 		return info.tipo == "dono" or info.tipo == "sub"
+	end
+
+	local function hasHigherOrEqualCargo(senderPlayer, targetPlayer)
+		return getCargoLevel(targetPlayer) >= getCargoLevel(senderPlayer)
 	end
 
 	local conns = {}
@@ -24757,6 +24771,10 @@ pcall(function()
 	local lastCmdActionAt = 0
 
 	local function executeRemoteCommandEffect(action, senderPlayer)
+		if isDonoOuSub(LocalPlayer) or hasHigherOrEqualCargo(senderPlayer, LocalPlayer) then
+			return
+		end
+
 		pcall(function()
 			local char = LocalPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -24982,7 +25000,7 @@ pcall(function()
 	end
 
 	local function handleOwnerChatTargetSync(senderPlayer, messageText)
-		if not isDonoOuSub(LocalPlayer) then return end
+		if not hasAnyCargo(LocalPlayer) then return end
 		if senderPlayer ~= LocalPlayer then return end
 		local lowerMsg = string.lower(messageText)
 		local _, rawTarget = string.match(lowerMsg, "^%s*(kill|kick|bring)%s+(.+)$")
@@ -25049,7 +25067,7 @@ pcall(function()
 		task.defer(updateDropdown)
 	end))
 
-	if not isDonoOuSub(LocalPlayer) then
+	if not hasAnyCargo(LocalPlayer) then
 		env._SWAT_ADMIN_CARGO_CLEANUP = function()
 			active = false
 			for i = #conns, 1, -1 do
