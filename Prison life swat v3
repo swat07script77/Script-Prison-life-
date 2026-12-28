@@ -36,13 +36,12 @@ local SwatDestaques = (function()
 			cortina = 0, faiscas = 4, raio = 2.4, luz = 7, preench = 0.93 },
 	}
 
-		-- ================= LISTA ÚNICA (EDITE APENAS AQUI) =================
-	local DESTAQUES = {
+		local DESTAQUES = {
 		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
 		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
 		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "⭐", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
-		["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
-		["XXjuininXx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+		["xlegends_vindicator"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+		["xxjuininxx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
 	}
 
 	local env = (getgenv and getgenv()) or _G
@@ -4355,6 +4354,1384 @@ WeaponTab:CreateSlider({
 		if fireDelayEnabled then updateAllWeapons() end
 	end,
 })
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local UIS               = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Teams             = game:GetService("Teams")
+local LocalPlayer       = Players.LocalPlayer
+
+local genv = (getgenv and getgenv()) or _G
+if genv.__SilentAimWallbangLoaded then
+    return
+end
+genv.__SilentAimWallbangLoaded = true
+
+local ALLOWED_ROLES = {
+    Guards    = true,
+    Inmates   = true,
+    Criminals = true,
+}
+
+local function canUsePowerOnRole(player)
+    local plr = player or LocalPlayer
+    local team = plr and plr.Team
+    if not team then return false end
+    return ALLOWED_ROLES[team.Name] == true
+end
+
+local CFG = {
+    enabled   = true,
+    wallbang  = true,
+    wallbangrange = 20,
+
+    teamcheck    = true,
+    wallcheck    = true,
+    deathcheck   = true,
+    ffcheck      = true,
+    hostilecheck = true,
+    trespasscheck = true,
+    criminalsnoinnmates = true,
+    inmatesnocriminals  = true,
+    inmatesTargetCriminals = false,
+    criminalsTargetSuspectedInmates = false,
+    vehiclecheck = false,
+
+    fov       = 500,
+    aimpart   = "Head",
+    randomparts = false,
+    partslist = {"Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg", "HumanoidRootPart"},
+    prioritizeclosest = true,
+    silentaimmaxdist  = 0,
+
+    shieldbreaker    = true,
+    shieldfrontangle = 0.3,
+    shieldrandomhead = true,
+    shieldheadchance = 100,
+
+    hitchance  = 100,
+    missspread = 0,
+    ifplayerstill = false,
+    stillthreshold = 0.5,
+    taseralwayshit = false,
+    taserbypasshostile = false,
+    taserbypasstrespass = false,
+    shotgunnaturalspread = false,
+    shotgungamehandled = false,
+    hitchanceAutoOnly = false,
+
+    autoshoot = true,
+    autoshootdelay = 0.01,
+    autoshootstartdelay = 0,
+
+    autoreload = true,
+    autoreloaddelay = 0.45,
+
+    velocitylead = false,
+    velocityleadfactor = 0.15,
+}
+
+local Teams_ = {
+    Guards    = Teams:FindFirstChild("Guards"),
+    Inmates   = Teams:FindFirstChild("Inmates"),
+    Criminals = Teams:FindFirstChild("Criminals"),
+}
+task.spawn(function()
+    for _ = 1, 20 do
+        if Teams_.Guards and Teams_.Inmates and Teams_.Criminals then break end
+        Teams_.Guards    = Teams_.Guards    or Teams:FindFirstChild("Guards")
+        Teams_.Inmates   = Teams_.Inmates   or Teams:FindFirstChild("Inmates")
+        Teams_.Criminals = Teams_.Criminals or Teams:FindFirstChild("Criminals")
+        task.wait(0.5)
+    end
+end)
+
+local State = {
+    currentGun = nil,
+    rng = Random.new(),
+    lastShotTime = 0,
+    lastShotResult = false,
+}
+
+local function safeWrap(fn)
+    if newcclosure then
+        local ok, w = pcall(newcclosure, fn)
+        if ok and w then return w end
+    end
+    return fn
+end
+
+local partMap = {
+    Torso    = {"Torso", "UpperTorso", "LowerTorso"},
+    LeftArm  = {"Left Arm", "LeftUpperArm", "LeftLowerArm", "LeftHand"},
+    RightArm = {"Right Arm", "RightUpperArm", "RightLowerArm", "RightHand"},
+    LeftLeg  = {"Left Leg", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"},
+    RightLeg = {"Right Leg", "RightUpperLeg", "RightLowerLeg", "RightFoot"},
+}
+
+local function getPart(char, name)
+    if not char then return nil end
+    local p = char:FindFirstChild(name)
+    if p then return p end
+    local alt = partMap[name]
+    if alt then
+        for _, n in ipairs(alt) do
+            local part = char:FindFirstChild(n)
+            if part then return part end
+        end
+    end
+    return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
+end
+
+local function getTargetPart(char)
+    if not char then return nil end
+
+    if CFG.shieldbreaker then
+        local shield = char:FindFirstChild("RiotShieldPart")
+        if shield and shield:IsA("BasePart") then
+            local hp = shield:GetAttribute("Health")
+            if hp and hp > 0 then
+                local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                local theirHrp = char:FindFirstChild("HumanoidRootPart")
+                if myHrp and theirHrp then
+                    local toMe = (myHrp.Position - theirHrp.Position).Unit
+                    if toMe:Dot(theirHrp.CFrame.LookVector) > CFG.shieldfrontangle then
+                        if CFG.shieldrandomhead and State.rng:NextInteger(1, 100) <= CFG.shieldheadchance then
+                            return getPart(char, "Head")
+                        end
+                        return shield
+                    end
+                end
+            end
+        end
+    end
+
+    local partName
+    if CFG.randomparts then
+        local list = CFG.partslist
+        partName = (list and #list > 0) and list[State.rng:NextInteger(1, #list)] or "Head"
+    else
+        partName = CFG.aimpart
+    end
+    return getPart(char, partName)
+end
+
+local function isDead(player)
+    local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    return not hum or hum.Health <= 0
+end
+
+local function isStanding(player)
+    local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    local v = hrp.AssemblyLinearVelocity
+    return Vector2.new(v.X, v.Z).Magnitude <= CFG.stillthreshold
+end
+
+local wallParams = RaycastParams.new()
+wallParams.FilterType = Enum.RaycastFilterType.Exclude
+wallParams.IgnoreWater = true
+wallParams.RespectCanCollide = false
+pcall(function() wallParams.CollisionGroup = "ClientBullet" end)
+
+local function wallBetween(startPos, endPos, targetChar)
+    local myChar = LocalPlayer.Character
+    if not myChar then return true end
+    wallParams.FilterDescendantsInstances = {myChar, targetChar}
+
+    local direction = endPos - startPos
+    local unit = direction.Unit
+    local currentStart = startPos
+    local remaining = direction.Magnitude
+
+    for _ = 1, 10 do
+        local result = workspace:Raycast(currentStart, unit * remaining, wallParams)
+        if not result then return false end
+        local hit = result.Instance
+        if hit.Transparency < 0.8 and hit.CanCollide then return true end
+        remaining = remaining - (result.Position - currentStart).Magnitude - 0.01
+        if remaining <= 0 then return false end
+        currentStart = result.Position + unit * 0.01
+    end
+    return false
+end
+
+local function quickCheck(player)
+    if not canUsePowerOnRole(LocalPlayer) then return false end
+    if not player or player == LocalPlayer or not player.Character then return false end
+    if not getTargetPart(player.Character) then return false end
+    if CFG.deathcheck and isDead(player) then return false end
+    if CFG.ffcheck and player.Character:FindFirstChildOfClass("ForceField") then return false end
+    if CFG.teamcheck and player.Team == LocalPlayer.Team then return false end
+    if CFG.vehiclecheck then
+        local hum = player.Character:FindFirstChildOfClass("Humanoid")
+        if hum and hum.SeatPart then return false end
+    end
+
+    if LocalPlayer.Team == Teams_.Criminals and player.Team == Teams_.Inmates then
+        if CFG.criminalsTargetSuspectedInmates then
+            local c = player.Character
+            if not (c:GetAttribute("Hostile") or c:GetAttribute("Trespassing")) then return false end
+        elseif CFG.criminalsnoinnmates then
+            return false
+        end
+    end
+
+    if LocalPlayer.Team == Teams_.Inmates and player.Team == Teams_.Criminals then
+        if CFG.inmatesnocriminals and not CFG.inmatesTargetCriminals then return false end
+    end
+
+    if CFG.hostilecheck or CFG.trespasscheck then
+        local gun = State.currentGun
+        local isTaser = gun and gun:GetAttribute("Projectile") == "Taser"
+        local bypassHostile  = CFG.taserbypasshostile  and isTaser
+        local bypassTrespass = CFG.taserbypasstrespass and isTaser
+        local c = player.Character
+        if LocalPlayer.Team == Teams_.Guards and player.Team == Teams_.Inmates then
+            local hostile = c:GetAttribute("Hostile")
+            local trespass = c:GetAttribute("Trespassing")
+            if CFG.hostilecheck and CFG.trespasscheck then
+                if not bypassHostile and not bypassTrespass then
+                    if not hostile and not trespass then return false end
+                end
+            elseif CFG.hostilecheck and not bypassHostile then
+                if not hostile then return false end
+            elseif CFG.trespasscheck and not bypassTrespass then
+                if not trespass then return false end
+            end
+        end
+    end
+    return true
+end
+
+local function getAimTarget(player)
+    local part = getTargetPart(player and player.Character)
+    if not part then return nil, nil end
+    return part, part.Position
+end
+
+local wallbangBlocked, wallbangResolve, wallbangRewriteShots
+
+local function isValidTarget(player)
+    if typeof(player) ~= "Instance" or not player:IsA("Player") then return false end
+    if not quickCheck(player) then return false end
+
+    if CFG.wallcheck then
+        local myHead = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Head")
+        local part, targetPos = getAimTarget(player)
+        if myHead and targetPos then
+            if wallBetween(myHead.Position, targetPos, player.Character) then
+                if CFG.wallbang and wallbangBlocked then
+                    local ok, blocked = pcall(wallbangBlocked, myHead.Position, targetPos, part, player.Character)
+                    if ok and not blocked then return true end
+                end
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function rollHit()
+    local now = os.clock()
+    if now - State.lastShotTime > 0.15 then
+        State.lastShotTime = now
+        local chance = CFG.hitchance
+        if chance >= 100 then
+            State.lastShotResult = true
+        elseif chance <= 0 then
+            State.lastShotResult = false
+        else
+            State.lastShotResult = State.rng:NextInteger(1, 100) <= chance
+        end
+    end
+    return State.lastShotResult
+end
+
+local function getMissPos(targetPos)
+    local spread = CFG.missspread
+    local angle = State.rng:NextNumber() * math.pi * 2
+    local d = State.rng:NextNumber() * spread
+    local yOffset = (State.rng:NextNumber() - 0.5) * spread
+    return targetPos + Vector3.new(math.cos(angle) * d, yOffset, math.sin(angle) * d)
+end
+
+local function getClosest(fovRadius)
+    fovRadius = fovRadius or CFG.fov
+    local camera = workspace.CurrentCamera
+    if not camera then return nil, nil end
+
+    local lastInput = UIS:GetLastInputType()
+    local locked = (lastInput == Enum.UserInputType.Touch) or (UIS.MouseBehavior == Enum.MouseBehavior.LockCenter)
+    local aimPos
+    if locked then
+        local vs = camera.ViewportSize
+        aimPos = Vector2.new(vs.X / 2, vs.Y / 2)
+    else
+        aimPos = UIS:GetMouseLocation()
+    end
+
+    local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local maxDist = tonumber(CFG.silentaimmaxdist) or 0
+    local candidates = {}
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if quickCheck(player) then
+            local _, pos = getAimTarget(player)
+            if pos then
+                local sp, onScreen = camera:WorldToViewportPoint(pos)
+                if onScreen and sp.Z > 0 then
+                    local dist = (Vector2.new(sp.X, sp.Y) - aimPos).Magnitude
+                    if dist < fovRadius then
+                        local tooFar = maxDist > 0 and myRoot and (pos - myRoot.Position).Magnitude > maxDist
+                        if not tooFar then
+                            candidates[#candidates + 1] = {target = player, dist = dist, pos = pos}
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if CFG.prioritizeclosest then
+        table.sort(candidates, function(a, b) return a.dist < b.dist end)
+    else
+        for i = #candidates, 2, -1 do
+            local j = State.rng:NextInteger(1, i)
+            candidates[i], candidates[j] = candidates[j], candidates[i]
+        end
+    end
+
+    for _, c in ipairs(candidates) do
+        if isValidTarget(c.target) then
+            return c.target, c.pos
+        end
+    end
+    return nil, nil
+end
+
+local OriginScanner = {Cache = {}, Fail = {}, Offset = 0, Memory = setmetatable({}, {__mode = "k"})}
+
+local rayParams = RaycastParams.new()
+local overlapParams = OverlapParams.new()
+pcall(function() rayParams.CollisionGroup = "ClientBullet" end)
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+pcall(function() overlapParams.CollisionGroup = "ClientBullet" end)
+overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function checkPoint(pos, params)
+    for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 0, params)) do
+        if part.CanCollide and (part:GetClosestPointOnSurface(pos) - pos).Magnitude <= 0.0001 then
+            return false
+        end
+    end
+    return true
+end
+
+local scanOffsets = {
+    Vector3.new(0, 1, 0), Vector3.new(1, 0, 0), Vector3.new(0.7, -0.5, -0.5),
+    Vector3.new(-0.1, -0.8, -0.8), Vector3.new(-0.8, -0.5, -0.5), Vector3.new(-1, 0, 0),
+    Vector3.new(-0.8, 0.4, 0.4), Vector3.new(0, 0.7, 0.7), Vector3.new(0.7, 0.5, 0.5),
+    Vector3.new(1, 0, 0), Vector3.new(0.7, 0, -0.8), Vector3.new(-0.1, 0, -1),
+    Vector3.new(-0.8, 0, -0.8), Vector3.new(-1, 0, 0), Vector3.new(-0.8, 0, 0.7),
+    Vector3.new(0, 0, 1), Vector3.new(0.7, 0, 0.7), Vector3.new(1, 0, 0),
+    Vector3.new(0.7, 0.4, -0.5), Vector3.new(-0.1, 0.7, -0.8), Vector3.new(-0.8, 0.4, -0.5),
+    Vector3.new(-1, -0.1, 0), Vector3.new(-0.8, -0.5, 0.4), Vector3.new(0, -0.8, 0.7),
+    Vector3.new(0.7, -0.6, 0.5), Vector3.new(0, -1, 0),
+}
+
+function OriginScanner:Scan(origin, target, extra, part, entityRoot)
+    if self.Cache[part] then
+        return table.unpack(self.Cache[part])
+    end
+    if not entityRoot then return nil end
+
+    local hitboxPositions = {}
+    if checkPoint(target, overlapParams) then
+        if extra and (origin - extra).Magnitude < 7.5 then
+            self.Cache[part] = {extra}
+            return extra
+        end
+        table.insert(hitboxPositions, target)
+    end
+
+    local scanPositions = {origin}
+    local diff = CFrame.lookAt(origin * Vector3.new(1, 0, 1), target * Vector3.new(1, 0, 1)).LookVector
+    for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
+        local offset = Vector3.fromNormalId(normal)
+        if (offset * Vector3.new(1, 0, 1)):Dot(-diff) > -0.5 then
+            local pos = entityRoot.Position + offset * 7.4
+            if checkPoint(pos, overlapParams) then
+                table.insert(hitboxPositions, pos)
+            end
+        end
+    end
+
+    for _, offset in ipairs(scanOffsets) do
+        if (offset * Vector3.new(1, 0, 1)):Dot(diff) > -0.5 then
+            local pos = origin + offset * (7 - math.min(self.Offset, 1))
+            if checkPoint(pos, overlapParams) then
+                table.insert(scanPositions, pos)
+            end
+        end
+    end
+
+    local function try(hitboxes, scans)
+        for _, hitbox in ipairs(hitboxes) do
+            for _, pos in ipairs(scans) do
+                local ray = workspace:Raycast(hitbox, (pos - hitbox), rayParams)
+                if not ray then
+                    self.Cache[part] = {pos, hitbox ~= target and hitbox or nil}
+                    return pos, hitbox
+                end
+            end
+        end
+    end
+
+    local p1, p2 = try(hitboxPositions, scanPositions)
+    if p1 then return p1, p2 end
+
+    local range = tonumber(CFG.wallbangrange) or 7
+    if range > 7.5 and not self.Fail[part] then
+        local now = os.clock()
+        local mem = self.Memory[part]
+        if mem and now - mem.t < (mem.fail and 0.2 or 0.06) then
+            if mem.fail then
+                self.Fail[part] = true
+                return nil
+            end
+            local h = mem.hit or target
+            if not workspace:Raycast(h, mem.pos - h, rayParams) then
+                self.Cache[part] = {mem.pos, mem.hit}
+                return mem.pos, mem.hit
+            end
+        end
+
+        local deadline = now + 0.009
+        local toTarget = target - origin
+        local dist = toTarget.Magnitude
+        local fwd = dist > 0.001 and toTarget.Unit or Vector3.new(0, 0, 1)
+        local up = Vector3.new(0, 1, 0)
+        local right = fwd:Cross(up)
+        right = right.Magnitude > 0.001 and right.Unit or Vector3.new(1, 0, 0)
+
+        local steps = math.clamp(math.ceil((range - 7) / 5) + 1, 2, 8)
+        local radii = {}
+        for i = 1, steps do radii[i] = 7 + (range - 7) * i / steps end
+
+        local hbMax = 7.4 + math.min((range - 7) * 0.75, 30)
+        local hbDirs = {}
+        for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
+            table.insert(hbDirs, Vector3.fromNormalId(normal))
+        end
+        for _, d in ipairs({Vector3.new(1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(-1, 0, -1)}) do
+            table.insert(hbDirs, d.Unit)
+        end
+        local extHitboxes = {}
+        if checkPoint(target, overlapParams) then table.insert(extHitboxes, target) end
+        for _, r in ipairs({(7.4 + hbMax) / 2, hbMax}) do
+            for _, d in ipairs(hbDirs) do
+                local pos = entityRoot.Position + d * r
+                if checkPoint(pos, overlapParams) then table.insert(extHitboxes, pos) end
+            end
+        end
+
+        local rootPos = entityRoot.Position
+        local horizToMe = Vector3.new(origin.X - rootPos.X, 0, origin.Z - rootPos.Z)
+        horizToMe = horizToMe.Magnitude > 0.001 and horizToMe.Unit or Vector3.new(0, 0, 1)
+        if math.abs(target.Y - origin.Y) > 6 then
+            for _, h in ipairs({3, 6, 10, 14}) do
+                local up1 = rootPos + up * h
+                if checkPoint(up1, overlapParams) then table.insert(extHitboxes, up1) end
+                for _, k in ipairs({3, 6, 10, 16}) do
+                    local pos = rootPos + horizToMe * k + up * h
+                    if checkPoint(pos, overlapParams) then table.insert(extHitboxes, pos) end
+                end
+            end
+        end
+
+        local extScans = {}
+        local function addScan(pos)
+            if #extScans < 260 and checkPoint(pos, overlapParams) then
+                table.insert(extScans, pos)
+            end
+        end
+        for _, r in ipairs(radii) do
+            if r < dist then
+                local base = origin + fwd * r
+                addScan(base)
+                addScan(base + up * 3)
+                addScan(base - up * 3)
+                addScan(base + right * 3)
+                addScan(base - right * 3)
+            end
+        end
+        if math.abs(target.Y - origin.Y) > 6 then
+            local vdir = target.Y > origin.Y and 1 or -1
+            local horizToTarget = Vector3.new(-horizToMe.X, 0, -horizToMe.Z)
+            local horizDist = Vector3.new(target.X - origin.X, 0, target.Z - origin.Z).Magnitude
+            for _, h in ipairs(radii) do
+                for _, w in ipairs({0, 3, 6, math.min(horizDist, range * 0.5)}) do
+                    addScan(origin + up * (vdir * h) + horizToTarget * math.min(w, horizDist))
+                end
+            end
+        end
+        local N = 34
+        for _, r in ipairs(radii) do
+            for i = 0, N - 1 do
+                if os.clock() > deadline then break end
+                local y = 1 - 2 * (i + 0.5) / N
+                local rr = math.sqrt(math.max(0, 1 - y * y))
+                local th = i * 2.399963
+                addScan(origin + Vector3.new(math.cos(th) * rr, y, math.sin(th) * rr) * r)
+            end
+        end
+        table.sort(extScans, function(a, b) return (a - target).Magnitude < (b - target).Magnitude end)
+
+        local rays = 0
+        for _, hitbox in ipairs(extHitboxes) do
+            for _, pos in ipairs(extScans) do
+                rays += 1
+                if rays > 1600 or os.clock() > deadline then
+                    self.Memory[part] = {t = os.clock(), fail = true}
+                    self.Fail[part] = true
+                    return nil
+                end
+                if not workspace:Raycast(hitbox, (pos - hitbox), rayParams) then
+                    local hit = hitbox ~= target and hitbox or nil
+                    self.Cache[part] = {pos, hit}
+                    self.Memory[part] = {t = os.clock(), pos = pos, hit = hit}
+                    return pos, hitbox
+                end
+            end
+        end
+        self.Memory[part] = {t = os.clock(), fail = true}
+        self.Fail[part] = true
+    end
+    return nil
+end
+
+local lastIgnoreUpdate = 0
+function OriginScanner:UpdateIgnore()
+    lastIgnoreUpdate = os.clock()
+    local ignoreList = {}
+    if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr.Character then table.insert(ignoreList, plr.Character) end
+    end
+    rayParams.FilterDescendantsInstances = ignoreList
+    overlapParams.FilterDescendantsInstances = ignoreList
+end
+function OriginScanner:EnsureIgnore()
+    if os.clock() - lastIgnoreUpdate > 0.5 then self:UpdateIgnore() end
+end
+
+local localPositions = {}
+RunService.Heartbeat:Connect(function()
+    pcall(function()
+        table.clear(OriginScanner.Cache)
+        table.clear(OriginScanner.Fail)
+        local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if root then
+            while true do
+                local obj = localPositions[1]
+                if obj and (os.clock() - obj[2]) > 0.1 then
+                    table.remove(localPositions, 1)
+                else
+                    break
+                end
+            end
+            table.insert(localPositions, {root.Position, os.clock()})
+            OriginScanner.Offset = (root.Position - (localPositions[1] and localPositions[1][1] or root.Position)).Magnitude
+        else
+            table.clear(localPositions)
+        end
+    end)
+end)
+
+function wallbangBlocked(origin, position, part, character)
+    OriginScanner:EnsureIgnore()
+    local ray = workspace:Raycast(position, (origin - position), rayParams)
+    if ray or workspace:Raycast(origin, (position - origin), rayParams) then
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not root or not myRoot then return true end
+        part = part or root
+        return not OriginScanner:Scan(myRoot.Position, position, ray and ray.Position + ray.Normal * 0.01 or nil, part, root)
+    end
+    return false
+end
+
+function wallbangResolve(startPos, aimPos, targetPart)
+    if not (CFG.wallbang and startPos and aimPos and targetPart) then return nil end
+    local okAll, newOrigin, hit = pcall(function()
+        OriginScanner:EnsureIgnore()
+        local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local targetRoot = targetPart.Parent and (targetPart.Parent:FindFirstChild("HumanoidRootPart") or targetPart)
+        if not myRoot or not targetRoot then return nil end
+        local ray
+        if not OriginScanner.Cache[targetPart] then
+            ray = workspace:Raycast(aimPos, (startPos - aimPos), rayParams)
+        end
+        if OriginScanner.Cache[targetPart] or ray or workspace:Raycast(startPos, (aimPos - startPos), rayParams) then
+            return OriginScanner:Scan(myRoot.Position, aimPos, ray and ray.Position + ray.Normal * 0.01 or nil, targetPart, targetRoot)
+        end
+        return nil
+    end)
+    if okAll and newOrigin then return newOrigin, hit end
+    return nil
+end
+
+local wallbangPending = nil
+
+function wallbangRewriteShots(shots)
+    local pending = wallbangPending
+    if not (pending and CFG.wallbang and CFG.enabled) then return nil end
+    if os.clock() - pending.t > 0.6 then wallbangPending = nil return nil end
+    if type(shots) ~= "table" then return nil end
+    local out, changed = {}, false
+    for i, shot in pairs(shots) do
+        if type(shot) == "table" and shot[3] ~= nil and shot[3] == pending.part then
+            local copy = {}
+            for k, v in pairs(shot) do copy[k] = v end
+            copy[1] = pending.origin
+            if pending.hit then copy[2] = pending.hit end
+            out[i] = copy
+            changed = true
+        else
+            out[i] = shot
+        end
+    end
+    if changed then return out end
+    return nil
+end
+
+local origCastRay
+local castRayHooked = false
+
+local function findCastRay()
+    if filtergc then
+        local ok, result = pcall(filtergc, "function", {Name = "castRay"}, true)
+        if ok and result then return result end
+    end
+    if getgc then
+        local ok, gc = pcall(getgc, false)
+        if ok and gc then
+            local debugInfo = debug and (debug.info or debug.getinfo)
+            if debugInfo then
+                for _, obj in ipairs(gc) do
+                    if type(obj) == "function" then
+                        local s, src = pcall(debugInfo, obj, "s")
+                        if s then
+                            local source = type(src) == "string" and src
+                                or (type(src) == "table" and (src.source or src.short_src))
+                                or nil
+                            if source and source:find("castRay") then return obj end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function castRayHandler(startPos, targetPos, ...)
+    if not CFG.enabled or not canUsePowerOnRole(LocalPlayer) then
+        return origCastRay(startPos, targetPos, ...)
+    end
+
+    local closest, closestPos = getClosest(CFG.fov)
+    if not closest then
+        return origCastRay(startPos, targetPos, ...)
+    end
+
+    local gun = State.currentGun
+    local isTaser   = gun and gun:GetAttribute("Projectile") == "Taser"
+    local isShotgun = gun and gun:GetAttribute("IsShotgun")
+
+    if CFG.hitchanceAutoOnly and isShotgun then
+        return origCastRay(startPos, targetPos, ...)
+    end
+
+    local targetPart, aimPos = getAimTarget(closest)
+    aimPos = aimPos or closestPos
+    if CFG.velocitylead and aimPos and targetPart and targetPart:IsA("BasePart") then
+        local ping = (LocalPlayer.GetNetworkPing and LocalPlayer:GetNetworkPing()) or 0.08
+        aimPos = aimPos + targetPart.AssemblyLinearVelocity * ping * (tonumber(CFG.velocityleadfactor) or 0.15)
+    end
+
+    if CFG.shotgungamehandled and isShotgun then
+        return origCastRay(startPos, aimPos or targetPos, ...)
+    end
+
+    local shouldHit
+    if CFG.taseralwayshit and isTaser then
+        shouldHit = true
+    elseif CFG.ifplayerstill and isStanding(closest) then
+        shouldHit = true
+    else
+        shouldHit = rollHit()
+    end
+
+    if shouldHit then
+        if targetPart and aimPos then
+            if CFG.shotgunnaturalspread and isShotgun then
+                return origCastRay(startPos, aimPos, ...)
+            end
+            if CFG.wallbang then
+                local newOrigin, hit = wallbangResolve(startPos, aimPos, targetPart)
+                if newOrigin then
+                    wallbangPending = {origin = newOrigin, hit = hit, part = targetPart, t = os.clock()}
+                    return targetPart, hit or aimPos
+                end
+            end
+            return targetPart, aimPos
+        end
+    else
+        if aimPos then
+            return origCastRay(startPos, getMissPos(aimPos), ...)
+        end
+    end
+    return origCastRay(startPos, targetPos, ...)
+end
+
+local function setupCastRayHook()
+    if castRayHooked or not hookfunction then return false end
+    local fn = findCastRay()
+    if not fn then return false end
+    local ok, result = pcall(hookfunction, fn, safeWrap(castRayHandler))
+    if not ok or type(result) ~= "function" then return false end
+    origCastRay = result
+    castRayHooked = true
+    return true
+end
+
+task.spawn(function()
+    for _ = 1, 60 do
+        if setupCastRayHook() then return end
+        task.wait(0.5)
+    end
+end)
+
+local ShootEvent = ReplicatedStorage:WaitForChild("GunRemotes"):WaitForChild("ShootEvent")
+
+do
+    local installed = false
+    local function handler(old, self, ...)
+        if CFG.wallbang and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
+            local okM, method = pcall(getnamecallmethod)
+            if okM and method == "FireServer" then
+                local rewritten = wallbangRewriteShots((...))
+                if rewritten then
+                    return old(self, rewritten, select(2, ...))
+                end
+            end
+        end
+        return old(self, ...)
+    end
+
+    if hookmetamethod and getrawmetatable then
+        local previous
+        pcall(function()
+            local mt = getrawmetatable(game)
+            if mt and type(mt.__namecall) == "function" then previous = mt.__namecall end
+        end)
+        if type(previous) == "function" then
+            local old = previous
+            local ok = pcall(function()
+                local returned = hookmetamethod(game, "__namecall", safeWrap(function(self, ...)
+                    return handler(old, self, ...)
+                end))
+                if type(returned) == "function" then old = returned end
+            end)
+            installed = ok
+        end
+    elseif getrawmetatable and setreadonly then
+        pcall(function()
+            local mt = getrawmetatable(game)
+            local old = mt.__namecall
+            if type(old) ~= "function" then return end
+            if not pcall(setreadonly, mt, false) then return end
+            mt.__namecall = safeWrap(function(self, ...)
+                return handler(old, self, ...)
+            end)
+            pcall(setreadonly, mt, true)
+            installed = true
+        end)
+    end
+end
+
+local lastAutoShoot = 0
+local lastAutoReload = 0
+local targetAcquiredTime = 0
+local lastAutoTarget = nil
+local cachedBulletsLabel = nil
+
+local function getGun()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _, tool in ipairs(char:GetChildren()) do
+        if tool:IsA("Tool") and tool:GetAttribute("ToolType") == "Gun" then
+            return tool
+        end
+    end
+    return nil
+end
+
+local function findReloadRemote()
+    local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
+    if gunRemotes then
+        for _, child in ipairs(gunRemotes:GetChildren()) do
+            if (child:IsA("RemoteEvent") or child:IsA("RemoteFunction")) and string.find(string.lower(child.Name), "reload") then
+                return child
+            end
+        end
+    end
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and string.find(string.lower(desc.Name), "reload") then
+            return desc
+        end
+    end
+    return nil
+end
+
+local function updateBulletsHud(gun, ammo)
+    if not cachedBulletsLabel then
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local home = pg and pg:FindFirstChild("Home")
+        local hud = home and home:FindFirstChild("hud")
+        local br = hud and hud:FindFirstChild("BottomRightFrame")
+        local gf = br and br:FindFirstChild("GunFrame")
+        cachedBulletsLabel = gf and gf:FindFirstChild("BulletsLabel")
+    end
+    if cachedBulletsLabel and gun then
+        cachedBulletsLabel.Text = ammo .. "/" .. (gun:GetAttribute("MaxAmmo") or 30)
+    end
+end
+
+local function triggerAutoReload(gun)
+    if not CFG.autoreload or not gun or not canUsePowerOnRole(LocalPlayer) then return end
+    if (gun:GetAttribute("Local_ReloadSession") or 0) > 0 then return end
+
+    local now = os.clock()
+    local delayTime = tonumber(CFG.autoreloaddelay) or 0.45
+    if now - lastAutoReload < delayTime then return end
+    lastAutoReload = now
+
+    pcall(function()
+        local reloadRemote = findReloadRemote()
+        if reloadRemote then
+            if reloadRemote:IsA("RemoteEvent") then
+                pcall(function() reloadRemote:FireServer(gun) end)
+                pcall(function() reloadRemote:FireServer() end)
+            elseif reloadRemote:IsA("RemoteFunction") then
+                pcall(function() reloadRemote:InvokeServer(gun) end)
+                pcall(function() reloadRemote:InvokeServer() end)
+            end
+        end
+
+        local maxAmmo = gun:GetAttribute("MaxAmmo") or 30
+        if gun:GetAttribute("Local_CurrentAmmo") ~= nil then
+            gun:SetAttribute("Local_CurrentAmmo", maxAmmo)
+        end
+        if gun:GetAttribute("CurrentAmmo") ~= nil then
+            gun:SetAttribute("CurrentAmmo", maxAmmo)
+        end
+        updateBulletsHud(gun, maxAmmo)
+    end)
+end
+
+local function autoShoot()
+    local gun = State.currentGun
+    if not CFG.autoshoot or not CFG.enabled or not gun or not canUsePowerOnRole(LocalPlayer) then return end
+    if gun:GetAttribute("Local_IsShooting") then return end
+    if (gun:GetAttribute("Local_ReloadSession") or 0) > 0 then return end
+
+    local now = os.clock()
+    local cfgDelay = tonumber(CFG.autoshootdelay) or 0.01
+    local fireRate = math.max(tonumber(gun:GetAttribute("FireRate")) or cfgDelay, cfgDelay)
+    if now - lastAutoShoot < fireRate then return end
+
+    local myChar = LocalPlayer.Character
+    local myHead = myChar and myChar:FindFirstChild("Head")
+    if not myHead then return end
+
+    local target, targetPos = getClosest(CFG.fov)
+    if not target or not isValidTarget(target) then
+        lastAutoTarget = nil
+        return
+    end
+    if target ~= lastAutoTarget then
+        targetAcquiredTime = now
+        lastAutoTarget = target
+    end
+    if now - targetAcquiredTime < CFG.autoshootstartdelay then return end
+
+    local targetPart, aimPos = getAimTarget(target)
+    aimPos = aimPos or targetPos
+    if CFG.velocitylead and aimPos and targetPart and targetPart:IsA("BasePart") then
+        local ping = (LocalPlayer.GetNetworkPing and LocalPlayer:GetNetworkPing()) or 0.08
+        aimPos = aimPos + targetPart.AssemblyLinearVelocity * ping * (tonumber(CFG.velocityleadfactor) or 0.15)
+    end
+    if not targetPart or not aimPos then return end
+
+    local ammo = gun:GetAttribute("Local_CurrentAmmo") or gun:GetAttribute("CurrentAmmo") or 0
+    if ammo <= 0 then
+        triggerAutoReload(gun)
+        return
+    end
+
+    lastAutoShoot = now
+
+    local isTaser   = gun:GetAttribute("Projectile") == "Taser"
+    local isShotgun = gun:GetAttribute("IsShotgun")
+    local shouldHit
+
+    if CFG.taseralwayshit and isTaser then
+        shouldHit = true
+    elseif CFG.ifplayerstill and isStanding(target) then
+        shouldHit = true
+    elseif CFG.hitchanceAutoOnly and isShotgun then
+        shouldHit = true
+    else
+        shouldHit = rollHit()
+    end
+
+    local projectileCount = gun:GetAttribute("ProjectileCount") or 1
+    local shots = {}
+    for i = 1, projectileCount do
+        local finalPos = shouldHit and aimPos or getMissPos(aimPos)
+        local shotOrigin = myHead.Position
+        if shouldHit and CFG.wallbang then
+            local wbOrigin, wbHit = wallbangResolve(shotOrigin, finalPos, targetPart)
+            if wbOrigin then
+                shotOrigin = wbOrigin
+                finalPos = wbHit or finalPos
+            end
+        end
+        shots[i] = {shotOrigin, finalPos, shouldHit and targetPart or nil}
+    end
+
+    ShootEvent:FireServer(shots)
+
+    local newAmmo = ammo - 1
+    gun:SetAttribute("Local_CurrentAmmo", newAmmo)
+    updateBulletsHud(gun, newAmmo)
+
+    if newAmmo <= 0 then
+        triggerAutoReload(gun)
+    end
+end
+-- Registro dos toggles no seu menu (WeaponTab)
+pcall(function()
+    local WeaponTab = WeaponTab
+        or rawget(genv, "WeaponTab") or rawget(genv, "weaponTab")
+        or rawget(_G, "WeaponTab") or rawget(_G, "weaponTab")
+        or rawget(genv, "WeaponsTab") or rawget(genv, "WeaponsTab")
+        or rawget(genv, "ArmasTab") or rawget(genv, "ArmasTab")
+        or rawget(genv, "CombatTab") or rawget(genv, "CombatTab")
+        or rawget(genv, "MainTab") or rawget(genv, "MainTab")
+
+    if not WeaponTab then return end
+
+    CFG.wallbang = false
+    CFG.autoreload = false
+    wallbangPending = nil
+
+    if WeaponTab.CreateToggle then
+        WeaponTab:CreateToggle({
+            Title = "Wallbang",
+            Default = false,
+            Callback = function(Value)
+                CFG.wallbang = (Value == true)
+                if not CFG.wallbang then
+                    wallbangPending = nil
+                end
+            end,
+        })
+        WeaponTab:CreateToggle({
+            Title = "Auto Reload",
+            Default = false,
+            Callback = function(Value)
+                CFG.autoreload = (Value == true)
+            end,
+        })
+    elseif WeaponTab.AddToggle then
+        WeaponTab:AddToggle("Wallbang", false, function(Value)
+            CFG.wallbang = (Value == true)
+            if not CFG.wallbang then
+                wallbangPending = nil
+            end
+        end)
+        WeaponTab:AddToggle("Auto Reload", false, function(Value)
+            CFG.autoreload = (Value == true)
+        end)
+    end
+end)
+
+
+local lastGun = nil
+RunService.Heartbeat:Connect(function()
+    State.currentGun = getGun()
+    if State.currentGun ~= lastGun then
+        lastAutoShoot = 0
+        lastAutoReload = 0
+        lastGun = State.currentGun
+    end
+    local gun = State.currentGun
+    if gun then
+        local ammo = gun:GetAttribute("Local_CurrentAmmo") or gun:GetAttribute("CurrentAmmo") or 0
+        if ammo <= 0 then
+            triggerAutoReload(gun)
+        end
+    end
+    pcall(autoShoot)
+end)
+
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace         = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local env = (type(getgenv) == "function" and getgenv()) or _G
+
+if env._SWAT_REVENGE_CLEANUP then
+	pcall(env._SWAT_REVENGE_CLEANUP)
+end
+
+local CFG = CFG or { enabled = true, revenge = false, autoshootdelay = 0.01 }
+local RevengeState = { currentGun = nil }
+
+local ShootEvent = ShootEvent
+	or ReplicatedStorage:WaitForChild("GunRemotes"):WaitForChild("ShootEvent")
+
+local GUN_RANK = {
+	m4a1 = 100, ak47 = 95, scar = 92, remington = 85,
+	mp5 = 70, uzi = 65, m9 = 50, taser = 10,
+}
+
+local ALLOWED_ROLES = { Guards = true, Inmates = true, Criminals = true }
+
+local revengeTarget = nil
+local revengeExpiresAt = 0
+local lastRevengeShot = 0
+local lastEquipAt = 0
+local blockEquipUntil = 0
+local activeGen = 0
+local recentThreat = nil
+local recentThreatAt = 0
+local conns = {}
+
+local function trackConn(c)
+	table.insert(conns, c)
+	return c
+end
+
+local function resetRevenge()
+	revengeTarget = nil
+	revengeExpiresAt = 0
+end
+
+local function isEnemyRole(attacker)
+	if not attacker or attacker == LocalPlayer then return false end
+	local myTeam = LocalPlayer.Team
+	local theirTeam = attacker.Team
+	if not myTeam or not theirTeam then return false end
+	if not ALLOWED_ROLES[myTeam.Name] or not ALLOWED_ROLES[theirTeam.Name] then return false end
+	return myTeam ~= theirTeam
+end
+
+local function scoreGun(tool)
+	if not tool or not tool:IsA("Tool") then return -1 end
+	local n = tool.Name:lower()
+	local isGun = tool:GetAttribute("ToolType") == "Gun"
+		or tool:GetAttribute("FireRate") ~= nil
+		or tool:GetAttribute("Damage") ~= nil
+		or n:find("m4a1", 1, true) or n:find("ak47", 1, true) or n:find("mp5", 1, true)
+		or n:find("remington", 1, true) or n:find("m9", 1, true) or n:find("taser", 1, true)
+	if not isGun then return -1 end
+
+	local base = 40
+	for k, v in pairs(GUN_RANK) do
+		if n:find(k, 1, true) then base = v break end
+	end
+	local dmg = tonumber(tool:GetAttribute("Damage")) or 0
+	return base + dmg
+end
+
+local function pickBestGun()
+	local char = LocalPlayer.Character
+	local pack = LocalPlayer:FindFirstChildOfClass("Backpack")
+	local best, bestScore = nil, -1
+
+	local function check(folder)
+		if not folder then return end
+		for _, t in ipairs(folder:GetChildren()) do
+			local s = scoreGun(t)
+			if s > bestScore then
+				bestScore = s
+				best = t
+			end
+		end
+	end
+
+	check(char)
+	check(pack)
+	return best
+end
+
+local function ensureGunEquipped()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum or hum.Health <= 0 then return nil end
+
+	local best = pickBestGun()
+	if not best then
+		RevengeState.currentGun = nil
+		return nil
+	end
+
+	if best.Parent == char then
+		RevengeState.currentGun = best
+		return best
+	end
+
+	if os.clock() < blockEquipUntil then
+		return nil
+	end
+
+	if os.clock() - lastEquipAt >= 0.2 then
+		lastEquipAt = os.clock()
+		pcall(function() hum:EquipTool(best) end)
+	end
+
+	return best.Parent == char and best or nil
+end
+
+-- Camada 2: observa partes/tracers adicionadas no Workspace apontando perto do seu personagem
+trackConn(Workspace.DescendantAdded:Connect(function(obj)
+	if not CFG.enabled or not CFG.revenge then return end
+	if not (obj:IsA("BasePart") or obj:IsA("Beam")) then return end
+	local name = obj.Name:lower()
+	if not (name:find("bullet", 1, true) or name:find("tracer", 1, true) or name:find("ray", 1, true)) then return end
+
+	local myChar = LocalPlayer.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return end
+
+	local pos = obj:IsA("BasePart") and obj.Position or nil
+	if not pos then return end
+	if (pos - myRoot.Position).Magnitude > 35 then return end
+
+	local bestPlr, bestDist = nil, 90
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and isEnemyRole(plr) and plr.Character then
+			local pRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+			local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if pRoot and pHum and pHum.Health > 0 then
+				local d = (pRoot.Position - pos).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestPlr = plr
+				end
+			end
+		end
+	end
+
+	if bestPlr then
+		recentThreat = bestPlr
+		recentThreatAt = os.clock()
+	end
+end))
+
+local function extractAttacker(hum)
+	if not hum then return nil end
+	local char = hum.Parent
+
+	-- Camada 1: creator explícito
+	local creator = hum:FindFirstChild("creator") or (char and char:FindFirstChild("creator"))
+	if creator then
+		local v = creator.Value
+		if typeof(v) == "Instance" and v:IsA("Player") then
+			return v
+		end
+		if type(v) == "string" and v ~= "" then
+			local p = Players:FindFirstChild(v)
+			if p then return p end
+		end
+	end
+
+	-- Camada 2: ameaça balística recente (< 0.45s)
+	if recentThreat and (os.clock() - recentThreatAt) <= 0.45 and isEnemyRole(recentThreat) then
+		return recentThreat
+	end
+
+	-- Camada 3: inimigo armado mais próximo no exato tick de dano
+	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return nil end
+
+	local closest, bestDist = nil, 140
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and isEnemyRole(plr) and plr.Character then
+			local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
+			local pRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+			if pHum and pHum.Health > 0 and pRoot then
+				local hasGun = false
+				for _, item in ipairs(plr.Character:GetChildren()) do
+					if scoreGun(item) > 0 then
+						hasGun = true
+						break
+					end
+				end
+				if hasGun then
+					local d = (pRoot.Position - myRoot.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						closest = plr
+					end
+				end
+			end
+		end
+	end
+
+	return closest
+end
+
+local function bindCharacter(char)
+	activeGen += 1
+	local gen = activeGen
+	resetRevenge()
+	blockEquipUntil = 0
+
+	trackConn(char.ChildRemoved:Connect(function(obj)
+		if gen ~= activeGen then return end
+		if scoreGun(obj) > 0 and RevengeState.currentGun == obj then
+			RevengeState.currentGun = nil
+			blockEquipUntil = os.clock() + 1.0
+		end
+	end))
+
+	local hum = char:WaitForChild("Humanoid", 5)
+	if not hum then return end
+
+	local prevHp = hum.Health
+	local graceEnd = os.clock() + 0.6
+
+	trackConn(hum.HealthChanged:Connect(function(hp)
+		if gen ~= activeGen then return end
+		local now = os.clock()
+		if hp < prevHp and now >= graceEnd and (prevHp - hp) >= 0.5 then
+			local attacker = extractAttacker(hum)
+			if attacker and isEnemyRole(attacker) then
+				revengeTarget = attacker
+				revengeExpiresAt = now + 2.0
+				blockEquipUntil = 0
+			end
+		end
+		prevHp = hp
+	end))
+
+	trackConn(hum.Died:Connect(function()
+		if gen == activeGen then resetRevenge() end
+	end))
+end
+
+if LocalPlayer.Character then
+	task.spawn(bindCharacter, LocalPlayer.Character)
+end
+trackConn(LocalPlayer.CharacterAdded:Connect(function(char)
+	task.spawn(bindCharacter, char)
+end))
+
+trackConn(RunService.Heartbeat:Connect(function()
+	pcall(function()
+		if not CFG.enabled or not CFG.revenge then
+			resetRevenge()
+			return
+		end
+
+		local now = os.clock()
+		if not revengeTarget or now > revengeExpiresAt then
+			resetRevenge()
+			return
+		end
+
+		local myChar = LocalPlayer.Character
+		local myHead = myChar and myChar:FindFirstChild("Head")
+		local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+		if not myChar or not myHead or not myHum or myHum.Health <= 0 then
+			resetRevenge()
+			return
+		end
+
+		local tChar = revengeTarget.Character
+		local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+		local tPart = tChar and (tChar:FindFirstChild("Head") or tChar:FindFirstChild("HumanoidRootPart"))
+		if not revengeTarget.Parent or not tChar or not tHum or tHum.Health <= 0 or not tPart then
+			resetRevenge()
+			return
+		end
+
+		if not isEnemyRole(revengeTarget) then
+			resetRevenge()
+			return
+		end
+
+		local gun = ensureGunEquipped()
+		if not gun or gun:GetAttribute("Local_IsShooting") then return end
+		if (gun:GetAttribute("Local_ReloadSession") or 0) > 0 then return end
+
+		local delay = math.max(tonumber(gun:GetAttribute("FireRate")) or 0.01, tonumber(CFG.autoshootdelay) or 0.01)
+		if now - lastRevengeShot < delay then return end
+
+		local ammo = gun:GetAttribute("Local_CurrentAmmo") or gun:GetAttribute("CurrentAmmo") or 0
+		if ammo <= 0 then
+			if type(triggerAutoReload) == "function" then triggerAutoReload(gun) end
+			return
+		end
+
+		lastRevengeShot = now
+		local count = gun:GetAttribute("ProjectileCount") or 1
+		local shots = table.create(count)
+		for i = 1, count do
+			shots[i] = { myHead.Position, tPart.Position, tPart }
+		end
+
+		ShootEvent:FireServer(shots)
+		gun:SetAttribute("Local_CurrentAmmo", ammo - 1)
+		if type(updateBulletsHud) == "function" then
+			updateBulletsHud(gun, ammo - 1)
+		end
+	end)
+end))
+
+CFG.revenge = false
+pcall(function()
+	local tab = WeaponTab or env.WeaponTab or env.CombatTab or env.MainTab
+	if not tab then return end
+	if tab.CreateToggle then
+		tab:CreateToggle({
+			Title = "Auto Revenge",
+			Default = false,
+			Callback = function(v)
+				CFG.revenge = (v == true)
+				if not CFG.revenge then resetRevenge() end
+			end,
+		})
+	end
+end)
+
+env._SWAT_REVENGE_CLEANUP = function()
+	resetRevenge()
+	for i = #conns, 1, -1 do
+		pcall(function() conns[i]:Disconnect() end)
+		conns[i] = nil
+	end
+end
+
+
 -- ================= SILENT AIM =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -18123,6 +19500,13 @@ pcall(function()
 		FadeTime = 0.3,
 		AccentColor = Color3.fromRGB(235, 235, 235),
 		MutedColor = Color3.fromRGB(165, 165, 165),
+		SuspectColor = Color3.fromRGB(255, 55, 55),
+		KillWindow = 1.2,
+		KillThreshold = 4,
+		SameVictimWindow = 5.0,
+		SameVictimThreshold = 3,
+		HeadStreakThreshold = 3,
+		MaxSuspiciousDistance = 420,
 	}
 
 	local POSITIONS = {
@@ -18140,7 +19524,160 @@ pcall(function()
 	local entryCounter = 0
 	local seenEntries = {}
 	local watchConns = {}
+	local killerTelemetry = {}
 	local destroyed = false
+
+	local function toRgb(color)
+		local c = color or CONFIG.AccentColor
+		return math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255)
+	end
+
+	local function resolvePlayer(displayName, username)
+		if username and username ~= "" then
+			local byUser = Players:FindFirstChild(username)
+			if byUser then return byUser end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Name == displayName or plr.DisplayName == displayName then
+				return plr
+			end
+		end
+		return nil
+	end
+
+	local function getTeamColor(plr)
+		if plr and plr.Team then
+			local ok, col = pcall(function()
+				return plr.TeamColor and plr.TeamColor.Color
+			end)
+			if ok and typeof(col) == "Color3" then
+				return col
+			end
+		end
+		return CONFIG.AccentColor
+	end
+
+	local function pruneTimestamps(list, cutoff)
+		local writeIdx = 1
+		for i = 1, #list do
+			if list[i] >= cutoff then
+				list[writeIdx] = list[i]
+				writeIdx += 1
+			end
+		end
+		for i = writeIdx, #list do
+			list[i] = nil
+		end
+	end
+
+	local function detectHitPart(entry, victimPlayer)
+		if entry then
+			local attrPart = entry:GetAttribute("HitPart") or entry:GetAttribute("BodyPart") or entry:GetAttribute("Part")
+			if type(attrPart) == "string" and attrPart ~= "" then
+				return attrPart
+			end
+			local strVal = entry:FindFirstChild("HitPart") or entry:FindFirstChild("BodyPart")
+			if strVal and strVal:IsA("ValueBase") and tostring(strVal.Value) ~= "" then
+				return tostring(strVal.Value)
+			end
+		end
+
+		local char = victimPlayer and victimPlayer.Character
+		if char then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				local attr = hum:GetAttribute("LastHitPart") or hum:GetAttribute("HitPart")
+				if type(attr) == "string" and attr ~= "" then
+					return attr
+				end
+				local creator = hum:FindFirstChild("creator")
+				if creator then
+					local partVal = creator:FindFirstChild("HitPart") or creator:FindFirstChild("Part")
+					if partVal and partVal:IsA("ValueBase") and tostring(partVal.Value) ~= "" then
+						return tostring(partVal.Value)
+					end
+				end
+			end
+		end
+
+		return nil
+	end
+
+	local function hasWallbangEvidence(entry, killerPlayer, victimPlayer)
+		if entry then
+			local attr = entry:GetAttribute("Wallbang") or entry:GetAttribute("Penetrated")
+			if attr == true then return true end
+		end
+
+		local kChar = killerPlayer and killerPlayer.Character
+		local vChar = victimPlayer and victimPlayer.Character
+		local kHead = kChar and kChar:FindFirstChild("Head")
+		local vRoot = vChar and (vChar:FindFirstChild("HumanoidRootPart") or vChar:FindFirstChild("Head"))
+		if not kHead or not vRoot then return false end
+
+		local dir = vRoot.Position - kHead.Position
+		local dist = dir.Magnitude
+		if dist < 8 or dist > CONFIG.MaxSuspiciousDistance then
+			return dist >= CONFIG.MaxSuspiciousDistance
+		end
+
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { kChar, vChar }
+
+		local ok, result = pcall(function()
+			return Workspace:Raycast(kHead.Position, dir, params)
+		end)
+		if ok and result and result.Instance and result.Instance.CanCollide then
+			return true
+		end
+
+		return false
+	end
+
+	local function evaluateSuspectSignals(key, killerPlayer, victimPlayer, entry, hitPart)
+		if killerPlayer and killerPlayer == LocalPlayer then
+			return false, ""
+		end
+
+		local now = os.clock()
+		local tel = killerTelemetry[key]
+		if not tel then
+			tel = { kills = {}, victims = {}, headStreak = 0 }
+			killerTelemetry[key] = tel
+		end
+
+		table.insert(tel.kills, now)
+		pruneTimestamps(tel.kills, now - CONFIG.KillWindow)
+
+		local victimKey = (victimPlayer and tostring(victimPlayer.UserId)) or "unknown"
+		tel.victims[victimKey] = tel.victims[victimKey] or {}
+		table.insert(tel.victims[victimKey], now)
+		pruneTimestamps(tel.victims[victimKey], now - CONFIG.SameVictimWindow)
+
+		local normalizedPart = type(hitPart) == "string" and hitPart:lower() or ""
+		if normalizedPart:find("head", 1, true) then
+			tel.headStreak += 1
+		elseif normalizedPart ~= "" then
+			tel.headStreak = 0
+		end
+
+		local reasons = {}
+		if #tel.kills >= CONFIG.KillThreshold then
+			table.insert(reasons, "AUTO SHOOT")
+		end
+		if #tel.victims[victimKey] >= CONFIG.SameVictimThreshold then
+			table.insert(reasons, "TARGET LOCK")
+		end
+		if tel.headStreak >= CONFIG.HeadStreakThreshold then
+			table.insert(reasons, "HEAD STREAK")
+		end
+		if hasWallbangEvidence(entry, killerPlayer, victimPlayer) then
+			table.insert(reasons, "WALLBANG")
+		end
+
+		return #reasons > 0, table.concat(reasons, " | ")
+	end
 
 	local ScreenGui = Instance.new("ScreenGui")
 	ScreenGui.Name = "SwatKillFeedGui"
@@ -18183,7 +19720,7 @@ pcall(function()
 		end
 	end
 
-	local function pushKillFeed(killerDisplay, victimDisplay, weaponName)
+	local function pushKillFeed(killerDisplay, victimDisplay, weaponName, killerColor, victimColor, hitPart, isSuspect, suspectReason)
 		if not killFeedEnabled or destroyed then return end
 		entryCounter += 1
 
@@ -18211,11 +19748,22 @@ pcall(function()
 		label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 		label.TextTransparency = 1
 		label.LayoutOrder = entryCounter
+
+		local kR, kG, kB = toRgb(isSuspect and CONFIG.SuspectColor or killerColor)
+		local vR, vG, vB = toRgb(victimColor)
+		local mR, mG, mB = toRgb(CONFIG.MutedColor)
+		local sR, sG, sB = toRgb(CONFIG.SuspectColor)
+
+		local partSuffix = hitPart and string.format(" (%s)", hitPart) or ""
+		local tagText = (suspectReason and suspectReason ~= "") and suspectReason or "SUSPEITO"
+		local suspectSuffix = isSuspect and string.format(" <font color='rgb(%d,%d,%d)'>[%s]</font>", sR, sG, sB, tagText) or ""
+
 		label.Text = string.format(
-			"<font color='rgb(%d,%d,%d)'>%s</font> <font color='rgb(%d,%d,%d)'>[%s] &gt;</font> <font color='rgb(%d,%d,%d)'>%s</font>",
-			math.floor(CONFIG.AccentColor.R * 255), math.floor(CONFIG.AccentColor.G * 255), math.floor(CONFIG.AccentColor.B * 255), killerDisplay,
-			math.floor(CONFIG.MutedColor.R * 255), math.floor(CONFIG.MutedColor.G * 255), math.floor(CONFIG.MutedColor.B * 255), weaponName,
-			math.floor(CONFIG.AccentColor.R * 255), math.floor(CONFIG.AccentColor.G * 255), math.floor(CONFIG.AccentColor.B * 255), victimDisplay
+			"<font color='rgb(%d,%d,%d)'>%s</font> <font color='rgb(%d,%d,%d)'>[%s%s] &gt;</font> <font color='rgb(%d,%d,%d)'>%s</font>%s",
+			kR, kG, kB, killerDisplay,
+			mR, mG, mB, weaponName, partSuffix,
+			vR, vG, vB, victimDisplay,
+			suspectSuffix
 		)
 		label.Parent = FeedContainer
 
@@ -18231,10 +19779,20 @@ pcall(function()
 
 	local function onKillFeedEntry(entry)
 		if not killFeedEnabled or destroyed or not entry or not entry:IsA("IntValue") or seenEntries[entry] then return end
-		local killerDisplay, _, victimDisplay, weapon = entry.Name:match("^(.-)%s*%(@(.-)%)%s*killed%s+(.-)%s+with%s+(.+)$")
+		local killerDisplay, killerUser, victimDisplay, weapon = entry.Name:match("^(.-)%s*%(@(.-)%)%s*killed%s+(.-)%s+with%s+(.+)$")
 		if not killerDisplay or not victimDisplay or not weapon then return end
 		seenEntries[entry] = true
-		pushKillFeed(killerDisplay, victimDisplay, weapon)
+
+		local killerPlayer = resolvePlayer(killerDisplay, killerUser)
+		local victimPlayer = resolvePlayer(victimDisplay, nil)
+		local killerColor = getTeamColor(killerPlayer)
+		local victimColor = getTeamColor(victimPlayer)
+
+		local historyKey = (killerPlayer and tostring(killerPlayer.UserId)) or (killerUser ~= "" and killerUser) or killerDisplay
+		local hitPart = detectHitPart(entry, victimPlayer)
+		local isSuspect, suspectReason = evaluateSuspectSignals(historyKey, killerPlayer, victimPlayer, entry, hitPart)
+
+		pushKillFeed(killerDisplay, victimDisplay, weapon, killerColor, victimColor, hitPart, isSuspect, suspectReason)
 	end
 
 	local function disconnectWatchers()
@@ -18299,9 +19857,11 @@ pcall(function()
 		destroyed = true
 		setKillFeedEnabled(false)
 		table.clear(seenEntries)
+		table.clear(killerTelemetry)
 		if ScreenGui then ScreenGui:Destroy() end
 	end
 end)
+
 pcall(function()
 	local Players = game:GetService("Players")
 	local Workspace = game:GetService("Workspace")
@@ -18316,148 +19876,171 @@ pcall(function()
 
 	local EFFECTS = {
 		["Fire"] = {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 180)),
-				ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 110, 20)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 10, 0)),
-			}),
-			Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1.35),
-				NumberSequenceKeypoint.new(0.55, 0.9),
-				NumberSequenceKeypoint.new(1, 0),
-			}),
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.15),
-				NumberSequenceKeypoint.new(0.7, 0.55),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Lifetime = NumberRange.new(0.28, 0.55),
-			Rate = 48,
-			Speed = NumberRange.new(2.5, 6.5),
-			SpreadAngle = Vector2.new(28, 28),
-			LightEmission = 0.85,
-			LightInfluence = 0.15,
-			Drag = 2,
+			main = {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 245, 200)),
+					ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 140, 30)),
+					ColorSequenceKeypoint.new(0.7, Color3.fromRGB(200, 40, 10)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 5, 0)),
+				}),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.5), NumberSequenceKeypoint.new(0.4, 1.1),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(0.6, 0.5),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Lifetime = NumberRange.new(0.3, 0.6), Rate = 55, Speed = NumberRange.new(3, 7),
+				SpreadAngle = Vector2.new(24, 24), LightEmission = 0.9, LightInfluence = 0.1, Drag = 2,
+			},
+			embers = {
+				Color = ColorSequence.new(Color3.fromRGB(255, 200, 80), Color3.fromRGB(120, 20, 0)),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.18), NumberSequenceKeypoint.new(1, 0),
+				}),
+				Transparency = NumberSequence.new(0, 1),
+				Lifetime = NumberRange.new(0.5, 1), Rate = 14, Speed = NumberRange.new(1, 4),
+				SpreadAngle = Vector2.new(50, 50), LightEmission = 1, Drag = 0.5,
+				Acceleration = Vector3.new(0, -8, 0),
+			},
+			glowColor = Color3.fromRGB(255, 130, 30), glowRange = 9, glowBrightness = 3,
 		},
 		["Ice"] = {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(230, 250, 255)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(120, 200, 255)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 90, 160)),
-			}),
-			Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1.1),
-				NumberSequenceKeypoint.new(0.5, 0.7),
-				NumberSequenceKeypoint.new(1, 0),
-			}),
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.2),
-				NumberSequenceKeypoint.new(0.8, 0.6),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Lifetime = NumberRange.new(0.4, 0.8),
-			Rate = 30,
-			Speed = NumberRange.new(1.5, 4),
-			SpreadAngle = Vector2.new(20, 20),
-			LightEmission = 0.6,
-			LightInfluence = 0.2,
-			Drag = 3,
+			main = {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(235, 250, 255)),
+					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(120, 205, 255)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(25, 85, 160)),
+				}),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.2), NumberSequenceKeypoint.new(0.5, 0.75),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(0.8, 0.6),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Lifetime = NumberRange.new(0.45, 0.85), Rate = 34, Speed = NumberRange.new(1.5, 4),
+				SpreadAngle = Vector2.new(20, 20), LightEmission = 0.6, LightInfluence = 0.2, Drag = 3,
+			},
+			embers = {
+				Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(150, 220, 255)),
+				Size = NumberSequence.new(0.1, 0),
+				Transparency = NumberSequence.new(0.1, 1),
+				Lifetime = NumberRange.new(0.6, 1.1), Rate = 10, Speed = NumberRange.new(0.5, 2),
+				SpreadAngle = Vector2.new(60, 60), LightEmission = 0.8, Drag = 1,
+				Acceleration = Vector3.new(0, -2, 0),
+			},
+			glowColor = Color3.fromRGB(130, 210, 255), glowRange = 8, glowBrightness = 2.2,
 		},
 		["Smoke"] = {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 120, 120)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(70, 70, 70)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 20, 20)),
-			}),
-			Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1.6),
-				NumberSequenceKeypoint.new(0.5, 2.4),
-				NumberSequenceKeypoint.new(1, 3.2),
-			}),
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.4),
-				NumberSequenceKeypoint.new(0.5, 0.6),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Lifetime = NumberRange.new(0.9, 1.6),
-			Rate = 22,
-			Speed = NumberRange.new(1, 2.5),
-			SpreadAngle = Vector2.new(35, 35),
-			LightEmission = 0,
-			LightInfluence = 0.5,
-			Drag = 1,
+			main = {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(130, 130, 130)),
+					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(75, 75, 75)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 15)),
+				}),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.6), NumberSequenceKeypoint.new(0.5, 2.6),
+					NumberSequenceKeypoint.new(1, 3.4),
+				}),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(0.5, 0.6),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Lifetime = NumberRange.new(1, 1.8), Rate = 24, Speed = NumberRange.new(1, 2.5),
+				SpreadAngle = Vector2.new(35, 35), LightEmission = 0, LightInfluence = 0.5, Drag = 1,
+			},
+			embers = {
+				Color = ColorSequence.new(Color3.fromRGB(90, 90, 90), Color3.fromRGB(30, 30, 30)),
+				Size = NumberSequence.new(0.5, 1.2),
+				Transparency = NumberSequence.new(0.6, 1),
+				Lifetime = NumberRange.new(0.8, 1.2), Rate = 6, Speed = NumberRange.new(0.5, 1.5),
+				SpreadAngle = Vector2.new(50, 50), LightEmission = 0, Drag = 1,
+			},
+			glowColor = Color3.fromRGB(90, 90, 90), glowRange = 4, glowBrightness = 0.4,
 		},
 		["Electric"] = {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 200)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 220, 0)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 80, 0)),
-			}),
-			Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.8),
-				NumberSequenceKeypoint.new(0.5, 0.4),
-				NumberSequenceKeypoint.new(1, 0),
-			}),
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0),
-				NumberSequenceKeypoint.new(0.6, 0.2),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Lifetime = NumberRange.new(0.12, 0.3),
-			Rate = 90,
-			Speed = NumberRange.new(3, 7),
-			SpreadAngle = Vector2.new(60, 60),
-			LightEmission = 1,
-			LightInfluence = 0,
-			Drag = 0,
+			main = {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 210)),
+					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 225, 0)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(130, 90, 0)),
+				}),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.85), NumberSequenceKeypoint.new(0.5, 0.4),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.6, 0.2),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Lifetime = NumberRange.new(0.1, 0.28), Rate = 100, Speed = NumberRange.new(3, 8),
+				SpreadAngle = Vector2.new(65, 65), LightEmission = 1, LightInfluence = 0, Drag = 0,
+			},
+			embers = {
+				Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 240, 150)),
+				Size = NumberSequence.new(0.06, 0),
+				Transparency = NumberSequence.new(0, 1),
+				Lifetime = NumberRange.new(0.1, 0.2), Rate = 20, Speed = NumberRange.new(6, 12),
+				SpreadAngle = Vector2.new(180, 180), LightEmission = 1, Drag = 0,
+			},
+			glowColor = Color3.fromRGB(255, 220, 60), glowRange = 10, glowBrightness = 3.5,
 		},
 		["Poison"] = {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(180, 255, 120)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(80, 200, 40)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 60, 10)),
-			}),
-			Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1.2),
-				NumberSequenceKeypoint.new(0.5, 1.8),
-				NumberSequenceKeypoint.new(1, 2.4),
-			}),
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.3),
-				NumberSequenceKeypoint.new(0.6, 0.5),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Lifetime = NumberRange.new(0.7, 1.3),
-			Rate = 30,
-			Speed = NumberRange.new(1, 3),
-			SpreadAngle = Vector2.new(30, 30),
-			LightEmission = 0.4,
-			LightInfluence = 0.2,
-			Drag = 2,
+			main = {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(190, 255, 130)),
+					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(85, 205, 45)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 60, 10)),
+				}),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.2), NumberSequenceKeypoint.new(0.5, 1.8),
+					NumberSequenceKeypoint.new(1, 2.4),
+				}),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.6, 0.5),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Lifetime = NumberRange.new(0.7, 1.3), Rate = 28, Speed = NumberRange.new(1, 3),
+				SpreadAngle = Vector2.new(30, 30), LightEmission = 0.4, LightInfluence = 0.2, Drag = 2,
+			},
+			embers = {
+				Color = ColorSequence.new(Color3.fromRGB(220, 255, 150), Color3.fromRGB(40, 120, 20)),
+				Size = NumberSequence.new(0.12, 0),
+				Transparency = NumberSequence.new(0.2, 1),
+				Lifetime = NumberRange.new(0.5, 0.9), Rate = 8, Speed = NumberRange.new(1, 3),
+				SpreadAngle = Vector2.new(60, 60), LightEmission = 0.5, Drag = 1,
+			},
+			glowColor = Color3.fromRGB(90, 220, 50), glowRange = 7, glowBrightness = 1.8,
 		},
 		["Shadow"] = {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 0, 80)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(15, 0, 30)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
-			}),
-			Size = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1.8),
-				NumberSequenceKeypoint.new(0.5, 2.2),
-				NumberSequenceKeypoint.new(1, 2.8),
-			}),
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.2),
-				NumberSequenceKeypoint.new(0.5, 0.5),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Lifetime = NumberRange.new(0.8, 1.4),
-			Rate = 26,
-			Speed = NumberRange.new(1.2, 2.8),
-			SpreadAngle = Vector2.new(25, 25),
-			LightEmission = 0,
-			LightInfluence = 0,
-			Drag = 1.5,
+			main = {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(50, 0, 90)),
+					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(18, 0, 35)),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
+				}),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.8), NumberSequenceKeypoint.new(0.5, 2.2),
+					NumberSequenceKeypoint.new(1, 2.8),
+				}),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(0.5, 0.5),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Lifetime = NumberRange.new(0.8, 1.4), Rate = 24, Speed = NumberRange.new(1.2, 2.8),
+				SpreadAngle = Vector2.new(25, 25), LightEmission = 0, LightInfluence = 0, Drag = 1.5,
+			},
+			embers = {
+				Color = ColorSequence.new(Color3.fromRGB(100, 40, 160), Color3.fromRGB(10, 0, 20)),
+				Size = NumberSequence.new(0.15, 0),
+				Transparency = NumberSequence.new(0.1, 1),
+				Lifetime = NumberRange.new(0.5, 1), Rate = 10, Speed = NumberRange.new(1, 2.5),
+				SpreadAngle = Vector2.new(60, 60), LightEmission = 0.5, Drag = 1,
+			},
+			glowColor = Color3.fromRGB(100, 30, 180), glowRange = 6, glowBrightness = 1.4,
 		},
 	}
 
@@ -18466,37 +20049,37 @@ pcall(function()
 	local backFireEnabled = false
 	local currentEffectName = "Fire"
 
-	local fireAnchor = nil
-	local fireAttachment = nil
-	local fireEmitter = nil
-	local fireStepConn = nil
-	local fireCharConn = nil
+	local fireAnchor, fireAttachment = nil, nil
+	local mainEmitter, emberEmitter, glowLight = nil, nil, nil
+	local fireStepConn, fireCharConn = nil, nil
 	local destroyed = false
 
-	local function applyEffectToEmitter(effectName)
+	local function applyEffectToEmitters(effectName)
 		local cfg = EFFECTS[effectName]
-		if not cfg or not fireEmitter then return end
-		fireEmitter.Color = cfg.Color
-		fireEmitter.Size = cfg.Size
-		fireEmitter.Transparency = cfg.Transparency
-		fireEmitter.Lifetime = cfg.Lifetime
-		fireEmitter.Rate = cfg.Rate
-		fireEmitter.Speed = cfg.Speed
-		fireEmitter.SpreadAngle = cfg.SpreadAngle
-		fireEmitter.LightEmission = cfg.LightEmission
-		fireEmitter.LightInfluence = cfg.LightInfluence
-		fireEmitter.Drag = cfg.Drag
+		if not cfg then return end
+		if mainEmitter then
+			for k, v in pairs(cfg.main) do mainEmitter[k] = v end
+		end
+		if emberEmitter then
+			for k, v in pairs(cfg.embers) do emberEmitter[k] = v end
+		end
+		if glowLight then
+			glowLight.Color = cfg.glowColor
+			glowLight.Range = cfg.glowRange
+		end
 	end
 
 	local function destroyBackFire()
 		if fireStepConn then pcall(function() fireStepConn:Disconnect() end) fireStepConn = nil end
-		if fireEmitter then pcall(function() fireEmitter:Destroy() end) fireEmitter = nil end
+		if mainEmitter then pcall(function() mainEmitter:Destroy() end) mainEmitter = nil end
+		if emberEmitter then pcall(function() emberEmitter:Destroy() end) emberEmitter = nil end
+		if glowLight then pcall(function() glowLight:Destroy() end) glowLight = nil end
 		if fireAttachment then pcall(function() fireAttachment:Destroy() end) fireAttachment = nil end
 		if fireAnchor then pcall(function() fireAnchor:Destroy() end) fireAnchor = nil end
 	end
 
 	local function ensureBackFireRig()
-		if fireAnchor and fireAnchor.Parent and fireEmitter and fireEmitter.Parent then
+		if fireAnchor and fireAnchor.Parent and mainEmitter and mainEmitter.Parent then
 			return
 		end
 		destroyBackFire()
@@ -18516,36 +20099,40 @@ pcall(function()
 		att.Name = "BackFireAttachment"
 		att.Parent = anchor
 
-		local emitter = Instance.new("ParticleEmitter")
-		emitter.Name = "BackFireEmitter"
-		emitter.Parent = att
-		emitter.Enabled = false
-		emitter.EmissionDirection = Enum.NormalId.Top
-		emitter.RotSpeed = NumberRange.new(-90, 90)
-		emitter.Rotation = NumberRange.new(0, 360)
+		mainEmitter = Instance.new("ParticleEmitter")
+		mainEmitter.Name = "BackFireMain"
+		mainEmitter.Parent = att
+		mainEmitter.Enabled = false
+		mainEmitter.EmissionDirection = Enum.NormalId.Top
+		mainEmitter.RotSpeed = NumberRange.new(-90, 90)
+		mainEmitter.Rotation = NumberRange.new(0, 360)
+
+		emberEmitter = Instance.new("ParticleEmitter")
+		emberEmitter.Name = "BackFireEmbers"
+		emberEmitter.Parent = att
+		emberEmitter.Enabled = false
+		emberEmitter.EmissionDirection = Enum.NormalId.Top
+
+		glowLight = Instance.new("PointLight")
+		glowLight.Parent = anchor
+		glowLight.Enabled = false
+		glowLight.Shadows = false
 
 		fireAnchor = anchor
 		fireAttachment = att
-		fireEmitter = emitter
-
-		applyEffectToEmitter(currentEffectName)
+		applyEffectToEmitters(currentEffectName)
 	end
 
 	local function setBackFireEffect(effectName)
 		if not EFFECTS[effectName] then return end
 		currentEffectName = effectName
-		if fireEmitter then
-			applyEffectToEmitter(effectName)
-		end
+		if mainEmitter then applyEffectToEmitters(effectName) end
 	end
 
 	local function setBackFireEnabled(state)
 		backFireEnabled = state == true
 		if not backFireEnabled then
-			if fireCharConn then
-				pcall(function() fireCharConn:Disconnect() end)
-				fireCharConn = nil
-			end
+			if fireCharConn then pcall(function() fireCharConn:Disconnect() end) fireCharConn = nil end
 			destroyBackFire()
 			return
 		end
@@ -18553,32 +20140,40 @@ pcall(function()
 		ensureBackFireRig()
 		if not fireCharConn then
 			fireCharConn = LocalPlayer.CharacterAdded:Connect(function()
-				if backFireEnabled then
-					task.defer(ensureBackFireRig)
-				end
+				if backFireEnabled then task.defer(ensureBackFireRig) end
 			end)
 		end
 
-		if fireStepConn then
-			pcall(function() fireStepConn:Disconnect() end)
-			fireStepConn = nil
-		end
+		if fireStepConn then pcall(function() fireStepConn:Disconnect() end) fireStepConn = nil end
 
-		fireStepConn = RunService.RenderStepped:Connect(function()
+		local brightnessCfg = EFFECTS[currentEffectName]
+		fireStepConn = RunService.RenderStepped:Connect(function(dt)
 			if not backFireEnabled or destroyed then return end
 			local char = LocalPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
 
 			if not hum or not root or hum.Health <= 0 then
-				if fireEmitter then fireEmitter.Enabled = false end
+				if mainEmitter then mainEmitter.Enabled = false end
+				if emberEmitter then emberEmitter.Enabled = false end
+				if glowLight then glowLight.Enabled = false end
 				return
 			end
 
 			local isMoving = hum.MoveDirection.Magnitude > 0.08 or root.AssemblyLinearVelocity.Magnitude > 1.5
 			ensureBackFireRig()
 			fireAnchor.CFrame = root.CFrame * CFrame.new(0, 0.15, 0.72)
-			fireEmitter.Enabled = isMoving
+			mainEmitter.Enabled = isMoving
+			emberEmitter.Enabled = isMoving
+
+			local cfg = EFFECTS[currentEffectName]
+			if glowLight then
+				glowLight.Enabled = isMoving
+				if isMoving then
+					local flicker = 0.85 + math.noise(os.clock() * 8, 0) * 0.3
+					glowLight.Brightness = cfg.glowBrightness * flicker
+				end
+			end
 		end)
 	end
 
@@ -18592,12 +20187,8 @@ pcall(function()
 
 	if VisualTab.CreateDropdown then
 		VisualTab:CreateDropdown({
-			Title = "Back Fire Effect",
-			Options = EFFECT_ORDER,
-			Values = EFFECT_ORDER,
-			List = EFFECT_ORDER,
-			Items = EFFECT_ORDER,
-			Default = currentEffectName,
+			Title = "Back Fire Effect", Options = EFFECT_ORDER, Values = EFFECT_ORDER,
+			List = EFFECT_ORDER, Items = EFFECT_ORDER, Default = currentEffectName,
 			Callback = function(v)
 				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
 				setBackFireEffect(tostring(picked))
@@ -18613,10 +20204,7 @@ pcall(function()
 	env._SWAT_BACKFIRE_CLEANUP = function()
 		destroyed = true
 		backFireEnabled = false
-		if fireCharConn then
-			pcall(function() fireCharConn:Disconnect() end)
-			fireCharConn = nil
-		end
+		if fireCharConn then pcall(function() fireCharConn:Disconnect() end) fireCharConn = nil end
 		destroyBackFire()
 	end
 end)
@@ -18644,24 +20232,20 @@ pcall(function()
 	}
 
 	local PRESET_COLORS = {
-		["Gold"]   = Color3.fromRGB(255, 200, 60),
-		["Red"]    = Color3.fromRGB(255, 60, 60),
-		["Blue"]   = Color3.fromRGB(60, 140, 255),
-		["Green"]  = Color3.fromRGB(80, 255, 120),
-		["Purple"] = Color3.fromRGB(180, 80, 255),
-		["Cyan"]   = Color3.fromRGB(60, 255, 255),
-		["Pink"]   = Color3.fromRGB(255, 90, 200),
-		["White"]  = Color3.fromRGB(255, 255, 255),
+		["Gold"] = Color3.fromRGB(255, 200, 60), ["Red"] = Color3.fromRGB(255, 60, 60),
+		["Blue"] = Color3.fromRGB(60, 140, 255), ["Green"] = Color3.fromRGB(80, 255, 120),
+		["Purple"] = Color3.fromRGB(180, 80, 255), ["Cyan"] = Color3.fromRGB(60, 255, 255),
+		["Pink"] = Color3.fromRGB(255, 90, 200), ["White"] = Color3.fromRGB(255, 255, 255),
 	}
 	local COLOR_ORDER = { "Gold", "Red", "Blue", "Green", "Purple", "Cyan", "Pink", "White" }
 
 	local function buildSequence(color)
 		local r, g, b = color.R, color.G, color.B
-		local core = Color3.new(math.min(1, r * 0.45 + 0.55), math.min(1, g * 0.45 + 0.55), math.min(1, b * 0.45 + 0.55))
-		local tail = Color3.new(r * 0.4, g * 0.4, b * 0.4)
+		local core = Color3.new(math.min(1, r * 0.4 + 0.6), math.min(1, g * 0.4 + 0.6), math.min(1, b * 0.4 + 0.6))
+		local tail = Color3.new(r * 0.35, g * 0.35, b * 0.35)
 		return ColorSequence.new({
 			ColorSequenceKeypoint.new(0, core),
-			ColorSequenceKeypoint.new(0.5, color),
+			ColorSequenceKeypoint.new(0.4, color),
 			ColorSequenceKeypoint.new(1, tail),
 		})
 	end
@@ -18781,7 +20365,8 @@ pcall(function()
 
 	task.spawn(function()
 		while running do
-			if tracerEnabled then
+			-- só reaplica cor se tiver itens rastreados (evita trabalho à toa)
+			if tracerEnabled and next(tracked) then
 				for obj in pairs(tracked) do
 					if not obj or not obj.Parent then
 						tracked[obj] = nil
@@ -18790,26 +20375,19 @@ pcall(function()
 					end
 				end
 			end
-			task.wait(0.25)
+			task.wait(0.35)
 		end
 	end)
 
 	VisualTab:CreateToggle({
-		Title = "Shot Color",
-		Default = false,
-		Callback = function(state)
-			setTracerEnabled(state == true)
-		end,
+		Title = "Shot Color", Default = false,
+		Callback = function(state) setTracerEnabled(state == true) end,
 	})
 
 	if VisualTab.CreateDropdown then
 		VisualTab:CreateDropdown({
-			Title = "Shot Color Preset",
-			Options = COLOR_ORDER,
-			Values = COLOR_ORDER,
-			List = COLOR_ORDER,
-			Items = COLOR_ORDER,
-			Default = "Gold",
+			Title = "Shot Color Preset", Options = COLOR_ORDER, Values = COLOR_ORDER,
+			List = COLOR_ORDER, Items = COLOR_ORDER, Default = "Gold",
 			Callback = function(v)
 				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
 				local c = PRESET_COLORS[tostring(picked)]
@@ -18827,11 +20405,8 @@ pcall(function()
 	if VisualTab.CreateColorpicker then
 		pcall(function()
 			VisualTab:CreateColorpicker({
-				Title = "Shot Color Custom",
-				Default = currentColor,
-				Callback = function(color)
-					setTracerColor(color)
-				end,
+				Title = "Shot Color Custom", Default = currentColor,
+				Callback = function(color) setTracerColor(color) end,
 			})
 		end)
 	elseif VisualTab.AddColorPicker then
@@ -18846,9 +20421,7 @@ pcall(function()
 		running = false
 		tracerEnabled = false
 		restoreColors()
-		for _, c in ipairs(conns) do
-			pcall(function() c:Disconnect() end)
-		end
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 		table.clear(conns)
 	end
 end)
@@ -18860,7 +20433,6 @@ pcall(function()
 	local CoreGui = game:GetService("CoreGui")
 
 	local LocalPlayer = Players.LocalPlayer
-	local Camera = Workspace.CurrentCamera
 	local env = (type(getgenv) == "function" and getgenv()) or _G
 
 	if env._SWAT_DAMAGE_CLEANUP then
@@ -18874,14 +20446,10 @@ pcall(function()
 	local conns = {}
 
 	local PRESET_COLORS = {
-		["Blue"]   = Color3.fromRGB(80, 170, 255),
-		["Cyan"]   = Color3.fromRGB(60, 255, 255),
-		["Red"]    = Color3.fromRGB(255, 70, 70),
-		["Green"]  = Color3.fromRGB(80, 255, 120),
-		["Yellow"] = Color3.fromRGB(255, 220, 60),
-		["Purple"] = Color3.fromRGB(190, 90, 255),
-		["Pink"]   = Color3.fromRGB(255, 100, 200),
-		["White"]  = Color3.fromRGB(255, 255, 255),
+		["Blue"] = Color3.fromRGB(80, 170, 255), ["Cyan"] = Color3.fromRGB(60, 255, 255),
+		["Red"] = Color3.fromRGB(255, 70, 70), ["Green"] = Color3.fromRGB(80, 255, 120),
+		["Yellow"] = Color3.fromRGB(255, 220, 60), ["Purple"] = Color3.fromRGB(190, 90, 255),
+		["Pink"] = Color3.fromRGB(255, 100, 200), ["White"] = Color3.fromRGB(255, 255, 255),
 	}
 	local COLOR_ORDER = { "Blue", "Cyan", "Red", "Green", "Yellow", "Purple", "Pink", "White" }
 
@@ -18897,25 +20465,31 @@ pcall(function()
 
 	local function spawnDamagePopup(position, amount)
 		if not damageEnabled or destroyed then return end
+		local critico = amount >= 35
+		local tamanho = critico and 32 or 20
+		local offsetAleatorio = Vector3.new(math.random(-15, 15) / 10, 0, math.random(-15, 15) / 10)
+
 		local label = Instance.new("TextLabel")
 		label.Name = "DamagePopup"
-		label.Size = UDim2.fromOffset(80, 30)
+		label.Size = UDim2.fromOffset(critico and 130 or 90, 42)
 		label.BackgroundTransparency = 1
 		label.AnchorPoint = Vector2.new(0.5, 0.5)
-		label.Font = Enum.Font.GothamBold
-		label.TextSize = 22
-		label.TextColor3 = damageColor
-		label.TextStrokeTransparency = 0.3
-		label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-		label.TextTransparency = 0
-		label.Text = "-" .. tostring(math.floor(amount + 0.5))
+		label.Font = critico and Enum.Font.GothamBlack or Enum.Font.GothamBold
+		label.TextSize = tamanho
+		label.TextColor3 = critico and Color3.new(1, 1, 1) or damageColor
+		label.TextStrokeTransparency = 0
+		label.TextStrokeColor3 = critico and damageColor or Color3.fromRGB(0, 0, 0)
+		label.Rotation = math.random(-6, 6)
+		label.Text = (critico and "💥-" or "-") .. tostring(math.floor(amount + 0.5))
 		label.Parent = ScreenGui
+
+		local basePos3D = position + offsetAleatorio
 
 		local function updatePos()
 			if not label.Parent then return end
 			local cam = Workspace.CurrentCamera
 			if not cam then return end
-			local screenPos, onScreen = cam:WorldToViewportPoint(position)
+			local screenPos, onScreen = cam:WorldToViewportPoint(basePos3D)
 			if onScreen then
 				label.Position = UDim2.fromOffset(screenPos.X, screenPos.Y)
 				label.Visible = true
@@ -18927,15 +20501,24 @@ pcall(function()
 		updatePos()
 		local updateConn = RunService.RenderStepped:Connect(updatePos)
 
-		local upTween = TweenService:Create(label, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = label.Position - UDim2.fromOffset(0, 40),
-			TextTransparency = 1,
-			TextStrokeTransparency = 1,
-		})
-		upTween:Play()
-		upTween.Completed:Connect(function()
-			if updateConn then updateConn:Disconnect() end
-			if label and label.Parent then label:Destroy() end
+		-- entrada: "pop" crescendo
+		label.Size = UDim2.fromOffset(0, 0)
+		TweenService:Create(label, TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Size = UDim2.fromOffset(critico and 130 or 90, 42),
+		}):Play()
+
+		task.delay(0.12, function()
+			if not label.Parent then return end
+			local upTween = TweenService:Create(label, TweenInfo.new(critico and 0.9 or 0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = label.Position - UDim2.fromOffset(0, critico and 60 or 42),
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+			})
+			upTween:Play()
+			upTween.Completed:Connect(function()
+				if updateConn then updateConn:Disconnect() end
+				if label and label.Parent then label:Destroy() end
+			end)
 		end)
 	end
 
@@ -18974,9 +20557,7 @@ pcall(function()
 	end
 
 	local function setDamageColor(color)
-		if typeof(color) == "Color3" then
-			damageColor = color
-		end
+		if typeof(color) == "Color3" then damageColor = color end
 	end
 
 	table.insert(conns, Players.PlayerAdded:Connect(function(plr)
@@ -18993,21 +20574,14 @@ pcall(function()
 	end
 
 	VisualTab:CreateToggle({
-		Title = "Damage Numbers",
-		Default = false,
-		Callback = function(state)
-			setDamageEnabled(state == true)
-		end,
+		Title = "Damage Numbers", Default = false,
+		Callback = function(state) setDamageEnabled(state == true) end,
 	})
 
 	if VisualTab.CreateDropdown then
 		VisualTab:CreateDropdown({
-			Title = "Damage Color",
-			Options = COLOR_ORDER,
-			Values = COLOR_ORDER,
-			List = COLOR_ORDER,
-			Items = COLOR_ORDER,
-			Default = "Blue",
+			Title = "Damage Color", Options = COLOR_ORDER, Values = COLOR_ORDER,
+			List = COLOR_ORDER, Items = COLOR_ORDER, Default = "Blue",
 			Callback = function(v)
 				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
 				local c = PRESET_COLORS[tostring(picked)]
@@ -19025,11 +20599,8 @@ pcall(function()
 	if VisualTab.CreateColorpicker then
 		pcall(function()
 			VisualTab:CreateColorpicker({
-				Title = "Damage Color Custom",
-				Default = damageColor,
-				Callback = function(color)
-					setDamageColor(color)
-				end,
+				Title = "Damage Color Custom", Default = damageColor,
+				Callback = function(color) setDamageColor(color) end,
 			})
 		end)
 	elseif VisualTab.AddColorPicker then
@@ -19044,15 +20615,13 @@ pcall(function()
 		destroyed = true
 		damageEnabled = false
 		ScreenGui.Enabled = false
-		for _, c in ipairs(conns) do
-			pcall(function() c:Disconnect() end)
-		end
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 		table.clear(conns)
 		table.clear(trackedHumans)
 		if ScreenGui then ScreenGui:Destroy() end
 	end
 end)
-pcall(function()
+	pcall(function()
 	local Players = game:GetService("Players")
 	local Workspace = game:GetService("Workspace")
 	local RunService = game:GetService("RunService")
@@ -19121,75 +20690,54 @@ pcall(function()
 		root.Parent = Workspace
 
 		local core = makeSphere(root, position, 0.5, Color3.fromRGB(10, 0, 30), 0)
-		local ring = Instance.new("Part")
-		ring.Shape = Enum.PartType.Ball
-		ring.Anchored = true
-		ring.CanCollide = false
-		ring.CanQuery = false
-		ring.CanTouch = false
-		ring.Massless = true
-		ring.Size = Vector3.new(1, 1, 1)
-		ring.Position = position
-		ring.Color = Color3.fromRGB(120, 60, 255)
-		ring.Material = Enum.Material.Neon
-		ring.Transparency = 0.1
-		ring.Parent = root
+		local ring1 = makeSphere(root, position, 1, Color3.fromRGB(120, 60, 255), 0.1)
+		local ring2 = makeSphere(root, position, 1, Color3.fromRGB(70, 20, 160), 0.4)
 
 		local att = Instance.new("Attachment")
 		att.Parent = core
-
 		local emitter = Instance.new("ParticleEmitter")
 		emitter.Parent = att
 		emitter.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(180, 120, 255)),
-			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(90, 40, 200)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(190, 140, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(100, 50, 210)),
 			ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 0, 30)),
 		})
 		emitter.LightEmission = 1
 		emitter.LightInfluence = 0
 		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.4),
-			NumberSequenceKeypoint.new(0.5, 0.9),
-			NumberSequenceKeypoint.new(1, 0),
+			NumberSequenceKeypoint.new(0, 1.4), NumberSequenceKeypoint.new(0.5, 0.9), NumberSequenceKeypoint.new(1, 0),
 		})
 		emitter.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0),
-			NumberSequenceKeypoint.new(0.7, 0.4),
-			NumberSequenceKeypoint.new(1, 1),
+			NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.7, 0.4), NumberSequenceKeypoint.new(1, 1),
 		})
 		emitter.Lifetime = NumberRange.new(0.6, 1.2)
-		emitter.Rate = 80
-		emitter.Speed = NumberRange.new(6, 14)
+		emitter.Rate = 90
+		emitter.Speed = NumberRange.new(6, 15)
 		emitter.SpreadAngle = Vector2.new(180, 180)
 		emitter.Drag = -2
 		emitter.RotSpeed = NumberRange.new(-200, 200)
 		emitter.Rotation = NumberRange.new(0, 360)
 
 		local light = Instance.new("PointLight")
-		light.Color = Color3.fromRGB(120, 60, 255)
-		light.Range = 14
-		light.Brightness = 4
+		light.Color = Color3.fromRGB(130, 70, 255)
+		light.Range = 16
+		light.Brightness = 4.5
 		light.Parent = core
 
-		TweenService:Create(core, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			Size = Vector3.new(8, 8, 8),
-		}):Play()
-		TweenService:Create(ring, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			Size = Vector3.new(10, 10, 10),
-			Transparency = 1,
-		}):Play()
+		TweenService:Create(core, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = Vector3.new(8, 8, 8) }):Play()
+		TweenService:Create(ring1, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(11, 11, 11), Transparency = 1 }):Play()
+		TweenService:Create(ring2, TweenInfo.new(1.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(15, 15, 15), Transparency = 1 }):Play()
 		TweenService:Create(light, TweenInfo.new(0.9), { Brightness = 0 }):Play()
 
 		task.delay(0.9, function()
 			emitter.Enabled = false
 			TweenService:Create(core, TweenInfo.new(0.4), { Transparency = 1 }):Play()
-			TweenService:Create(ring, TweenInfo.new(0.4), { Transparency = 1 }):Play()
 			task.delay(0.45, function()
 				if root and root.Parent then root:Destroy() end
 			end)
 		end)
 
-		trackEffect(root, 2)
+		trackEffect(root, 2.2)
 	end
 
 	local function effect_Nova(position)
@@ -19199,6 +20747,8 @@ pcall(function()
 
 		local core = makeSphere(root, position, 0.6, Color3.fromRGB(255, 200, 80), 0)
 		local shell = makeSphere(root, position, 0.6, Color3.fromRGB(255, 120, 30), 0.4)
+		local onda = makeSphere(root, position, 0.8, Color3.fromRGB(255, 240, 180), 0.6)
+		onda.Material = Enum.Material.ForceField
 
 		local att = Instance.new("Attachment")
 		att.Parent = core
@@ -19212,37 +20762,28 @@ pcall(function()
 		emitter.LightEmission = 1
 		emitter.LightInfluence = 0
 		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.9),
-			NumberSequenceKeypoint.new(0.5, 0.6),
-			NumberSequenceKeypoint.new(1, 0),
+			NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(0.5, 0.6), NumberSequenceKeypoint.new(1, 0),
 		})
 		emitter.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0),
-			NumberSequenceKeypoint.new(0.7, 0.3),
-			NumberSequenceKeypoint.new(1, 1),
+			NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.7, 0.3), NumberSequenceKeypoint.new(1, 1),
 		})
 		emitter.Lifetime = NumberRange.new(0.4, 0.8)
 		emitter.Rate = 0
-		emitter.Speed = NumberRange.new(12, 24)
+		emitter.Speed = NumberRange.new(14, 26)
 		emitter.SpreadAngle = Vector2.new(180, 180)
 		emitter.Drag = 4
 
 		local light = Instance.new("PointLight")
 		light.Color = Color3.fromRGB(255, 180, 60)
-		light.Range = 18
-		light.Brightness = 5
+		light.Range = 20
+		light.Brightness = 5.5
 		light.Parent = core
 
-		emitter:Emit(80)
+		emitter:Emit(100)
 
-		TweenService:Create(core, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(14, 14, 14),
-			Transparency = 1,
-		}):Play()
-		TweenService:Create(shell, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(18, 18, 18),
-			Transparency = 1,
-		}):Play()
+		TweenService:Create(core, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(14, 14, 14), Transparency = 1 }):Play()
+		TweenService:Create(shell, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(18, 18, 18), Transparency = 1 }):Play()
+		TweenService:Create(onda, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(24, 24, 24), Transparency = 1 }):Play()
 		TweenService:Create(light, TweenInfo.new(0.7), { Brightness = 0 }):Play()
 
 		task.delay(1, function()
@@ -19258,53 +20799,76 @@ pcall(function()
 
 		local center = makePart(root, Vector3.new(0.1, 0.1, 0.1), CFrame.new(position), Color3.fromRGB(120, 0, 255), Enum.Material.Neon, 1)
 
-		for i = 1, 3 do
-			local ring = makeSphere(root, position, 0.8 + i * 0.5, Color3.fromRGB(140 - i * 20, 40, 255), 0.2)
+		for i = 1, 4 do
+			local ring = makeSphere(root, position, 0.8 + i * 0.4, Color3.fromRGB(150 - i * 15, 40, 255), 0.2)
 			ring.Material = Enum.Material.ForceField
 			ring.Shape = Enum.PartType.Ball
-			TweenService:Create(ring, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Size = Vector3.new(12, 12, 12),
+			TweenService:Create(ring, TweenInfo.new(1.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = Vector3.new(11 + i * 2, 11 + i * 2, 11 + i * 2),
 				Transparency = 1,
 			}):Play()
 		end
 
-		local emitter = Instance.new("ParticleEmitter")
-		emitter.Parent = center
-		emitter.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(200, 140, 255)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 0, 120)),
+		local espiral = Instance.new("Attachment")
+		espiral.Parent = center
+		local emitterEspiral = Instance.new("ParticleEmitter")
+		emitterEspiral.Parent = espiral
+		emitterEspiral.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 170, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(60, 0, 140)),
 		})
-		emitter.LightEmission = 1
-		emitter.LightInfluence = 0
-		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(1, 0),
+		emitterEspiral.LightEmission = 1
+		emitterEspiral.LightInfluence = 0
+		emitterEspiral.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.2), NumberSequenceKeypoint.new(1, 0),
 		})
-		emitter.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0),
-			NumberSequenceKeypoint.new(1, 1),
+		emitterEspiral.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1),
 		})
-		emitter.Lifetime = NumberRange.new(0.5, 1)
-		emitter.Rate = 120
-		emitter.Speed = NumberRange.new(4, 10)
-		emitter.SpreadAngle = Vector2.new(180, 180)
-		emitter.Drag = -1
+		emitterEspiral.Lifetime = NumberRange.new(0.6, 1.1)
+		emitterEspiral.Rate = 140
+		emitterEspiral.Speed = NumberRange.new(5, 12)
+		emitterEspiral.SpreadAngle = Vector2.new(180, 180)
+		emitterEspiral.Drag = -1.5
+		emitterEspiral.RotSpeed = NumberRange.new(-260, 260)
 
 		local light = Instance.new("PointLight")
-		light.Color = Color3.fromRGB(140, 40, 255)
-		light.Range = 16
-		light.Brightness = 4
+		light.Color = Color3.fromRGB(150, 50, 255)
+		light.Range = 18
+		light.Brightness = 5
 		light.Parent = center
 
+		local trailParts = {}
+		for i = 1, 6 do
+			local shard = makePart(root, Vector3.new(0.15, 0.15, 0.15), CFrame.new(position), Color3.fromRGB(200, 150, 255), Enum.Material.Neon, 0)
+			trailParts[i] = { part = shard, offset = i }
+		end
+
+		local start = os.clock()
+		local spin
+		spin = RunService.RenderStepped:Connect(function()
+			local t = os.clock() - start
+			if t > 1.6 or not center.Parent then
+				spin:Disconnect()
+				return
+			end
+			for _, data in ipairs(trailParts) do
+				local ang = t * 10 + data.offset * (math.pi * 2 / 6)
+				local raio = math.max(0.3, 3.5 - t * 2.2)
+				data.part.Position = position + Vector3.new(math.cos(ang) * raio, math.sin(t * 3 + data.offset) * 0.6, math.sin(ang) * raio)
+				data.part.Transparency = math.clamp(t / 1.6, 0, 1)
+			end
+		end)
+
 		task.delay(1.1, function()
-			emitter.Enabled = false
+			emitterEspiral.Enabled = false
 			TweenService:Create(light, TweenInfo.new(0.5), { Brightness = 0 }):Play()
 		end)
 
-		task.delay(1.6, function()
+		task.delay(1.7, function()
 			if root and root.Parent then root:Destroy() end
 		end)
-		trackEffect(root, 1.8)
+		trackEffect(root, 1.9)
 	end
 
 	local function effect_Shatter(position)
@@ -19312,36 +20876,58 @@ pcall(function()
 		root.Name = "SwatKillFX_Shatter"
 		root.Parent = Workspace
 
-		for i = 1, 14 do
-			local offset = Vector3.new(
-				math.random(-3, 3),
-				math.random(-1, 4),
-				math.random(-3, 3)
-			)
-			local shard = makePart(root, Vector3.new(0.4, 0.4, 0.4), CFrame.new(position), Color3.fromRGB(200, 230, 255), Enum.Material.Glass, 0.2)
-			shard.Size = Vector3.new(math.random(2, 5) / 10, math.random(2, 5) / 10, math.random(6, 12) / 10)
-			shard.CFrame = CFrame.new(position + offset) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
+		for i = 1, 20 do
+			local offset = Vector3.new(math.random(-35, 35) / 10, math.random(-10, 40) / 10, math.random(-35, 35) / 10)
+			local tamanho = Vector3.new(math.random(2, 6) / 10, math.random(2, 6) / 10, math.random(7, 16) / 10)
+			local shard = makePart(root, tamanho, CFrame.new(position), Color3.fromRGB(205, 232, 255), Enum.Material.Glass, 0.1)
+			shard.CFrame = CFrame.new(position + offset * 0.3) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
 
-			TweenService:Create(shard, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				CFrame = CFrame.new(position + offset * 4),
+			local destino = position + offset * 4.5
+			TweenService:Create(shard, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				CFrame = CFrame.new(destino) * CFrame.Angles(math.random() * 10, math.random() * 10, math.random() * 10),
 				Transparency = 1,
 			}):Play()
 		end
 
-		local flash = makeSphere(root, position, 0.5, Color3.fromRGB(180, 220, 255), 0)
-		TweenService:Create(flash, TweenInfo.new(0.4), { Size = Vector3.new(8, 8, 8), Transparency = 1 }):Play()
+		local flash = makeSphere(root, position, 0.5, Color3.fromRGB(190, 225, 255), 0)
+		local flash2 = makeSphere(root, position, 0.3, Color3.fromRGB(255, 255, 255), 0)
+		TweenService:Create(flash, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(9, 9, 9), Transparency = 1,
+		}):Play()
+		TweenService:Create(flash2, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(4, 4, 4), Transparency = 1,
+		}):Play()
+
+		local att = Instance.new("Attachment")
+		att.Parent = flash
+		local poeira = Instance.new("ParticleEmitter")
+		poeira.Parent = att
+		poeira.Color = ColorSequence.new(Color3.fromRGB(230, 245, 255), Color3.fromRGB(150, 190, 220))
+		poeira.LightEmission = 0.6
+		poeira.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 0),
+		})
+		poeira.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1),
+		})
+		poeira.Lifetime = NumberRange.new(0.5, 1)
+		poeira.Rate = 0
+		poeira.Speed = NumberRange.new(2, 6)
+		poeira.SpreadAngle = Vector2.new(180, 180)
+		poeira.Drag = 2
+		poeira:Emit(40)
 
 		local light = Instance.new("PointLight")
-		light.Color = Color3.fromRGB(180, 220, 255)
-		light.Range = 14
-		light.Brightness = 4
+		light.Color = Color3.fromRGB(190, 225, 255)
+		light.Range = 16
+		light.Brightness = 4.5
 		light.Parent = flash
 		TweenService:Create(light, TweenInfo.new(0.4), { Brightness = 0 }):Play()
 
-		task.delay(1, function()
+		task.delay(1.1, function()
 			if root and root.Parent then root:Destroy() end
 		end)
-		trackEffect(root, 1.2)
+		trackEffect(root, 1.3)
 	end
 
 	local function effect_Lightning(position)
@@ -19349,35 +20935,38 @@ pcall(function()
 		root.Name = "SwatKillFX_Lightning"
 		root.Parent = Workspace
 
-		local flash = makeSphere(root, position, 0.4, Color3.fromRGB(255, 255, 220), 0)
-		TweenService:Create(flash, TweenInfo.new(0.3), { Size = Vector3.new(6, 6, 6), Transparency = 1 }):Play()
+		local flash = makeSphere(root, position, 0.4, Color3.fromRGB(255, 255, 225), 0)
+		TweenService:Create(flash, TweenInfo.new(0.3), { Size = Vector3.new(7, 7, 7), Transparency = 1 }):Play()
 
-		for i = 1, 5 do
+		local onda = makeSphere(root, position, 0.6, Color3.fromRGB(255, 240, 150), 0.5)
+		onda.Material = Enum.Material.ForceField
+		TweenService:Create(onda, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(16, 2, 16), Transparency = 1,
+		}):Play()
+
+		for i = 1, 8 do
 			local att = Instance.new("Attachment")
 			att.Parent = flash
 			local beam = Instance.new("Beam")
 			beam.Parent = att
 			beam.Attachment0 = att
-			beam.Attachment1 = att
-			beam.Width0 = 0.4
-			beam.Width1 = 0.1
+			beam.Width0 = math.random(2, 5) / 10
+			beam.Width1 = 0.05
 			beam.FaceCamera = true
+			beam.Segments = 6
 			beam.Color = ColorSequence.new({
 				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 220, 80)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 120, 0)),
+				ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 225, 90)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 110, 0)),
 			})
 			beam.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0),
-				NumberSequenceKeypoint.new(1, 1),
+				NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1),
 			})
 			beam.LightEmission = 1
 			beam.LightInfluence = 0
 
 			local target = position + Vector3.new(
-				math.random(-6, 6),
-				math.random(2, 8),
-				math.random(-6, 6)
+				math.random(-7, 7), math.random(2, 9), math.random(-7, 7)
 			)
 			local ray = Instance.new("Attachment")
 			ray.Parent = root
@@ -19385,7 +20974,7 @@ pcall(function()
 			beam.Attachment1 = ray
 			beam.Enabled = true
 
-			task.delay(0.25, function()
+			task.delay(0.22, function()
 				if beam and beam.Parent then beam.Enabled = false end
 			end)
 			task.delay(0.6, function()
@@ -19395,8 +20984,8 @@ pcall(function()
 
 		local light = Instance.new("PointLight")
 		light.Color = Color3.fromRGB(255, 230, 120)
-		light.Range = 16
-		light.Brightness = 5
+		light.Range = 18
+		light.Brightness = 5.5
 		light.Parent = flash
 		TweenService:Create(light, TweenInfo.new(0.4), { Brightness = 0 }):Play()
 
@@ -19412,52 +21001,52 @@ pcall(function()
 		root.Parent = Workspace
 
 		local core = makeSphere(root, position, 0.4, Color3.fromRGB(80, 255, 180), 0)
+		local halo = makeSphere(root, position, 0.6, Color3.fromRGB(150, 255, 210), 0.5)
 
 		local att = Instance.new("Attachment")
 		att.Parent = core
 		local emitter = Instance.new("ParticleEmitter")
 		emitter.Parent = att
 		emitter.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(200, 255, 220)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(210, 255, 225)),
 			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(60, 255, 180)),
 			ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 80, 60)),
 		})
 		emitter.LightEmission = 1
 		emitter.LightInfluence = 0
 		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.6),
-			NumberSequenceKeypoint.new(0.6, 1),
-			NumberSequenceKeypoint.new(1, 0),
+			NumberSequenceKeypoint.new(0, 1.6), NumberSequenceKeypoint.new(0.6, 1), NumberSequenceKeypoint.new(1, 0),
 		})
 		emitter.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0),
-			NumberSequenceKeypoint.new(0.6, 0.4),
-			NumberSequenceKeypoint.new(1, 1),
+			NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.6, 0.4), NumberSequenceKeypoint.new(1, 1),
 		})
-		emitter.Lifetime = NumberRange.new(0.7, 1.3)
-		emitter.Rate = 70
-		emitter.Speed = NumberRange.new(2, 6)
+		emitter.Lifetime = NumberRange.new(0.8, 1.5)
+		emitter.Rate = 85
+		emitter.Speed = NumberRange.new(2, 7)
 		emitter.SpreadAngle = Vector2.new(30, 30)
 		emitter.EmissionDirection = Enum.NormalId.Top
-		emitter.Drag = 2
+		emitter.Drag = 1.8
+		emitter.RotSpeed = NumberRange.new(-60, 60)
 
 		local light = Instance.new("PointLight")
 		light.Color = Color3.fromRGB(80, 255, 180)
-		light.Range = 14
-		light.Brightness = 4
+		light.Range = 16
+		light.Brightness = 4.5
 		light.Parent = core
 
-		TweenService:Create(core, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(7, 7, 7),
-			Transparency = 1,
+		TweenService:Create(core, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(7, 7, 7), Transparency = 1,
 		}):Play()
-		TweenService:Create(light, TweenInfo.new(1.1), { Brightness = 0 }):Play()
+		TweenService:Create(halo, TweenInfo.new(1.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(10, 10, 10), Transparency = 1,
+		}):Play()
+		TweenService:Create(light, TweenInfo.new(1.2), { Brightness = 0 }):Play()
 
-		task.delay(1.2, function()
+		task.delay(1.3, function()
 			emitter.Enabled = false
 			if root and root.Parent then root:Destroy() end
 		end)
-		trackEffect(root, 1.4)
+		trackEffect(root, 1.5)
 	end
 
 	local function effect_Frost(position)
@@ -19466,6 +21055,21 @@ pcall(function()
 		root.Parent = Workspace
 
 		local core = makeSphere(root, position, 0.5, Color3.fromRGB(200, 240, 255), 0)
+		local casca = makeSphere(root, position, 0.7, Color3.fromRGB(150, 220, 255), 0.4)
+
+		-- cristais de gelo brotando ao redor
+		for i = 1, 6 do
+			local ang = (i / 6) * math.pi * 2
+			local dir = Vector3.new(math.cos(ang), 0.3, math.sin(ang))
+			local cristal = makePart(root, Vector3.new(0.25, 0.25, 1.4), CFrame.new(position), Color3.fromRGB(210, 240, 255), Enum.Material.Ice, 0.15)
+			cristal.CFrame = CFrame.new(position) * CFrame.lookAt(Vector3.new(), -dir)
+			TweenService:Create(cristal, TweenInfo.new(0.7, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				CFrame = CFrame.new(position + dir * 2.5) * CFrame.lookAt(Vector3.new(), -dir),
+			}):Play()
+			task.delay(0.9, function()
+				TweenService:Create(cristal, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+			end)
+		end
 
 		local att = Instance.new("Attachment")
 		att.Parent = core
@@ -19479,17 +21083,13 @@ pcall(function()
 		emitter.LightEmission = 0.9
 		emitter.LightInfluence = 0.1
 		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1.1),
-			NumberSequenceKeypoint.new(0.6, 0.7),
-			NumberSequenceKeypoint.new(1, 0),
+			NumberSequenceKeypoint.new(0, 1.1), NumberSequenceKeypoint.new(0.6, 0.7), NumberSequenceKeypoint.new(1, 0),
 		})
 		emitter.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0),
-			NumberSequenceKeypoint.new(0.7, 0.4),
-			NumberSequenceKeypoint.new(1, 1),
+			NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.7, 0.4), NumberSequenceKeypoint.new(1, 1),
 		})
 		emitter.Lifetime = NumberRange.new(0.6, 1.1)
-		emitter.Rate = 60
+		emitter.Rate = 65
 		emitter.Speed = NumberRange.new(4, 9)
 		emitter.SpreadAngle = Vector2.new(180, 180)
 		emitter.Drag = 3
@@ -19497,13 +21097,15 @@ pcall(function()
 
 		local light = Instance.new("PointLight")
 		light.Color = Color3.fromRGB(180, 230, 255)
-		light.Range = 14
-		light.Brightness = 3.5
+		light.Range = 16
+		light.Brightness = 4
 		light.Parent = core
 
 		TweenService:Create(core, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(9, 9, 9),
-			Transparency = 1,
+			Size = Vector3.new(9, 9, 9), Transparency = 1,
+		}):Play()
+		TweenService:Create(casca, TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(12, 12, 12), Transparency = 1,
 		}):Play()
 		TweenService:Create(light, TweenInfo.new(0.9), { Brightness = 0 }):Play()
 
@@ -19511,7 +21113,7 @@ pcall(function()
 			emitter.Enabled = false
 			if root and root.Parent then root:Destroy() end
 		end)
-		trackEffect(root, 1.2)
+		trackEffect(root, 1.3)
 	end
 
 	local EFFECT_FUNCS = {
@@ -19634,6 +21236,7 @@ pcall(function()
 		table.clear(activeEffects)
 	end
 end)
+
 
 -- ================= TAB: ALT =================
 pcall(function()
