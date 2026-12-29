@@ -40,10 +40,9 @@ local SwatDestaques = (function()
 	["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
 	["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
 	["oiiiiididkdi4"] = { tipo = "dono", cargo = "DONO", icone = "⭐", level = 4, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
-	["xlegends_vindicator"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+	["xlegends_vindicator"] = { tipo = "admin", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(255, 165, 0), cor2 = RGB(255, 220, 120) },
 	["xxjuininxx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
 }
-
 	local env = (getgenv and getgenv()) or _G
 	if env.SwatLimpar then pcall(env.SwatLimpar) end
 	env.SwatViolacoes = env.SwatViolacoes or 0
@@ -5837,8 +5836,7 @@ env._SWAT_REVENGE_CLEANUP = function()
 	end
 end
 
-
--- ================= SILENT AIM =================
+-- ================= SILENT AIM (PARTE 1 - OTIMIZADO) =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -5872,7 +5870,6 @@ pcall(function()
 		if not LocalPlayer or not targetPlayer or targetPlayer == LocalPlayer then return false end
 		local myL = getRoleLevel(LocalPlayer)
 		local tgL = getRoleLevel(targetPlayer)
-		-- Quem tem cargo pode usar em todos; quem nao tem cargo so nao pode usar em quem tem cargo
 		if myL > 0 then
 			return true
 		end
@@ -5904,7 +5901,7 @@ pcall(function()
 	rawset(env, "WeaponTab", WeaponTab)
 	rawset(env, "WeaponsTab", WeaponTab)
 
-	local Config = rawget(env, "SwatSilentAimConfig") or rawget(_G, "SwatSilentAimConfig") or {
+	local DEFAULT_CONFIG = {
 		SilentAim = false,
 		TeamCheck = false,
 		WallCheck = false,
@@ -5912,11 +5909,31 @@ pcall(function()
 		HitSoundEnabled = false,
 		AimPart = "Head",
 		FOVMode = "Screen",
-		FOVRadius = 120
+		FOVRadius = 120,
+		ShowFOV = false,
+		FOVColor = "White",
+		FOVThickness = 1.5,
+		HitChance = 100,
+		MaxDistance = 0,
 	}
+
+	local Config = rawget(env, "SwatSilentAimConfig") or rawget(_G, "SwatSilentAimConfig") or {}
+	for k, v in pairs(DEFAULT_CONFIG) do
+		if Config[k] == nil then
+			Config[k] = v
+		end
+	end
 	_G.SwatSilentAimConfig = Config
 	rawset(env, "SwatSilentAimConfig", Config)
 
+	local FOV_COLORS = {
+		Red = Color3.fromRGB(255, 65, 65),
+		Green = Color3.fromRGB(65, 255, 120),
+		White = Color3.fromRGB(255, 255, 255),
+	}
+
+	local RANDOM_PARTS = { "Head", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso" }
+	local rng = Random.new()
 	local friendCache = {}
 	local insideInternalRaycast = false
 	local cachedSilentTarget = nil
@@ -5925,6 +5942,10 @@ pcall(function()
 	local lastRemoteSearchTick = 0
 	local cachedHeadPart = nil
 	local cachedHeadChar = nil
+	local cachedOriginPart = nil
+	local cachedOriginChar = nil
+	local lastRollTick = 0
+	local lastRollResult = true
 
 	local sharedRaycastParams = RaycastParams.new()
 	sharedRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -5954,7 +5975,6 @@ pcall(function()
 	local function isTeamIgnored(player)
 		if not Config.TeamCheck then return false end
 		if not player or player == LocalPlayer then return true end
-		-- Se o alvo nao tem cargo e o usuario local tambem nao, nao bloqueia por time travado
 		if getRoleLevel(LocalPlayer) == 0 and getRoleLevel(player) == 0 then
 			return false
 		end
@@ -5969,20 +5989,90 @@ pcall(function()
 		return Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 	end
 
+	local function getFOVColor3()
+		return FOV_COLORS[tostring(Config.FOVColor or "White")] or FOV_COLORS.White
+	end
+
+	local fovCircle = nil
+	pcall(function()
+		if Drawing and Drawing.new then
+			local prevCircle = rawget(env, "SwatSilentAimFOVCircle")
+			if prevCircle then
+				pcall(function() prevCircle:Remove() end)
+			end
+			fovCircle = Drawing.new("Circle")
+			fovCircle.Visible = false
+			fovCircle.Filled = false
+			fovCircle.NumSides = 64
+			fovCircle.Thickness = tonumber(Config.FOVThickness) or 1.5
+			fovCircle.Color = getFOVColor3()
+			rawset(env, "SwatSilentAimFOVCircle", fovCircle)
+		end
+	end)
+
+	local function updateFOVCircle()
+		if not fovCircle then return end
+		local cam = Workspace.CurrentCamera
+		local show = (Config.ShowFOV == true) and (Config.FOVMode == "FOV") and cam ~= nil
+		fovCircle.Visible = show
+		if not show then return end
+		fovCircle.Position = getAimReferencePoint(cam)
+		fovCircle.Radius = math.clamp(tonumber(Config.FOVRadius) or 120, 10, 1000)
+		fovCircle.Thickness = math.clamp(tonumber(Config.FOVThickness) or 1.5, 0.5, 8)
+		fovCircle.Color = getFOVColor3()
+	end
+
+	local function getLocalOriginPart()
+		local char = LocalPlayer.Character
+		if char ~= cachedOriginChar then
+			cachedOriginChar = char
+			cachedOriginPart = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head"))
+		end
+		return cachedOriginPart
+	end
+
+	local function isWithinHitDistance(part)
+		local maxDist = tonumber(Config.MaxDistance) or 0
+		if maxDist <= 0 then return true end
+		local root = getLocalOriginPart()
+		if not root or not part then return true end
+		return (part.Position - root.Position).Magnitude <= maxDist
+	end
+
+	local function rollHitChance()
+		local chance = math.clamp(tonumber(Config.HitChance) or 100, 0, 100)
+		if chance >= 100 then return true end
+		if chance <= 0 then return false end
+		local now = os.clock()
+		if (now - lastRollTick) > 0.08 then
+			lastRollTick = now
+			lastRollResult = rng:NextNumber(0, 100) <= chance
+		end
+		return lastRollResult
+	end
+
+	local function getMissOffset(pos)
+		return pos + Vector3.new(
+			rng:NextNumber(-2.5, 2.5),
+			rng:NextNumber(-1.5, 2.0),
+			rng:NextNumber(-2.5, 2.5)
+		)
+	end
+
 	local function getAimPartFromCharacter(char)
 		if not char then return nil end
 		local selected = Config.AimPart or "Head"
 
 		if selected == "Random" then
 			local pool = {}
-			for _, name in ipairs({ "Head", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso" }) do
-				local found = char:FindFirstChild(name)
+			for i = 1, #RANDOM_PARTS do
+				local found = char:FindFirstChild(RANDOM_PARTS[i])
 				if found and found:IsA("BasePart") then
-					table.insert(pool, found)
+					pool[#pool + 1] = found
 				end
 			end
 			if #pool > 0 then
-				return pool[math.random(1, #pool)]
+				return pool[rng:NextInteger(1, #pool)]
 			end
 		end
 
@@ -6071,9 +6161,10 @@ pcall(function()
 		local refPoint = getAimReferencePoint(Camera)
 		local useFOV = Config.FOVMode == "FOV"
 		local maxRadius = tonumber(Config.FOVRadius) or 120
+		local maxRadiusSq = maxRadius * maxRadius
 		local bestPart = nil
 		local bestPlayer = nil
-		local bestDist = useFOV and maxRadius or math.huge
+		local bestDistSq = useFOV and maxRadiusSq or math.huge
 		local checkWall = Config.WallCheck == true
 		local checkFriend = Config.FriendCheck == true
 
@@ -6088,15 +6179,15 @@ pcall(function()
 					local hum = char and char:FindFirstChildOfClass("Humanoid")
 					if hum and hum.Health > 0 and not char:FindFirstChildOfClass("ForceField") then
 						local part = getAimPartFromCharacter(char)
-						if part then
+						if part and isWithinHitDistance(part) then
 							local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
 							if onScreen and screenPos.Z > 0 then
 								local dx = screenPos.X - refPoint.X
 								local dy = screenPos.Y - refPoint.Y
-								local dist2D = math.sqrt((dx * dx) + (dy * dy))
-								if dist2D < bestDist then
+								local distSq = (dx * dx) + (dy * dy)
+								if distSq < bestDistSq then
 									if not checkWall or isTargetVisible(rayOrigin, part, char) then
-										bestDist = dist2D
+										bestDistSq = distSq
 										bestPart = part
 										bestPlayer = player
 									end
@@ -6121,12 +6212,67 @@ pcall(function()
 		return bestPart
 	end
 
+	local uiSyncCallbacks = {}
+	local function registerUISync(fn)
+		uiSyncCallbacks[#uiSyncCallbacks + 1] = fn
+	end
+
+	local function applyExternalConfig(newCfg, forceScan)
+		if type(newCfg) ~= "table" then return end
+		for k, v in pairs(newCfg) do
+			if DEFAULT_CONFIG[k] ~= nil then
+				Config[k] = v
+			end
+		end
+		Config.FOVRadius = math.clamp(tonumber(Config.FOVRadius) or 120, 10, 1000)
+		Config.HitChance = math.clamp(tonumber(Config.HitChance) or 100, 0, 100)
+		Config.MaxDistance = math.max(0, tonumber(Config.MaxDistance) or 0)
+		Config.FOVThickness = math.clamp(tonumber(Config.FOVThickness) or 1.5, 0.5, 8)
+		if forceScan then
+			lastTargetScanTick = 0
+			cachedSilentTarget = Config.SilentAim and getSilentAimTargetPart() or nil
+		end
+		pcall(updateFOVCircle)
+		for i = 1, #uiSyncCallbacks do
+			pcall(uiSyncCallbacks[i], Config)
+		end
+	end
+
+	local api = {
+		Config = Config,
+		Defaults = DEFAULT_CONFIG,
+		GetConfig = function()
+			local copy = {}
+			for k, v in pairs(Config) do copy[k] = v end
+			return copy
+		end,
+		ApplyConfig = function(tbl)
+			applyExternalConfig(tbl, true)
+		end,
+		ResetConfig = function()
+			applyExternalConfig(DEFAULT_CONFIG, true)
+		end,
+		RefreshFOV = function()
+			pcall(updateFOVCircle)
+		end,
+		ForceScan = function()
+			lastTargetScanTick = 0
+			cachedSilentTarget = Config.SilentAim and getSilentAimTargetPart() or nil
+			return cachedSilentTarget
+		end,
+		RegisterUISync = registerUISync,
+	}
+	rawset(_G, "SwatSilentAimAPI", api)
+	rawset(env, "SwatSilentAimAPI", api)
+
 	local stepKey = "SwatSilentAimRenderLoop"
 	if rawget(env, stepKey) then
 		pcall(function() rawget(env, stepKey):Disconnect() end)
 	end
 
 	local renderConn = RunService.RenderStepped:Connect(function()
+		pcall(updateFOVCircle)
+
 		if not Config.SilentAim then
 			cachedSilentTarget = nil
 			cachedSilentPlayer = nil
@@ -6146,7 +6292,7 @@ pcall(function()
 		if (now - lastTargetScanTick) >= 0.03 then
 			lastTargetScanTick = now
 			cachedSilentTarget = getSilentAimTargetPart()
-		elseif cachedSilentTarget and (not cachedSilentTarget.Parent or not canUsePowerOn(cachedSilentPlayer)) then
+		elseif cachedSilentTarget and (not cachedSilentTarget.Parent or not canUsePowerOn(cachedSilentPlayer) or not isWithinHitDistance(cachedSilentTarget)) then
 			cachedSilentTarget = nil
 			cachedSilentPlayer = nil
 		end
@@ -6173,8 +6319,9 @@ pcall(function()
 						and params.CollisionGroup == "ClientBullet" then
 						local adjustedOrigin = adjustInvisOrigin(origin)
 						local target = cachedSilentTarget
-						if target and target.Parent and canUsePowerOn(cachedSilentPlayer) then
-							local offset = target.Position - adjustedOrigin
+						if target and target.Parent and canUsePowerOn(cachedSilentPlayer) and isWithinHitDistance(target) then
+							local aimPos = rollHitChance() and target.Position or getMissOffset(target.Position)
+							local offset = aimPos - adjustedOrigin
 							if offset.Magnitude > 0.01 then
 								local newDir = offset.Unit * dir.Magnitude
 								return oldNamecall(self, adjustedOrigin, newDir, params)
@@ -6191,19 +6338,25 @@ pcall(function()
 						return oldNamecall(self, ...)
 					end
 					local target = cachedSilentTarget
-					if target and target.Parent and canUsePowerOn(cachedSilentPlayer) then
+					if target and target.Parent and canUsePowerOn(cachedSilentPlayer) and isWithinHitDistance(target) then
 						local args = table.pack(...)
 						local bullets = args[1]
+						local didHit = rollHitChance()
 						if type(bullets) == "table" then
 							for i = 1, #bullets do
 								if type(bullets[i]) == "table" then
-									bullets[i][2] = target.Position
-									bullets[i][3] = target
+									if didHit then
+										bullets[i][2] = target.Position
+										bullets[i][3] = target
+									else
+										bullets[i][2] = getMissOffset(target.Position)
+										bullets[i][3] = nil
+									end
 								end
 							end
 						end
 						local results = table.pack(oldNamecall(self, table.unpack(args, 1, args.n)))
-						if Config.HitSoundEnabled and type(bullets) == "table" then
+						if Config.HitSoundEnabled and didHit and type(bullets) == "table" then
 							task.defer(handleHitSoundFromBullets, bullets)
 						end
 						return table.unpack(results, 1, results.n)
@@ -6219,6 +6372,8 @@ pcall(function()
 		"Head", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso",
 		"LeftUpperArm", "RightUpperArm", "LeftUpperLeg", "RightUpperLeg", "Random"
 	}
+	local fovModes = { "Screen", "FOV" }
+	local fovColors = { "White", "Red", "Green" }
 
 	pcall(function()
 		if WeaponTab.CreateDropdown then
@@ -6291,7 +6446,95 @@ pcall(function()
 			end)
 		end
 	end)
+
+	pcall(function()
+		if WeaponTab.CreateToggle then
+			WeaponTab:CreateToggle({
+				Title = "Show FOV",
+				Default = Config.ShowFOV == true,
+				Callback = function(v)
+					Config.ShowFOV = (v == true)
+					pcall(updateFOVCircle)
+				end
+			})
+		elseif WeaponTab.AddToggle then
+			WeaponTab:AddToggle("Show FOV", Config.ShowFOV == true, function(v)
+				Config.ShowFOV = (v == true)
+				pcall(updateFOVCircle)
+			end)
+		end
+	end)
+
+	pcall(function()
+		if WeaponTab.CreateDropdown then
+			WeaponTab:CreateDropdown({
+				Title = "FOV Mode",
+				Options = fovModes,
+				Default = Config.FOVMode or "Screen",
+				Callback = function(v)
+					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+					Config.FOVMode = tostring(picked)
+					pcall(updateFOVCircle)
+				end
+			})
+			WeaponTab:CreateDropdown({
+				Title = "FOV Color",
+				Options = fovColors,
+				Default = Config.FOVColor or "White",
+				Callback = function(v)
+					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+					Config.FOVColor = tostring(picked)
+					pcall(updateFOVCircle)
+				end
+			})
+		end
+	end)
+
+	pcall(function()
+		if WeaponTab.CreateSlider then
+			WeaponTab:CreateSlider({
+				Title = "Hit Chance",
+				Min = 0,
+				Max = 100,
+				Default = tonumber(Config.HitChance) or 100,
+				Callback = function(v)
+					Config.HitChance = math.clamp(tonumber(v) or 100, 0, 100)
+				end
+			})
+			WeaponTab:CreateSlider({
+				Title = "FOV Size",
+				Min = 10,
+				Max = 600,
+				Default = tonumber(Config.FOVRadius) or 120,
+				Callback = function(v)
+					Config.FOVRadius = math.clamp(tonumber(v) or 120, 10, 1000)
+					pcall(updateFOVCircle)
+				end
+			})
+			WeaponTab:CreateSlider({
+				Title = "Hit Distance",
+				Min = 0,
+				Max = 500,
+				Default = tonumber(Config.MaxDistance) or 0,
+				Callback = function(v)
+					Config.MaxDistance = math.max(0, tonumber(v) or 0)
+				end
+			})
+			WeaponTab:CreateSlider({
+				Title = "FOV Thickness",
+				Min = 1,
+				Max = 6,
+				Default = tonumber(Config.FOVThickness) or 1.5,
+				Callback = function(v)
+					Config.FOVThickness = math.clamp(tonumber(v) or 1.5, 0.5, 8)
+					pcall(updateFOVCircle)
+				end
+			})
+		end
+	end)
 end)
+
+
 -- ================= AUTO SHOOT (COMPLETO) =================
 pcall(function()
 	local Players = game:GetService("Players")
@@ -25361,3 +25604,4 @@ pcall(function()
 		end
 	end
 end)
+
