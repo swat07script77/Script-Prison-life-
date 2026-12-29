@@ -4752,7 +4752,6 @@ WeaponTab:CreateSlider({
 		if fireDelayEnabled then updateAllWeapons() end
 	end,
 })
-
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local UIS               = game:GetService("UserInputService")
@@ -5078,6 +5077,18 @@ local function getMissPos(targetPos)
 	return targetPos + Vector3.new(math.cos(angle) * d, yOffset, math.sin(angle) * d)
 end
 
+-- 🔥 OTIMIZAÇÃO: cache de GetPlayers por 0.1s para evitar realocar tabela toda chamada
+local cachedPlayers = {}
+local lastPlayersRefresh = 0
+local function getPlayersCached()
+	local now = os.clock()
+	if now - lastPlayersRefresh >= 0.1 then
+		lastPlayersRefresh = now
+		cachedPlayers = Players:GetPlayers()
+	end
+	return cachedPlayers
+end
+
 local function getClosest(fovRadius)
 	fovRadius = fovRadius or CFG.fov
 	local camera = workspace.CurrentCamera
@@ -5097,7 +5108,8 @@ local function getClosest(fovRadius)
 	local maxDist = tonumber(CFG.silentaimmaxdist) or 0
 	local candidates = {}
 
-	for _, player in ipairs(Players:GetPlayers()) do
+	local playersList = getPlayersCached()
+	for _, player in ipairs(playersList) do
 		if quickCheck(player) then
 			local _, pos = getAimTarget(player)
 			if pos then
@@ -5114,6 +5126,8 @@ local function getClosest(fovRadius)
 			end
 		end
 	end
+
+	if #candidates == 0 then return nil, nil end
 
 	if CFG.prioritizeclosest then
 		table.sort(candidates, function(a, b) return a.dist < b.dist end)
@@ -5162,6 +5176,10 @@ local scanOffsets = {
 	Vector3.new(0.7, -0.6, 0.5), Vector3.new(0, -1, 0),
 }
 
+-- 🔥 OTIMIZAÇÃO: limite duro de raios e tempo para não travar frame
+local MAX_RAYS_PER_SCAN = 400
+local MAX_SCAN_TIME = 0.008
+
 function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 	if self.Cache[part] then
 		return table.unpack(self.Cache[part])
@@ -5199,8 +5217,11 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 	end
 
 	local function try(hitboxes, scans)
+		local rays = 0
 		for _, hitbox in ipairs(hitboxes) do
 			for _, pos in ipairs(scans) do
+				rays += 1
+				if rays > MAX_RAYS_PER_SCAN then return nil end
 				local ray = workspace:Raycast(hitbox, (pos - hitbox), rayParams)
 				if not ray then
 					self.Cache[part] = {pos, hitbox ~= target and hitbox or nil}
@@ -5229,7 +5250,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 			end
 		end
 
-		local deadline = now + 0.009
+		local deadline = now + MAX_SCAN_TIME
 		local toTarget = target - origin
 		local dist = toTarget.Magnitude
 		local fwd = dist > 0.001 and toTarget.Unit or Vector3.new(0, 0, 1)
@@ -5274,7 +5295,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 
 		local extScans = {}
 		local function addScan(pos)
-			if #extScans < 260 and checkPoint(pos, overlapParams) then
+			if #extScans < 200 and checkPoint(pos, overlapParams) then
 				table.insert(extScans, pos)
 			end
 		end
@@ -5298,7 +5319,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 				end
 			end
 		end
-		local N = 34
+		local N = 24
 		for _, r in ipairs(radii) do
 			for i = 0, N - 1 do
 				if os.clock() > deadline then break end
@@ -5314,7 +5335,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 		for _, hitbox in ipairs(extHitboxes) do
 			for _, pos in ipairs(extScans) do
 				rays += 1
-				if rays > 1600 or os.clock() > deadline then
+				if rays > MAX_RAYS_PER_SCAN or os.clock() > deadline then
 					self.Memory[part] = {t = os.clock(), fail = true}
 					self.Fail[part] = true
 					return nil
@@ -5338,7 +5359,7 @@ function OriginScanner:UpdateIgnore()
 	lastIgnoreUpdate = os.clock()
 	local ignoreList = {}
 	if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
-	for _, plr in ipairs(Players:GetPlayers()) do
+	for _, plr in ipairs(getPlayersCached()) do
 		if plr.Character then table.insert(ignoreList, plr.Character) end
 	end
 	rayParams.FilterDescendantsInstances = ignoreList
@@ -5348,8 +5369,15 @@ function OriginScanner:EnsureIgnore()
 	if os.clock() - lastIgnoreUpdate > 0.5 then self:UpdateIgnore() end
 end
 
+-- 🔥 OTIMIZAÇÃO: Heartbeat do scanner com throttle de 0.05s e early-out
 local localPositions = {}
+local lastScannerTick = 0
 trackConn(RunService.Heartbeat:Connect(function()
+	if not CFG.enabled then return end
+	local now = os.clock()
+	if now - lastScannerTick < 0.05 then return end
+	lastScannerTick = now
+
 	pcall(function()
 		table.clear(OriginScanner.Cache)
 		table.clear(OriginScanner.Fail)
@@ -5357,13 +5385,13 @@ trackConn(RunService.Heartbeat:Connect(function()
 		if root then
 			while true do
 				local obj = localPositions[1]
-				if obj and (os.clock() - obj[2]) > 0.1 then
+				if obj and (now - obj[2]) > 0.1 then
 					table.remove(localPositions, 1)
 				else
 					break
 				end
 			end
-			table.insert(localPositions, {root.Position, os.clock()})
+			table.insert(localPositions, {root.Position, now})
 			OriginScanner.Offset = (root.Position - (localPositions[1] and localPositions[1][1] or root.Position)).Magnitude
 		else
 			table.clear(localPositions)
@@ -5462,6 +5490,9 @@ local function castRayHandler(startPos, targetPos, ...)
 	if not CFG.enabled or not canUsePowerOnRole(LocalPlayer) then
 		return origCastRay(startPos, targetPos, ...)
 	end
+	if not State.currentGun then
+		return origCastRay(startPos, targetPos, ...)
+	end
 
 	local closest, closestPos = getClosest(CFG.fov)
 	if not closest then
@@ -5541,7 +5572,10 @@ local ShootEvent = ReplicatedStorage:WaitForChild("GunRemotes"):WaitForChild("Sh
 do
 	local installed = false
 	local function handler(old, self, ...)
-		if CFG.wallbang and CFG.enabled and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
+		if not CFG.enabled then
+			return old(self, ...)
+		end
+		if CFG.wallbang and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
 			local okM, method = pcall(getnamecallmethod)
 			if okM and method == "FireServer" then
 				local rewritten = wallbangRewriteShots((...))
@@ -5589,16 +5623,26 @@ local lastAutoReload = 0
 local targetAcquiredTime = 0
 local lastAutoTarget = nil
 local cachedBulletsLabel = nil
+local lastGunScan = 0
+local cachedGun = nil
+local cachedGunChar = nil
+local lastAutoShootTick = 0
 
 local function getGun()
 	local char = LocalPlayer.Character
-	if not char then return nil end
-	for _, tool in ipairs(char:GetChildren()) do
-		if tool:IsA("Tool") and tool:GetAttribute("ToolType") == "Gun" then
-			return tool
+	if char ~= cachedGunChar then
+		cachedGunChar = char
+		cachedGun = nil
+		if char then
+			for _, tool in ipairs(char:GetChildren()) do
+				if tool:IsA("Tool") and tool:GetAttribute("ToolType") == "Gun" then
+					cachedGun = tool
+					break
+				end
+			end
 		end
 	end
-	return nil
+	return cachedGun
 end
 
 local function findReloadRemote()
@@ -5748,7 +5792,6 @@ local function autoShootWallbang()
 	end
 end
 
--- Registro dos toggles no seu menu (WeaponTab)
 pcall(function()
 	local WeaponTab = WeaponTab
 		or rawget(genv, "WeaponTab") or rawget(genv, "weaponTab")
@@ -5818,7 +5861,15 @@ pcall(function()
 end)
 
 local lastGun = nil
+-- 🔥 OTIMIZAÇÃO: throttle do Heartbeat principal
+local lastHeartbeatTick = 0
 trackConn(RunService.Heartbeat:Connect(function()
+	if not CFG.enabled and not CFG.autoreload then return end
+
+	local now = os.clock()
+	if now - lastHeartbeatTick < 0.02 then return end
+	lastHeartbeatTick = now
+
 	State.currentGun = getGun()
 	if State.currentGun ~= lastGun then
 		lastAutoShoot = 0
@@ -5853,6 +5904,7 @@ genv.__SilentAimWallbangCleanup = function()
 end
 
 
+-- ================= REVENGE (OTIMIZADO) =================
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -5993,7 +6045,6 @@ local function ensureGunEquipped()
 	return best.Parent == char and best or nil
 end
 
--- Camada 2: observa partes/tracers adicionadas no Workspace apontando perto do seu personagem
 trackConn(Workspace.DescendantAdded:Connect(function(obj)
 	if not CFG.enabled or not CFG.revenge then return end
 	if not (obj:IsA("BasePart") or obj:IsA("Beam")) then return end
@@ -6033,7 +6084,6 @@ local function extractAttacker(hum)
 	if not hum then return nil end
 	local char = hum.Parent
 
-	-- Camada 1: creator explcito
 	local creator = hum:FindFirstChild("creator") or (char and char:FindFirstChild("creator"))
 	if creator then
 		local v = creator.Value
@@ -6046,12 +6096,10 @@ local function extractAttacker(hum)
 		end
 	end
 
-	-- Camada 2: ameaa balstica recente (< 0.45s)
 	if recentThreat and (os.clock() - recentThreatAt) <= 0.45 and isEnemyRole(recentThreat) then
 		return recentThreat
 	end
 
-	-- Camada 3: inimigo armado mais prximo no exato tick de dano
 	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
 	if not myRoot then return nil end
 
@@ -6140,14 +6188,18 @@ trackConn(LocalPlayer.CharacterAdded:Connect(function(char)
 	task.spawn(bindCharacter, char)
 end))
 
+-- 🔥 OTIMIZAÇÃO: Heartbeat do revenge com throttle + early-out
+local lastRevengeTick = 0
 trackConn(RunService.Heartbeat:Connect(function()
-	pcall(function()
-		if not CFG.enabled or not CFG.revenge or not hasDamageTrigger then
-			resetRevenge(false)
-			return
-		end
+	if not CFG.enabled or not CFG.revenge or not hasDamageTrigger then
+		return
+	end
 
-		local now = os.clock()
+	local now = os.clock()
+	if now - lastRevengeTick < 0.02 then return end
+	lastRevengeTick = now
+
+	pcall(function()
 		if not revengeTarget or now > revengeExpiresAt then
 			resetRevenge(false)
 			return
@@ -6235,7 +6287,7 @@ env._SWAT_REVENGE_CLEANUP = function()
 	end
 end
 
--- ================= SILENT AIM (PARTE 1 - OTIMIZADO) =================
+-- ================= SILENT AIM (PARTE 1 - SEM SALVAMENTO, OTIMIZADO) =================
 pcall(function()
 	local Players = game:GetService("Players")
 	local RunService = game:GetService("RunService")
@@ -6300,7 +6352,8 @@ pcall(function()
 	rawset(env, "WeaponTab", WeaponTab)
 	rawset(env, "WeaponsTab", WeaponTab)
 
-	local DEFAULT_CONFIG = {
+	-- 🔥 SEM SALVAMENTO: config é puramente local em memória
+	local Config = {
 		SilentAim = false,
 		TeamCheck = false,
 		WallCheck = false,
@@ -6315,15 +6368,6 @@ pcall(function()
 		HitChance = 100,
 		MaxDistance = 0,
 	}
-
-	local Config = rawget(env, "SwatSilentAimConfig") or rawget(_G, "SwatSilentAimConfig") or {}
-	for k, v in pairs(DEFAULT_CONFIG) do
-		if Config[k] == nil then
-			Config[k] = v
-		end
-	end
-	_G.SwatSilentAimConfig = Config
-	rawset(env, "SwatSilentAimConfig", Config)
 
 	local FOV_COLORS = {
 		Red = Color3.fromRGB(255, 65, 65),
@@ -6619,7 +6663,7 @@ pcall(function()
 	local function applyExternalConfig(newCfg, forceScan)
 		if type(newCfg) ~= "table" then return end
 		for k, v in pairs(newCfg) do
-			if DEFAULT_CONFIG[k] ~= nil then
+			if Config[k] ~= nil then
 				Config[k] = v
 			end
 		end
@@ -6639,7 +6683,6 @@ pcall(function()
 
 	local api = {
 		Config = Config,
-		Defaults = DEFAULT_CONFIG,
 		GetConfig = function()
 			local copy = {}
 			for k, v in pairs(Config) do copy[k] = v end
@@ -6649,7 +6692,7 @@ pcall(function()
 			applyExternalConfig(tbl, true)
 		end,
 		ResetConfig = function()
-			applyExternalConfig(DEFAULT_CONFIG, true)
+			applyExternalConfig(Config, true)
 		end,
 		RefreshFOV = function()
 			pcall(updateFOVCircle)
@@ -6703,7 +6746,11 @@ pcall(function()
 		pcall(function()
 			local oldNamecall
 			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-				if not Config.SilentAim or insideInternalRaycast then
+				-- 🔥 OTIMIZAÇÃO: early-out no topo
+				if not Config.SilentAim then
+					return oldNamecall(self, ...)
+				end
+				if insideInternalRaycast then
 					return oldNamecall(self, ...)
 				end
 
@@ -6932,7 +6979,6 @@ pcall(function()
 		end
 	end)
 end)
-
 
 -- ================= AUTO SHOOT (COMPLETO) =================
 pcall(function()
