@@ -4035,14 +4035,353 @@ end)
 			end,
 		})
 	end)
+pcall(function()
+	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local RunService = game:GetService("RunService")
+	local Workspace = game:GetService("Workspace")
 
-	if mainTabRef and mainTabRef.CreateToggle then
+	local player = Players.LocalPlayer
+	local mainTabRef = MainTab or rawget(_G, "MainTab") or rawget(_G, "mainTab")
+	if not mainTabRef then return end
+
+	local juiceState = {
+		Enabled = false,
+		Mode = "Normal",
+		Delay = 0.08,
+		Range = 8,
+	}
+
+	local sharedLastJuiceTick = 0
+	local modeChangeAt = 0
+
+	local weaponState = {
+		active = false,
+		gripOffset = Vector3.new(0, -10, 0),
+		savedGrips = {},
+		savedTransparency = {},
+		savedLocalTransparency = {},
+	}
+
+	local function getRootPart(char)
+		if not char then return nil end
+		return char:FindFirstChild("HumanoidRootPart")
+			or char:FindFirstChild("Torso")
+			or char:FindFirstChild("UpperTorso")
+	end
+
+	local function getHumanoid(char)
+		if not char then return nil end
+		return char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
+	end
+
+	local function isPolice()
+		if not player or not player.Team then return false end
+		local t = string.lower(tostring(player.Team.Name))
+		return string.find(t, "polic", 1, true) ~= nil
+			or string.find(t, "cop", 1, true) ~= nil
+			or string.find(t, "guard", 1, true) ~= nil
+			or string.find(t, "swat", 1, true) ~= nil
+	end
+
+	local function temItem(nome)
+		local bp = player:FindFirstChild("Backpack")
+		if bp and bp:FindFirstChild(nome) then return true end
+		local char = player.Character
+		if char and char:FindFirstChild(nome) then return true end
+		return false
+	end
+
+	local function acharNoMapa(nome)
+		local rs = ReplicatedStorage:FindFirstChild(nome)
+		if rs then return rs end
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj.Name == nome then return obj end
+		end
+		return nil
+	end
+
+	local GIVER_REMOTE = nil
+	do
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		if remotes then
+			GIVER_REMOTE = remotes:FindFirstChild("GiverPressed")
+		end
+	end
+
+	local function setupGiverHook(item)
+		if not hookmetamethod or not getnamecallmethod then return nil end
+		local flag = true
+		local oldNamecall
+		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if flag and self.Name == "GiverPressed" and method == "FireServer" then
+				return oldNamecall(self, item)
+			end
+			return oldNamecall(self, ...)
+		end)
+		return function() flag = false end
+	end
+
+	local function grabItem(itemName, positions)
+		if isPolice() then return true end
+		if temItem(itemName) then return true end
+		local item = acharNoMapa(itemName)
+		if not item then return false end
+
+		local char = player.Character
+		local root = getRootPart(char)
+		local hum = getHumanoid(char)
+		if not char or not root or not hum then return false end
+
+		if not GIVER_REMOTE then
+			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+			GIVER_REMOTE = remotes and remotes:FindFirstChild("GiverPressed")
+		end
+		if not GIVER_REMOTE then return false end
+
+		local offFlag = setupGiverHook(item)
+		local origCF = root.CFrame
+
+		for _, pos in ipairs(positions) do
+			pcall(function()
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				root.CFrame = pos
+				hum.WalkSpeed = 0
+				hum.JumpPower = 0
+			end)
+			task.wait(0.1)
+			pcall(function()
+				GIVER_REMOTE:FireServer(item)
+			end)
+			task.wait(0.1)
+		end
+
+		pcall(function()
+			root.CFrame = origCF
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+		end)
+
+		if offFlag then offFlag() end
+		return temItem(itemName)
+	end
+
+	local HAMMER_POSITIONS = {
+		CFrame.new(808.9, 98.2, 2524.9),
+	}
+	local KNIFE_POSITIONS = {
+		CFrame.new(792.9, 98.2, 2390.8),
+		CFrame.new(705.4, 98.0, 2501.4),
+	}
+
+	local function grabHammer()
+		return grabItem("Hammer", HAMMER_POSITIONS)
+	end
+
+	local function grabKnife()
+		return grabItem("Crude Knife", KNIFE_POSITIONS)
+	end
+
+	local function applyGripToTool(tool)
+		pcall(function()
+			if not tool or not tool:IsA("Tool") then return end
+			if weaponState.savedGrips[tool] == nil then
+				weaponState.savedGrips[tool] = tool.GripPos
+			end
+			tool.GripPos = weaponState.gripOffset
+
+			for _, desc in ipairs(tool:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					if weaponState.savedTransparency[desc] == nil then
+						weaponState.savedTransparency[desc] = desc.Transparency
+					end
+					if weaponState.savedLocalTransparency[desc] == nil then
+						weaponState.savedLocalTransparency[desc] = desc.LocalTransparencyModifier
+					end
+					desc.Transparency = 1
+					desc.LocalTransparencyModifier = 1
+					desc.CanCollide = false
+					desc.CanTouch = false
+					desc.CanQuery = false
+				end
+			end
+		end)
+	end
+
+	local function restoreAllGrips()
+		for tool, origGrip in pairs(weaponState.savedGrips) do
+			pcall(function()
+				if tool and tool.Parent then
+					tool.GripPos = origGrip
+				end
+			end)
+			weaponState.savedGrips[tool] = nil
+		end
+		for part, origTransp in pairs(weaponState.savedTransparency) do
+			pcall(function()
+				if part and part.Parent then
+					part.Transparency = origTransp
+				end
+			end)
+			weaponState.savedTransparency[part] = nil
+		end
+		for part, origLocal in pairs(weaponState.savedLocalTransparency) do
+			pcall(function()
+				if part and part.Parent then
+					part.LocalTransparencyModifier = origLocal
+				end
+			end)
+			weaponState.savedLocalTransparency[part] = nil
+		end
+	end
+
+	local function getEquippedTool()
+		local char = player.Character
+		if not char then return nil end
+		for _, c in ipairs(char:GetChildren()) do
+			if c:IsA("Tool") then return c end
+		end
+		return nil
+	end
+
+	local function equipModeTool()
+		if isPolice() then return end
+		local name = juiceState.Mode == "Hammer" and "Hammer"
+			or juiceState.Mode == "Knife" and "Crude Knife"
+			or nil
+		if not name then return end
+		local char = player.Character
+		local hum = getHumanoid(char)
+		if not char or not hum then return end
+		local bp = player:FindFirstChildOfClass("Backpack")
+		local tool = (bp and bp:FindFirstChild(name)) or char:FindFirstChild(name)
+		if tool and tool:IsA("Tool") then
+			if tool.Parent ~= char then
+				pcall(function()
+					hum:EquipTool(tool)
+				end)
+			end
+			applyGripToTool(tool)
+		end
+	end
+
+	local function isAliveChar(plr)
+		if not plr or plr == player then return false end
+		local c = plr.Character
+		local h = getHumanoid(c)
+		return c ~= nil and h ~= nil and h.Health > 0
+	end
+
+	local function getClosestPlayerWithinRange(maxDist)
+		local myChar = player.Character
+		local myRoot = getRootPart(myChar)
+		if not myRoot then return nil end
+		local best, bestD = nil, maxDist
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= player and isAliveChar(other) then
+				local oRoot = getRootPart(other.Character)
+				if oRoot then
+					local d = (oRoot.Position - myRoot.Position).Magnitude
+					if d <= bestD then
+						bestD = d
+						best = other
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	local meleeEventCache = nil
+	local function findMeleeEvent()
+		if meleeEventCache and meleeEventCache.Parent then return meleeEventCache end
+		local d = ReplicatedStorage:FindFirstChild("meleeEvent")
+		if d and d:IsA("RemoteEvent") then
+			meleeEventCache = d
+			return d
+		end
+		for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+			if desc:IsA("RemoteEvent") and string.lower(desc.Name) == "meleeevent" then
+				meleeEventCache = desc
+				return desc
+			end
+		end
+		return nil
+	end
+
+	local function fireJuiceRemote(targetPlayer, now)
+		if not targetPlayer or not isAliveChar(targetPlayer) then return false end
+		if (now - sharedLastJuiceTick) < juiceState.Delay then return false end
+		local me = findMeleeEvent()
+		if me then
+			sharedLastJuiceTick = now
+			pcall(function()
+				me:FireServer(targetPlayer, 1, 1)
+			end)
+			return true
+		end
+		return false
+	end
+
+	if mainTabRef.CreateToggle then
 		pcall(function()
 			mainTabRef:CreateToggle({
-				Title = "Auto Juice",
+				Title = "Auto Punch",
 				Default = false,
 				Callback = function(Value)
-					_G.SwatAutoJuiceEnabled = (Value == true)
+					juiceState.Enabled = (Value == true)
+					if juiceState.Enabled then
+						modeChangeAt = os.clock()
+					else
+						restoreAllGrips()
+					end
+				end,
+			})
+		end)
+	end
+
+	if mainTabRef.CreateDropdown then
+		pcall(function()
+			mainTabRef:CreateDropdown({
+				Title = "Auto Punch Mode",
+				Options = { "Normal", "Hammer", "Knife" },
+				Values = { "Normal", "Hammer", "Knife" },
+				List = { "Normal", "Hammer", "Knife" },
+				Items = { "Normal", "Hammer", "Knife" },
+				Default = "Normal",
+				Callback = function(v)
+					local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+					if picked then
+						juiceState.Mode = tostring(picked)
+						modeChangeAt = os.clock()
+					end
+				end,
+			})
+		end)
+	elseif mainTabRef.AddDropdown then
+		pcall(function()
+			mainTabRef:AddDropdown("Auto Punch Mode", { "Normal", "Hammer", "Knife" }, "Normal", function(v)
+				local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
+				if picked then
+					juiceState.Mode = tostring(picked)
+					modeChangeAt = os.clock()
+				end
+			end)
+		end)
+	end
+
+	if mainTabRef.CreateSlider then
+		pcall(function()
+			mainTabRef:CreateSlider({
+				Title = "Auto Punch Delay",
+				Min = 0.02,
+				Max = 0.5,
+				Default = 0.08,
+				Increment = 0.01,
+				Callback = function(v)
+					juiceState.Delay = math.clamp(tonumber(v) or 0.08, 0.02, 0.5)
 				end,
 			})
 		end)
@@ -4052,23 +4391,41 @@ end)
 		pcall(function() _G.SwatAutoJuiceConn:Disconnect() end)
 	end
 
+	local grabCooldown = 0
 	_G.SwatAutoJuiceConn = RunService.Heartbeat:Connect(function()
-		if not _G.SwatAutoJuiceEnabled then return end
-
+		if not juiceState.Enabled then return end
 		pcall(function()
 			local now = os.clock()
-			if (now - sharedLastJuiceTick) < juiceCooldown then return end
+			local police = isPolice()
 
+			if not police and (now - grabCooldown) > 1.0 then
+				grabCooldown = now
+				local mode = juiceState.Mode
+				if mode == "Hammer" and not temItem("Hammer") then
+					task.spawn(grabHammer)
+				elseif mode == "Knife" and not temItem("Crude Knife") then
+					task.spawn(grabKnife)
+				end
+			end
+
+			if now - sharedLastJuiceTick < juiceState.Delay then return end
 			local myChar = player.Character
 			local myRoot = getRootPart(myChar)
 			if not myRoot then return end
-
-			local closest = getClosestPlayerWithinRange(maxJuiceDistance)
+			local closest = getClosestPlayerWithinRange(juiceState.Range)
 			if closest then
+				if not police and juiceState.Mode ~= "Normal" then
+					equipModeTool()
+				end
 				fireJuiceRemote(closest, now)
 			end
 		end)
 	end)
+
+	player:GetPropertyChangedSignal("Team"):Connect(function()
+		modeChangeAt = os.clock()
+	end)
+end)
 
 	if _G.SwatAutoKillPlayerConn1 then
 		pcall(function() _G.SwatAutoKillPlayerConn1:Disconnect() end)
