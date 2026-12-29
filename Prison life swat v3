@@ -1,5 +1,4 @@
 
--- ================= JOGADORES COM DESTAQUE + RADAR + AURA + PROTEÇÃO =================
 local SwatDestaques = (function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,6 +9,7 @@ local SwatDestaques = (function()
 
 	local TEMPO = 6
 	local DISTANCIA_EFEITOS = 250
+	local DISTANCIA_SQ = DISTANCIA_EFEITOS * DISTANCIA_EFEITOS
 	local BRANCO = Color3.new(1, 1, 1)
 	local ESCURO = Color3.fromRGB(14, 14, 20)
 	local RGB = Color3.fromRGB
@@ -36,22 +36,24 @@ local SwatDestaques = (function()
 			cortina = 0, faiscas = 4, raio = 2.4, luz = 7, preench = 0.93 },
 	}
 
-		local DESTAQUES = {
-	["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
-	["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
-	["oiiiiididkdi4"] = { tipo = "dono", cargo = "DONO", icone = "⭐", level = 4, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
-	["xlegends_vindicator"] = { tipo = "admin", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(255, 165, 0), cor2 = RGB(255, 220, 120) },
-	["xxjuininxx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
-}
+	local DESTAQUES = {
+		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
+		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
+		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "⭐", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
+		["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+	}
+
 	local env = (getgenv and getgenv()) or _G
 	if env.SwatLimpar then pcall(env.SwatLimpar) end
 	env.SwatViolacoes = env.SwatViolacoes or 0
 
 	local listeners = {}
 	local normalizedCache = {}
-	local conexoes, auras = {}, {}
-	local notificados = {} -- Controla notificação única por entrada (limpa só ao sair do servidor)
-	local charConns = {}   -- Evita duplicar CharacterAdded/CharacterRemoving
+	local conexoes = {}
+	local auras = {}
+	local preparados = setmetatable({}, { __mode = "k" })  -- [player] = hashString
+	local notificados = setmetatable({}, { __mode = "k" }) -- [player] = true (só limpa ao sair do server)
+	local charConns  = setmetatable({}, { __mode = "k" })
 	local vivos = true
 
 	local function tipoPorNivel(lvl)
@@ -97,6 +99,10 @@ local SwatDestaques = (function()
 		info.cor = raw.cor or base.cor
 		info.cor2 = raw.cor2 or base.cor2
 		return info
+	end
+
+	local function infoSignature(info)
+		return tostring(info.tipo) .. ":" .. tostring(info.cargo) .. ":" .. tostring(info.icone) .. ":" .. tostring(info.level)
 	end
 
 	local function rebuildCache()
@@ -167,7 +173,7 @@ local SwatDestaques = (function()
 		local list = {}
 		for _, other in ipairs(Players:GetPlayers()) do
 			if other ~= lp and canSeeTarget(other) then
-				table.insert(list, other.DisplayName .. " (@" .. other.Name .. ")")
+				list[#list + 1] = other.DisplayName .. " (@" .. other.Name .. ")"
 			end
 		end
 		table.sort(list)
@@ -227,7 +233,6 @@ local SwatDestaques = (function()
 		return Workspace
 	end
 
-	-- ================= UTILITÁRIOS UI / AURA =================
 	local function novo(classe, pai, props)
 		local obj = Instance.new(classe)
 		for k, v in pairs(props or {}) do obj[k] = v end
@@ -255,7 +260,12 @@ local SwatDestaques = (function()
 	end
 
 	local function som(volume)
-		novo("Sound", Workspace, { SoundId = "rbxasset://sounds/electronicpingshort.wav", Volume = volume, PlayOnRemove = true }):Destroy()
+		local s = Instance.new("Sound")
+		s.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+		s.Volume = volume
+		s.PlayOnRemove = true
+		s.Parent = Workspace
+		s:Destroy()
 	end
 
 	---------------- NOTIFICAÇÃO ----------------
@@ -316,17 +326,16 @@ local SwatDestaques = (function()
 		tween(card, 0.5, { Position = UDim2.new() }, Enum.EasingStyle.Back)
 		tween(barra, TEMPO, { Size = UDim2.new(0, 0, 0, 3) }, Enum.EasingStyle.Linear)
 
-		task.spawn(function()
-			while holder.Parent do
-				brilho.Rotation = (os.clock() * 150) % 360
-				RunService.RenderStepped:Wait()
-			end
-		end)
+		local brilhoTween = TweenService:Create(brilho,
+			TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false),
+			{ Rotation = 360 })
+		brilhoTween:Play()
 
 		local fechando = false
 		local function fechar()
 			if fechando or not holder.Parent then return end
 			fechando = true
+			pcall(function() brilhoTween:Cancel() end)
 			tween(card, 0.35, { Position = UDim2.new(1.6, 0, 0, 0) }, Enum.EasingStyle.Back, Enum.EasingDirection.In).Completed:Wait()
 			tween(holder, 0.2, { Size = UDim2.new(1, 0, 0, 0) }).Completed:Wait()
 			holder:Destroy()
@@ -499,78 +508,92 @@ local SwatDestaques = (function()
 		auras[player] = a
 	end
 
-	table.insert(conexoes, RunService.RenderStepped:Connect(function()
-		local t = os.clock()
+	local auraLastUpdate = 0
+	local AURA_UPDATE_INTERVAL = 0.03
+
+	table.insert(conexoes, RunService.Heartbeat:Connect(function()
+		if not vivos then return end
+		if next(auras) == nil then return end
+
+		local now = os.clock()
+		if now - auraLastUpdate < AURA_UPDATE_INTERVAL then return end
+		auraLastUpdate = now
+
+		local t = now
 		local deitado = CFrame.Angles(math.rad(90), 0, 0)
 		local volta = math.pi * 2
 		local camera = Workspace.CurrentCamera
 		if not camera then return end
+		local camPos = camera.CFrame.Position
 
 		for _, a in pairs(auras) do
-			if a.hrp.Parent and (camera.CFrame.Position - a.hrp.Position).Magnitude < DISTANCIA_EFEITOS then
-				local info = a.info
-				local k = math.min((t - a.nasceu) / 1.4, 1)
-				local surgir = 1 - (1 - k) ^ 3
-				local pulso = math.sin(t * 2.2)
-				local chao = CFrame.new(0, a.chao, 0)
+			if a.hrp.Parent then
+				local d = camPos - a.hrp.Position
+				if (d.X*d.X + d.Y*d.Y + d.Z*d.Z) < DISTANCIA_SQ then
+					local info = a.info
+					local k = math.min((t - a.nasceu) / 1.4, 1)
+					local surgir = 1 - (1 - k) ^ 3
+					local pulso = math.sin(t * 2.2)
+					local chao = CFrame.new(0, a.chao, 0)
 
-				a.brilho.FillTransparency = info.preench + pulso * 0.05
-				a.brilho.OutlineColor = info.cor:Lerp(info.cor2, (pulso + 1) / 2)
-				a.luz.Brightness = 1.8 + pulso * 0.6
+					a.brilho.FillTransparency = info.preench + pulso * 0.05
+					a.brilho.OutlineColor = info.cor:Lerp(info.cor2, (pulso + 1) / 2)
+					a.luz.Brightness = 1.8 + pulso * 0.6
 
-				a.disco.CFrame = chao * deitado
-				a.disco.Transparency = 0.9 + pulso * 0.04
-				a.externo.CFrame = chao * deitado
-				a.interno.CFrame = chao * deitado
-				for i, arco in ipairs(a.arcos) do
-					arco.CFrame = chao * CFrame.Angles(0, t + i * volta / #a.arcos, 0) * deitado
-				end
-				for i, onda in ipairs(a.ondas) do
-					local p = (t * 0.45 + i / #a.ondas) % 1
-					onda.Radius = 1 + p * (info.raio + 2)
-					onda.InnerRadius = onda.Radius - 0.1
-					onda.Transparency = p
-					onda.CFrame = chao * deitado
-				end
-				for i, aro in ipairs(a.subida) do
-					local p = (t * 0.3 + i / #a.subida) % 1
-					aro.Radius = 2.3 - p
-					aro.InnerRadius = aro.Radius - 0.05
-					aro.Transparency = 1 - math.sin(p * math.pi) * 0.7
-					aro.CFrame = CFrame.new(0, a.chao + p * 6, 0) * deitado
-				end
+					a.disco.CFrame = chao * deitado
+					a.disco.Transparency = 0.9 + pulso * 0.04
+					a.externo.CFrame = chao * deitado
+					a.interno.CFrame = chao * deitado
+					for i, arco in ipairs(a.arcos) do
+						arco.CFrame = chao * CFrame.Angles(0, t + i * volta / #a.arcos, 0) * deitado
+					end
+					for i, onda in ipairs(a.ondas) do
+						local p = (t * 0.45 + i / #a.ondas) % 1
+						onda.Radius = 1 + p * (info.raio + 2)
+						onda.InnerRadius = onda.Radius - 0.1
+						onda.Transparency = p
+						onda.CFrame = chao * deitado
+					end
+					for i, aro in ipairs(a.subida) do
+						local p = (t * 0.3 + i / #a.subida) % 1
+						aro.Radius = 2.3 - p
+						aro.InnerRadius = aro.Radius - 0.05
+						aro.Transparency = 1 - math.sin(p * math.pi) * 0.7
+						aro.CFrame = CFrame.new(0, a.chao + p * 6, 0) * deitado
+					end
 
-				for _, f in ipairs(a.penas) do
-					local bater = math.sin(t * 1.8 - f.i * 0.2) * (5 + f.i)
-					local ang = math.rad(f.ang + bater)
-					local dir = Vector3.new(f.lado * math.cos(ang), math.sin(ang), 0.25).Unit
-					f.a1.Position = f.raiz + dir * (f.comp * surgir)
-				end
+					for _, f in ipairs(a.penas) do
+						local bater = math.sin(t * 1.8 - f.i * 0.2) * (5 + f.i)
+						local ang = math.rad(f.ang + bater)
+						local dir = Vector3.new(f.lado * math.cos(ang), math.sin(ang), 0.25).Unit
+						f.a1.Position = f.raiz + dir * (f.comp * surgir)
+					end
 
-				local altura = 2.5 + math.sin(t * 1.6) * 0.12
-				if a.aureola then
-					a.aureola.CFrame = CFrame.new(0, altura, 0) * deitado
-					a.aureola2.CFrame = CFrame.new(0, altura + 0.08, 0) * CFrame.Angles(0, t * 2, 0) * deitado
-				end
-				for i, c in ipairs(a.coroa) do
-					local ang = t * 0.9 + i * volta / #a.coroa
-					local lado = Vector3.new(math.cos(ang), 0, math.sin(ang))
-					c.base.Position = lado * 0.95 + Vector3.new(0, altura, 0)
-					c.topo.Position = lado * 1.1 + Vector3.new(0, altura + c.h * surgir, 0)
-				end
-				for i, c in ipairs(a.cortina) do
-					local ang = t * 0.8 + i * volta / #a.cortina
-					local lado = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 2.8
-					c.base.Position = lado + Vector3.new(0, a.chao, 0)
-					c.topo.Position = lado + Vector3.new(0, a.chao + (3.5 + math.sin(t * 2 + i)) * surgir, 0)
-				end
-				for i, c in ipairs(a.cometas) do
-					local fase = i * volta / #a.cometas
-					local ang = t * 2.3 + fase
-					local y = a.chao + 3 + math.sin(t * 1.2 + fase) * 2.6
-					local pos = Vector3.new(math.cos(ang) * 2.7 * surgir, y, math.sin(ang) * 2.7 * surgir)
-					c.a0.Position = pos + Vector3.new(0, 0.2, 0)
-					c.a1.Position = pos - Vector3.new(0, 0.2, 0)
+					local altura = 2.5 + math.sin(t * 1.6) * 0.12
+					if a.aureola then
+						a.aureola.CFrame = CFrame.new(0, altura, 0) * deitado
+						a.aureola2.CFrame = CFrame.new(0, altura + 0.08, 0) * CFrame.Angles(0, t * 2, 0) * deitado
+					end
+					for i, c in ipairs(a.coroa) do
+						local ang = t * 0.9 + i * volta / #a.coroa
+						local lado = Vector3.new(math.cos(ang), 0, math.sin(ang))
+						c.base.Position = lado * 0.95 + Vector3.new(0, altura, 0)
+						c.topo.Position = lado * 1.1 + Vector3.new(0, altura + c.h * surgir, 0)
+					end
+					for i, c in ipairs(a.cortina) do
+						local ang = t * 0.8 + i * volta / #a.cortina
+						local lado = Vector3.new(math.cos(ang), 0, math.sin(ang)) * 2.8
+						c.base.Position = lado + Vector3.new(0, a.chao, 0)
+						c.topo.Position = lado + Vector3.new(0, a.chao + (3.5 + math.sin(t * 2 + i)) * surgir, 0)
+					end
+					for i, c in ipairs(a.cometas) do
+						local fase = i * volta / #a.cometas
+						local ang = t * 2.3 + fase
+						local y = a.chao + 3 + math.sin(t * 1.2 + fase) * 2.6
+						local pos = Vector3.new(math.cos(ang) * 2.7 * surgir, y, math.sin(ang) * 2.7 * surgir)
+						c.a0.Position = pos + Vector3.new(0, 0.2, 0)
+						c.a1.Position = pos - Vector3.new(0, 0.2, 0)
+					end
 				end
 			end
 		end
@@ -624,8 +647,16 @@ local SwatDestaques = (function()
 
 	local function tratarMorte(entry)
 		if vistos[entry] then return end
-		local killer, victim = entry.Name:match("^.-%s*%(@(.-)%)%s*killed%s+(.-)%s+with%s+.+$")
-		if not killer then return end
+		local name = entry.Name
+		if not string.find(name, "killed", 1, true) then
+			vistos[entry] = true
+			return
+		end
+		local killer, victim = name:match("^.-%s*%(@(.-)%)%s*killed%s+(.-)%s+with%s+.+$")
+		if not killer then
+			vistos[entry] = true
+			return
+		end
 		vistos[entry] = true
 
 		local lp = getLocalPlayer()
@@ -645,7 +676,12 @@ local SwatDestaques = (function()
 			if d:IsA("IntValue") then vistos[d] = true end
 		end
 		table.insert(conexoes, raiz.DescendantAdded:Connect(function(d)
-			if d:IsA("IntValue") then task.defer(tratarMorte, d) end
+			if not d:IsA("IntValue") then return end
+			if not string.find(d.Name, "killed", 1, true) then
+				vistos[d] = true
+				return
+			end
+			task.defer(tratarMorte, d)
 		end))
 	end
 
@@ -653,41 +689,47 @@ local SwatDestaques = (function()
 	vigiar(Workspace)
 
 	---------------- DETECÇÃO E SINCRONIZAÇÃO AUTOMÁTICA ----------------
-	local function limparConexoesJogador(player)
-		local cList = charConns[player]
-		if cList then
-			for _, c in ipairs(cList) do
-				pcall(function() c:Disconnect() end)
-			end
-			charConns[player] = nil
-		end
+	local function limparConnsJogador(player)
+		local c = charConns[player]
+		if not c then return end
+		charConns[player] = nil
+		if c.added then pcall(function() c.added:Disconnect() end) end
+		if c.removed then pcall(function() c.removed:Disconnect() end) end
 	end
 
-	local function preparar(player)
+	local function preparar(player, reason)
 		local lp = getLocalPlayer()
 		if not player or player == lp then return end
+
 		local info = getCargoInfo(player)
 		if not info then
 			removerAura(player)
-			limparConexoesJogador(player)
-			notificados[player] = nil
+			preparados[player] = nil
+			limparConnsJogador(player)
 			return
 		end
 
-		-- Notifica apenas UMA vez enquanto o jogador permanecer no servidor
+		-- 🔥 CORREÇÃO: guarda assinatura por string (não referência de tabela)
+		local sig = infoSignature(info)
+		local prevSig = preparados[player]
+		preparados[player] = sig
+
+		-- 🔥 CORREÇÃO: só notifica UMA vez por player enquanto ele estiver no servidor
 		if not notificados[player] then
 			notificados[player] = true
 			task.spawn(notificar, player, info)
+		elseif reason == "manual" and prevSig ~= sig then
+			-- se mudou o cargo e o chamador foi manual, re-notifica
+			task.spawn(notificar, player, info)
 		end
 
-		-- Evita duplicar CharacterAdded / CharacterRemoving
 		if not charConns[player] then
 			charConns[player] = {
-				player.CharacterAdded:Connect(function(char)
+				added = player.CharacterAdded:Connect(function(char)
 					local curInfo = getCargoInfo(player)
 					if curInfo then criarAura(player, char, curInfo) end
 				end),
-				player.CharacterRemoving:Connect(function()
+				removed = player.CharacterRemoving:Connect(function()
 					removerAura(player)
 				end),
 			}
@@ -695,18 +737,20 @@ local SwatDestaques = (function()
 
 		if player.Character and not auras[player] then
 			task.spawn(criarAura, player, player.Character, info)
+		elseif player.Character and prevSig ~= sig then
+			task.spawn(criarAura, player, player.Character, info)
 		end
 	end
 
-	local function syncAllPlayers()
+	local function syncAllPlayers(reason)
 		for _, plr in ipairs(Players:GetPlayers()) do
-			preparar(plr)
+			preparar(plr, reason)
 		end
 	end
 
 	local function notifyListeners(reason)
 		rebuildCache()
-		syncAllPlayers()
+		syncAllPlayers(reason)
 		if type(_G.SwatRefreshAllLists) == "function" then
 			pcall(_G.SwatRefreshAllLists)
 		end
@@ -729,24 +773,21 @@ local SwatDestaques = (function()
 	})
 
 	local function computeSignature()
-		local keys = {}
-		for k in pairs(DESTAQUES) do table.insert(keys, tostring(k)) end
-		table.sort(keys)
 		local parts = {}
-		for _, k in ipairs(keys) do
-			local v = DESTAQUES[k]
+		for k, v in pairs(DESTAQUES) do
 			if type(v) == "table" then
-				table.insert(parts, k .. ":" .. tostring(v.tipo) .. ":" .. tostring(v.cargo) .. ":" .. tostring(v.icone) .. ":" .. tostring(v.level))
+				parts[#parts + 1] = k .. ":" .. tostring(v.tipo) .. ":" .. tostring(v.cargo) .. ":" .. tostring(v.icone) .. ":" .. tostring(v.level)
 			else
-				table.insert(parts, k .. ":" .. tostring(v))
+				parts[#parts + 1] = k .. ":" .. tostring(v)
 			end
 		end
+		table.sort(parts)
 		return table.concat(parts, "|")
 	end
 
 	local lastSignature = computeSignature()
 	task.spawn(function()
-		while vivos and task.wait(0.5) do
+		while vivos and task.wait(1.5) do
 			local sig = computeSignature()
 			if sig ~= lastSignature then
 				lastSignature = sig
@@ -756,14 +797,16 @@ local SwatDestaques = (function()
 	end)
 
 	table.insert(conexoes, Players.PlayerAdded:Connect(function(plr)
+		notificados[plr] = nil
 		task.wait(0.2)
-		preparar(plr)
+		preparar(plr, "player_added")
 		notifyListeners("player_added")
 	end))
 	table.insert(conexoes, Players.PlayerRemoving:Connect(function(plr)
 		removerAura(plr)
-		limparConexoesJogador(plr)
-		notificados[plr] = nil -- Limpa aqui para notificar de novo apenas se sair e entrar
+		limparConnsJogador(plr)
+		preparados[plr] = nil
+		notificados[plr] = nil
 		task.wait(0.2)
 		notifyListeners("player_removing")
 	end))
@@ -771,9 +814,9 @@ local SwatDestaques = (function()
 	env.SwatLimpar = function()
 		vivos = false
 		for _, c in ipairs(conexoes) do pcall(function() c:Disconnect() end) end
-		for plr in pairs(charConns) do limparConexoesJogador(plr) end
+		table.clear(conexoes)
+		for plr in pairs(charConns) do limparConnsJogador(plr) end
 		for player in pairs(auras) do removerAura(player) end
-		table.clear(notificados)
 		pcall(function() gui:Destroy() end)
 	end
 
@@ -822,7 +865,6 @@ local SwatDestaques = (function()
 		Refresh = function() notifyListeners("manual") end,
 	}
 end)()
-
 local SwatUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Libraryswat/refs/heads/main/The%20code"))()
 
 local Window = SwatUI:CreateWindow("ST SCRIPT PRISON LIFE v4")
@@ -1501,7 +1543,7 @@ pcall(function()
 				if not curHum or not curRoot or curHum.Health <= 0 then break end
 				if countOwnedGuns() >= MAX_GUN_LIMIT then break end
 
-				-- Tremor rápido e controlado para evitar travamento durante coleta
+				-- Tremor rpido e controlado para evitar travamento durante coleta
 				local tremor = Vector3.new(
 					rng:NextNumber(-0.14, 0.14),
 					rng:NextNumber(-0.08, 0.08),
@@ -2290,7 +2332,7 @@ pcall(function()
 			end
 
 			local function onCharacterAdded(character)
-				-- 🔥 CORREÇÃO: NÃO faz nada se o módulo estiver desligado
+				--  CORREO: NO faz nada se o mdulo estiver desligado
 				if not Enabled then return end
 
 				diedFired = false
@@ -2539,7 +2581,7 @@ pcall(function()
 	end)
 
 	_G.SwatMainCharConn = player.CharacterAdded:Connect(function()
-		-- nada a limpar (noclip agora usa Stepped, não guarda colisões)
+		-- nada a limpar (noclip agora usa Stepped, no guarda colises)
 	end)
 
 	getgenv()._GS_PLAYERLIST_FAST_RESPAWN_CLEANUP = function()
@@ -2992,7 +3034,7 @@ do
     end)
 end
 
--- 3. Duas Toggles + Slider para correr ao apertar o botão de correr
+-- 3. Duas Toggles + Slider para correr ao apertar o boto de correr
 pcall(function()
     MainTab:CreateToggle({
         Title = "Sprint Button Mode (Shift)",
@@ -3801,7 +3843,7 @@ pcall(function()
 		return nil
 	end
 
-	-- 🔥 Expor o ShootEvent para o Wallbang system pegar
+	--  Expor o ShootEvent para o Wallbang system pegar
 	local shootEventCache = findShootEvent()
 	if shootEventCache then
 		rawset(_G, "SwatShootEvent", shootEventCache)
@@ -4498,7 +4540,7 @@ end)
 				return
 			end
 
-			-- 🔥 Expor target atual para o Wallbang
+			--  Expor target atual para o Wallbang
 			rawset(_G, "SwatCurrentWallbangTarget", tRoot)
 			local env = (type(getgenv) == "function" and getgenv()) or _G
 			rawset(env, "SwatCurrentWallbangTarget", tRoot)
@@ -5991,7 +6033,7 @@ local function extractAttacker(hum)
 	if not hum then return nil end
 	local char = hum.Parent
 
-	-- Camada 1: creator explícito
+	-- Camada 1: creator explcito
 	local creator = hum:FindFirstChild("creator") or (char and char:FindFirstChild("creator"))
 	if creator then
 		local v = creator.Value
@@ -6004,12 +6046,12 @@ local function extractAttacker(hum)
 		end
 	end
 
-	-- Camada 2: ameaça balística recente (< 0.45s)
+	-- Camada 2: ameaa balstica recente (< 0.45s)
 	if recentThreat and (os.clock() - recentThreatAt) <= 0.45 and isEnemyRole(recentThreat) then
 		return recentThreat
 	end
 
-	-- Camada 3: inimigo armado mais próximo no exato tick de dano
+	-- Camada 3: inimigo armado mais prximo no exato tick de dano
 	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
 	if not myRoot then return nil end
 
@@ -8187,7 +8229,7 @@ local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
--- SPAM CAR (TOGGLE EM CarTab — ARRASTO FIXO)
+-- SPAM CAR (TOGGLE EM CarTab  ARRASTO FIXO)
 -- ==========================================
 local SPAM_CAR_POS_A = CFrame.new(624, 98, 2495)
 local SPAM_CAR_POS_B = CFrame.new(589.8, 98.4, 2494.5)
@@ -8598,8 +8640,8 @@ pcall(function()
 		WallCheck = true,
 		AliveCheck = true,
 		TargetPart = "Head",
-		Strength = 25, -- 1 até 50
-		AimbotSpeed = 25, -- 1 até 50
+		Strength = 25, -- 1 at 50
+		AimbotSpeed = 25, -- 1 at 50
 		MaxDistance = 500,
 		UseFOV = true,
 		FOVRadius = 150,
@@ -9105,12 +9147,12 @@ pcall(function()
 	if not ESPTab then return end
 
 	local espState = {
-		-- 3 funções de equipe (marcam o corpo do jogador na cor do time)
+		-- 3 funes de equipe (marcam o corpo do jogador na cor do time)
 		TeamGuards = false,
 		TeamInmates = false,
 		TeamCriminals = false,
 
-		-- 3 funções de nick (separadas)
+		-- 3 funes de nick (separadas)
 		NickGuards = false,
 		NickInmates = false,
 		NickCriminals = false,
@@ -9476,7 +9518,7 @@ pcall(function()
 						entry.NickLabel.Visible = showNick
 						if showNick then
 							if especial then
-								local icone = tostring(especial.icone or "⭐")
+								local icone = tostring(especial.icone or "")
 								local cargo = string.upper(tostring(especial.cargo or "DESTAQUE"))
 								entry.NickLabel.TextColor3 = especial.cor or teamColor
 								entry.NickLabel.Size = UDim2.new(1, 0, 0, 22)
@@ -9510,7 +9552,7 @@ pcall(function()
 		end
 	end
 
-	-- ================= 3 FUNÇÕES DE EQUIPE (CORPO NA COR DO TIME) =================
+	-- ================= 3 FUNES DE EQUIPE (CORPO NA COR DO TIME) =================
 	pcall(function()
 		ESPTab:CreateToggle({
 			Title = "ESP Team - Guards",
@@ -9544,7 +9586,7 @@ pcall(function()
 		})
 	end)
 
-	-- ================= 3 FUNÇÕES DE NICK (SEPARADAS) =================
+	-- ================= 3 FUNES DE NICK (SEPARADAS) =================
 	pcall(function()
 		ESPTab:CreateToggle({
 			Title = "ESP Nick - Guards",
@@ -10252,7 +10294,7 @@ local function _disableSeatProtection()
 end
 
 -- ==========================================
--- PRESENÇA MOK
+-- PRESENA MOK
 -- ==========================================
 local MOK_PRESENCE_FILE = "mok_presence.json"
 local mokUsers = {}
@@ -10331,7 +10373,7 @@ local function setAntiKick(val)
         end)
     else
         _disableSeatProtection()
-        -- CRÍTICO: força simulation radius de volta ao padrão IMEDIATAMENTE
+        -- CRTICO: fora simulation radius de volta ao padro IMEDIATAMENTE
         pcall(function()
             if type(setsimulationradius) == "function" then
                 setsimulationradius(1000)
@@ -10485,7 +10527,7 @@ local function setAutoRejoin(val)
 end
 
 -- ==========================================
--- EXPORT PARA INTEGRAÇÃO
+-- EXPORT PARA INTEGRAO
 -- ==========================================
 getgenv().setAntiKickV2 = function(val)
     setAntiKick(val == true)
@@ -10499,7 +10541,7 @@ getgenv()._antiKickSeatProtection = {
 }
 
 -- ==========================================
--- TOGGLE (salva referência em getgenv()._antiKickToggle)
+-- TOGGLE (salva referncia em getgenv()._antiKickToggle)
 -- ==========================================
 local antiTab = AntiTab or rawget(_G, "AntiTab") or rawget(_G, "antiTab") or (type(Tabs) == "table" and Tabs.Anti)
 if antiTab and type(antiTab.CreateToggle) == "function" then
@@ -11444,11 +11486,11 @@ pcall(function()
 	end
 
 	local farmState = {
-		FugitivesFollow = false, -- 1ª função: Fugitivos (Criminals)
-		PrisonersFollow = false, -- 2ª função: Prisioneiros (Inmates)
+		FugitivesFollow = false, -- 1 funo: Fugitivos (Criminals)
+		PrisonersFollow = false, -- 2 funo: Prisioneiros (Inmates)
 		FugitiveHoldTime = 0.5, -- 0.5 segundo preso no alvo nos Fugitivos
 		PrisonerHoldTime = 0.09, -- 0.09 segundo preso no alvo nos Prisioneiros
-		TPDistance = 3, -- Distância do TP seco ao redor do alvo
+		TPDistance = 3, -- Distncia do TP seco ao redor do alvo
 		ArrestInterval = 0.05, -- Intervalo entre tentativas de prender
 	}
 
@@ -11682,7 +11724,7 @@ pcall(function()
 		end
 	end)
 
-	-- ================= FUNÇÕES DA ABA FARM =================
+	-- ================= FUNES DA ABA FARM =================
 	local fugitivesToggleObj = nil
 	local prisonersToggleObj = nil
 
@@ -12428,7 +12470,7 @@ _G.HitboxTab = HitboxTab
 		end)
 	end
 
-	-- Limpa conexões antigas de hitbox em _G para evitar duplicação
+	-- Limpa conexes antigas de hitbox em _G para evitar duplicao
 	if _G.SwatHeadHitboxConns then
 		for _, conn in ipairs(_G.SwatHeadHitboxConns) do
 			pcall(function() conn:Disconnect() end)
@@ -13174,7 +13216,7 @@ pcall(function()
 		return false
 	end
 
-	-- ================= KILL (BOTÃO) =================
+	-- ================= KILL (BOTO) =================
 	local function runKillOnce()
 		if hasAnyAdminActionActive("kill") then return end
 		isKillRunning = true
@@ -13268,7 +13310,7 @@ pcall(function()
 		clearAttachment()
 		setAdminBypass(false)
 
-		-- Volta para a posição inicial ao terminar ou quando o jogador alvo morrer
+		-- Volta para a posio inicial ao terminar ou quando o jogador alvo morrer
 		pcall(function()
 			local charEnd = player.Character
 			local rootEnd = getRoot(charEnd)
@@ -13435,7 +13477,7 @@ pcall(function()
 	local attachedPartV2 = nil
 
 	-- ==========================================================
-	-- DETECÇÃO DE ITEM (verifica Backpack + Character)
+	-- DETECO DE ITEM (verifica Backpack + Character)
 	-- ==========================================================
 	local function inventarioTemItem()
 		local backpack = LocalPlayer:FindFirstChild("Backpack")
@@ -13962,7 +14004,7 @@ local cloneref = cloneref or function(o) return o end
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
--- INTEGRAÇÃO COM ANTI KICK V2 (com análise de estado)
+-- INTEGRAO COM ANTI KICK V2 (com anlise de estado)
 -- ==========================================
 local _antiKickWasEnabled = false
 local _seatProtectionWasActive = false
@@ -14005,7 +14047,7 @@ local function _restoreAntiKickAfterAction()
     end
 end
 
--- Hook no setAntiKickV2 para detectar desativação manual durante ação
+-- Hook no setAntiKickV2 para detectar desativao manual durante ao
 if getgenv()._antiKickToggleHookInstalled ~= true then
     getgenv()._antiKickToggleHookInstalled = true
     local _origSetAntiKickV2 = getgenv().setAntiKickV2
@@ -14020,7 +14062,7 @@ if getgenv()._antiKickToggleHookInstalled ~= true then
 end
 
 -- ==========================================
--- KICK_UNSIT (extraído do mok — usa replicatesignal)
+-- KICK_UNSIT (extrado do mok  usa replicatesignal)
 -- ==========================================
 local function kick_unsit(humanoid, useRemote)
     if not humanoid or not humanoid.Parent then return end
@@ -14746,7 +14788,7 @@ do
 			end
 
 			if not adminTab or not adminTab.CreateToggle then
-				warn("[fling [BETA]] AdminTab não encontrada.")
+				warn("[fling [BETA]] AdminTab no encontrada.")
 				return
 			end
 
@@ -14920,7 +14962,7 @@ end
 
 local function findPlayerByPrefix(rawInput)
 	local query = tostring(rawInput or ""):match("^%s*(.-)%s*$")
-	if query == "" then return nil, "Digite o início do nome" end
+	if query == "" then return nil, "Digite o incio do nome" end
 	local norm = query:lower():gsub("%s+", "")
 	local exact = {}
 	local prefix = {}
@@ -14936,7 +14978,7 @@ local function findPlayerByPrefix(rawInput)
 		end
 	end
 	local list = #exact > 0 and exact or prefix
-	if #list == 0 then return nil, 'Jogador "' .. query .. '" não encontrado' end
+	if #list == 0 then return nil, 'Jogador "' .. query .. '" no encontrado' end
 	table.sort(list, function(a, b) return #a.Name < #b.Name end)
 	return list[1]
 end
@@ -15107,7 +15149,7 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
 
-	-- 1) Força o jogador a sair do assento (com replicatesignal — igual ao mok)
+	-- 1) Fora o jogador a sair do assento (com replicatesignal  igual ao mok)
 	kick_unsit(myHum, true)
 	task.wait(0.05)
 
@@ -15132,7 +15174,7 @@ local function performForceKickActionWhenSeated(target, car, driverSeat)
 
 	if not activeRunning or stopRequested or myHum.SeatPart ~= passengerSeat then return false end
 
-	-- 3) Toca animação e morre
+	-- 3) Toca animao e morre
 	local track = nil
 	pcall(function()
 		local anim = Instance.new("Animation")
@@ -15320,7 +15362,7 @@ local function runForceKickCycle(initialPlayer)
 		end
 		local cars = workspace:FindFirstChild("CarContainer")
 		if not cars then
-			notifyMsg("ForceKick", "CarContainer não encontrado", 4)
+			notifyMsg("ForceKick", "CarContainer no encontrado", 4)
 			stopAll(true)
 			return
 		end
@@ -15358,14 +15400,14 @@ local function runForceKickCycle(initialPlayer)
 		local buttons = workspace:FindFirstChild("Prison_ITEMS")
 		buttons = buttons and buttons:FindFirstChild("buttons")
 		if not buttons or not interactEvent then
-			notifyMsg("ForceKick", "Buttons ou Remote não encontrados", 4)
+			notifyMsg("ForceKick", "Buttons ou Remote no encontrados", 4)
 			stopAll(true)
 			return
 		end
 		local spawner4 = resolveCarSpawner(buttons, BUTTON_INDEX_A)
 		local spawner5 = resolveCarSpawner(buttons, BUTTON_INDEX_B)
 		if not spawner4 then
-			notifyMsg("ForceKick", "Car spawner não encontrado", 4)
+			notifyMsg("ForceKick", "Car spawner no encontrado", 4)
 			stopAll(true)
 			return
 		end
@@ -15436,7 +15478,7 @@ end
 local function startForArg(arg)
 	local found, err = findPlayerByPrefix(arg)
 	if not found then
-		notifyMsg("ForceKick", err or "Jogador não encontrado", 3.5)
+		notifyMsg("ForceKick", err or "Jogador no encontrado", 3.5)
 		return
 	end
 	stopAll(true)
@@ -15513,7 +15555,7 @@ pcall(function()
 end)
 
 -- ==========================================
--- FUNÇÃO GLOBAL VIEW + TOGGLE "view" NA ADMIN
+-- FUNO GLOBAL VIEW + TOGGLE "view" NA ADMIN
 -- ==========================================
 local manualViewActive = false
 local manualViewConn = nil
@@ -15569,7 +15611,7 @@ end
 
 local function startManualView(plr)
 	if not plr or plr == LocalPlayer or plr.Parent ~= Players then
-		notifyMsg("view", "Jogador inválido", 3)
+		notifyMsg("view", "Jogador invlido", 3)
 		return false
 	end
 
@@ -15629,7 +15671,7 @@ getgenv().view = function(arg)
 
 	local found, err = findPlayerByPrefix(arg)
 	if not found then
-		notifyMsg("view", err or "Jogador não encontrado", 3.5)
+		notifyMsg("view", err or "Jogador no encontrado", 3.5)
 		return
 	end
 
@@ -15656,7 +15698,7 @@ pcall(function()
 				end
 				local found, err = findPlayerByPrefix(targetArg)
 				if not found then
-					notifyMsg("view", err or "Jogador não encontrado", 3.5)
+					notifyMsg("view", err or "Jogador no encontrado", 3.5)
 					return
 				end
 				startManualView(found)
@@ -19697,7 +19739,7 @@ pcall(function()
 
 			if hvhSteppingBypass then return end
 
-			-- Sistema de FF só para criminoso
+			-- Sistema de FF s para criminoso
 			if shouldWaitOwnShield(myChar) then
 				setHvhInvisibleBypass(false)
 				clearClone()
@@ -19729,7 +19771,7 @@ pcall(function()
 			local tHum = getHvhHumanoid(tChar)
 			local targetAliveNow = targetPlr ~= nil and targetPlr.Parent ~= nil and tChar ~= nil and tRoot ~= nil and tHum ~= nil and tHum.Health > 0
 
-			-- Teleporte instantâneo (0s) na hora que o alvo morre e ativação simultânea do ciclo (0.3s)
+			-- Teleporte instantneo (0s) na hora que o alvo morre e ativao simultnea do ciclo (0.3s)
 			if hvhTargetWasAlive and not targetAliveNow then
 				if killKnifeStopOnTargetDeath then
 					stopKillKnifeSystem(true)
@@ -19953,7 +19995,7 @@ pcall(function()
 		resolveHvhTarget()
 
 		task.spawn(function()
-			-- 1º: se for criminoso com FF, espera o FF acabar antes de ativar
+			-- 1: se for criminoso com FF, espera o FF acabar antes de ativar
 			if shouldWaitOwnShield(LocalPlayer.Character) then
 				if not waitUntilOwnShieldEnds(sessionId) then
 					if killKnifeEnabled and sessionId == killKnifeSessionId then
@@ -19963,7 +20005,7 @@ pcall(function()
 				end
 			end
 
-			-- 2º: pega/equipa a faca primeiro e ativa o loop sem atrasos extras
+			-- 2: pega/equipa a faca primeiro e ativa o loop sem atrasos extras
 			local readyKnife = ensureKnifeReadyFirst(sessionId)
 			if readyKnife and killKnifeEnabled and sessionId == killKnifeSessionId then
 				beginKillKnifeActiveLoop(sessionId)
@@ -20047,7 +20089,7 @@ end)
 		})
 	end)
 
-	-- ================= CONEXÕES & LOOP =================
+	-- ================= CONEXES & LOOP =================
 	if _G.SwatAdminAddedConn then
 		pcall(function() _G.SwatAdminAddedConn:Disconnect() end)
 	end
@@ -20094,7 +20136,7 @@ end)
 	_G.SwatAdminLoopConn = RunService.Heartbeat:Connect(function()
 		local now = os.clock()
 
-		-- Arrest Target (somente se você for policial e o alvo não for policial)
+		-- Arrest Target (somente se voc for policial e o alvo no for policial)
 		if arrestTargetActive and not isKillRunning and not isSteppingBypass then
 			pcall(function()
 				local myChar = player.Character
@@ -20127,7 +20169,7 @@ end)
 					attachedPart = myRoot
 				end
 
-				-- Distância de 4 studs sem ficar tão baixo
+				-- Distncia de 4 studs sem ficar to baixo
 				local nearPos = tRoot.Position - (tRoot.CFrame.LookVector * 0) + Vector3.new(0, 0, 0)
 				local desiredCF = CFrame.lookAt(nearPos, tRoot.Position)
 
@@ -21071,7 +21113,7 @@ pcall(function()
 
 	task.spawn(function()
 		while running do
-			-- só reaplica cor se tiver itens rastreados (evita trabalho à toa)
+			-- s reaplica cor se tiver itens rastreados (evita trabalho  toa)
 			if tracerEnabled and next(tracked) then
 				for obj in pairs(tracked) do
 					if not obj or not obj.Parent then
@@ -21186,7 +21228,7 @@ pcall(function()
 		label.TextStrokeTransparency = 0
 		label.TextStrokeColor3 = critico and damageColor or Color3.fromRGB(0, 0, 0)
 		label.Rotation = math.random(-6, 6)
-		label.Text = (critico and "💥-" or "-") .. tostring(math.floor(amount + 0.5))
+		label.Text = (critico and "-" or "-") .. tostring(math.floor(amount + 0.5))
 		label.Parent = ScreenGui
 
 		local basePos3D = position + offsetAleatorio
@@ -22815,7 +22857,7 @@ pcall(function()
 		end
 	end
 
-	-- ========== STICK TO TARGET + ATTACH + MODOS DE POSIÇÃO ==========
+	-- ========== STICK TO TARGET + ATTACH + MODOS DE POSIO ==========
 	local function getPositionOffset()
 		local mode = ALT.PositionMode
 		local base = POSITION_PRESETS[mode] or Vector3.new(0, 0, 0)
@@ -23492,7 +23534,7 @@ pcall(function()
         return false
     end
 
-    -- ===== LÓGICA DE ALVO (mesma do Arrest) =====
+    -- ===== LGICA DE ALVO (mesma do Arrest) =====
     local function isTargetInStateTeam(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if not targetPlayer.Parent then return false end
@@ -23525,18 +23567,18 @@ pcall(function()
     end
 
     -- ===== FILTRO DE ALVO PARA HvH V2 =====
-    -- Se for polícia: só ataca quem está em estado hostil (isTargetInStateTeam)
-    -- Se não for polícia: ataca qualquer um que não seja do mesmo time
+    -- Se for polcia: s ataca quem est em estado hostil (isTargetInStateTeam)
+    -- Se no for polcia: ataca qualquer um que no seja do mesmo time
     local function canAttackTargetTeam(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if not targetPlayer.Parent then return false end
         if hasForceFieldTeam(targetPlayer.Character) then return false end
 
         if isPoliceTeam(LocalPlayer) then
-            -- policial: só ataca quem está em estado (prisioneiro/criminoso hostile)
+            -- policial: s ataca quem est em estado (prisioneiro/criminoso hostile)
             return isTargetInStateTeam(targetPlayer)
         else
-            -- não-policial: ataca qualquer um que não seja do mesmo time
+            -- no-policial: ataca qualquer um que no seja do mesmo time
             if isPoliceTeam(LocalPlayer) and isPoliceTeam(targetPlayer) then return false end
             return true
         end
@@ -23856,7 +23898,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- HVH V2 TEAM — SÓ ATIVA DEPOIS DE PEGAR ARMA
+    -- HVH V2 TEAM  S ATIVA DEPOIS DE PEGAR ARMA
     -- =========================================================
     local hvhSlotsStateTeam = {}
 
@@ -23945,7 +23987,7 @@ pcall(function()
         if slot.running then return end
         if not targetPlayer or targetPlayer == LocalPlayer then return end
 
-        -- 1º: pega arma ANTES de ativar
+        -- 1: pega arma ANTES de ativar
         task.spawn(function()
             if shouldWaitOwnShieldTeam(LocalPlayer.Character) then
                 if not waitUntilOwnShieldEndsTeam(function() return slot.running and slot.session == (slot.session or 0) end) then
@@ -23962,7 +24004,7 @@ pcall(function()
                 return
             end
 
-            -- SÓ AGORA ativa o loop
+            -- S AGORA ativa o loop
             slot.running = true
             slot.session = (slot.session or 0) + 1
             local mySession = slot.session
@@ -23990,9 +24032,9 @@ pcall(function()
                 local target = getCurrentTarget and getCurrentTarget() or slot.targetPlayer
                 if not target or not target.Parent then return end
 
-                -- FILTRO: se for polícia, só ataca quem está em estado hostil
+                -- FILTRO: se for polcia, s ataca quem est em estado hostil
                 if not canAttackTargetTeam(target) then
-                    -- não pode atacar → anti kill
+                    -- no pode atacar  anti kill
                     local pts = slot.antiKillPoints
                     if pts and #pts > 0 and myRoot and myRoot.Parent then
                         local pt = pts[math.random(1, #pts)]
@@ -24216,7 +24258,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- KNIFE TEAM — SÓ ATIVA DEPOIS DE PEGAR A FACA
+    -- KNIFE TEAM  S ATIVA DEPOIS DE PEGAR A FACA
     -- =========================================================
     local knifeSlotsStateTeam = {}
 
@@ -24250,7 +24292,7 @@ pcall(function()
         slot.lastKnifeEquipTick = 0
         slot.knife = nil
 
-        -- 1º: pega a faca
+        -- 1: pega a faca
         task.spawn(function()
             if shouldWaitOwnShieldTeam(LocalPlayer.Character) then
                 if not waitUntilOwnShieldEndsTeam(function() return slot.running and slot.session == mySession end) then
@@ -24276,7 +24318,7 @@ pcall(function()
             slot.knife = knife
         end)
 
-        -- 2º: loop principal
+        -- 2: loop principal
         slot.loop = RunService.Heartbeat:Connect(function()
             if not slot.running or slot.session ~= mySession then
                 if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
@@ -25053,7 +25095,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- AUTO ARREST ALL — sem alvo fixo, cooldown 6.5s
+    -- AUTO ARREST ALL  sem alvo fixo, cooldown 6.5s
     -- =========================================================
     local autoArrestAllEnabled = false
     local autoArrestAllLoopConn = nil
@@ -25169,7 +25211,7 @@ pcall(function()
     end
 
     -- =========================================================
-    -- AUTO KICK — precisa de banco de carro + jogador sentado
+    -- AUTO KICK  precisa de banco de carro + jogador sentado
     -- =========================================================
     local FK_ANIM_ID = "rbxassetid://148840371"
     local FK_ANIM_TIME = 0.19
@@ -25229,14 +25271,14 @@ pcall(function()
         local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
         if not (myChar and myHum and myRoot) or myHum.Health <= 0 then return false end
 
-        -- Salva posição original
+        -- Salva posio original
         local originalCF = myRoot.CFrame
 
         -- Encontra banco livre no carro
         local passengerSeat = findFreeSeatInCar(carModel, driverSeat)
         if not passengerSeat then return false end
 
-        -- 1) Vai até o banco do passageiro
+        -- 1) Vai at o banco do passageiro
         pcall(function()
             myRoot.AssemblyLinearVelocity = Vector3.zero
             myRoot.AssemblyAngularVelocity = Vector3.zero
@@ -25261,14 +25303,14 @@ pcall(function()
         end
 
         if myHum.SeatPart ~= passengerSeat then
-            -- não conseguiu sentar → volta
+            -- no conseguiu sentar  volta
             pcall(function()
                 myRoot.CFrame = originalCF
             end)
             return false
         end
 
-        -- 3) Sistema de ataque: kick_unsit + animação
+        -- 3) Sistema de ataque: kick_unsit + animao
         local ok = pcall(function()
             if kick_unsit then
                 kick_unsit(myHum, true)
@@ -25290,7 +25332,7 @@ pcall(function()
 
         task.wait(0.1)
 
-        -- 4) Volta para a posição original (se ainda vivo)
+        -- 4) Volta para a posio original (se ainda vivo)
         pcall(function()
             if myRoot and myRoot.Parent and myHum and myHum.Health > 0 then
                 myRoot.AssemblyLinearVelocity = Vector3.zero
@@ -25319,7 +25361,7 @@ pcall(function()
             local now = os.clock()
             if (now - autoKickLastAction) < AUTO_KICK_COOLDOWN then return end
 
-            -- Só ativa se tiver jogador sentado em VehicleSeat (banco de carro)
+            -- S ativa se tiver jogador sentado em VehicleSeat (banco de carro)
             local target, targetChar, targetHum, driverSeat, carModel = findPlayerInCarSeat()
             if not target or not driverSeat or not carModel then return end
 
@@ -25394,11 +25436,11 @@ pcall(function()
 	end
 
 	local DESTAQUES = {
-		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
-		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
-		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "⭐", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
-		["xlegends_vindicator"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
-		["xxjuininxx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "✅", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
+		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
+		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
+		["xlegends_vindicator"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+		["xxjuininxx"] = { tipo = "whitelist", cargo = "WHITELISTED", icone = "", level = 1, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
 	}
 
 	local function getCargoInfo(plr)
@@ -25486,7 +25528,7 @@ pcall(function()
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and char:FindFirstChild("HumanoidRootPart")
 
-			-- Quem confirma a ação é o próprio jogador alvo (nunca o dono/sub)
+			-- Quem confirma a ao  o prprio jogador alvo (nunca o dono/sub)
 			if action == "kill" then
 				sendChatMessage("confirme st " .. LocalPlayer.Name .. " kill")
 				task.wait(0.15)
@@ -25696,7 +25738,7 @@ pcall(function()
 
 	local function isSTConfirmation(messageText)
 		local normalized = string.lower(messageText)
-			:gsub("’", "'")
+			:gsub("", "'")
 			:gsub("%.+$", "")
 			:gsub("%s+", " ")
 		return string.find(normalized, "confirme st", 1, true) ~= nil
@@ -25961,4 +26003,3 @@ pcall(function()
 		end
 	end
 end)
-
