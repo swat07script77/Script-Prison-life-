@@ -5077,18 +5077,6 @@ local function getMissPos(targetPos)
 	return targetPos + Vector3.new(math.cos(angle) * d, yOffset, math.sin(angle) * d)
 end
 
--- 🔥 OTIMIZAÇÃO: cache de GetPlayers por 0.1s para evitar realocar tabela toda chamada
-local cachedPlayers = {}
-local lastPlayersRefresh = 0
-local function getPlayersCached()
-	local now = os.clock()
-	if now - lastPlayersRefresh >= 0.1 then
-		lastPlayersRefresh = now
-		cachedPlayers = Players:GetPlayers()
-	end
-	return cachedPlayers
-end
-
 local function getClosest(fovRadius)
 	fovRadius = fovRadius or CFG.fov
 	local camera = workspace.CurrentCamera
@@ -5108,8 +5096,7 @@ local function getClosest(fovRadius)
 	local maxDist = tonumber(CFG.silentaimmaxdist) or 0
 	local candidates = {}
 
-	local playersList = getPlayersCached()
-	for _, player in ipairs(playersList) do
+	for _, player in ipairs(Players:GetPlayers()) do
 		if quickCheck(player) then
 			local _, pos = getAimTarget(player)
 			if pos then
@@ -5126,8 +5113,6 @@ local function getClosest(fovRadius)
 			end
 		end
 	end
-
-	if #candidates == 0 then return nil, nil end
 
 	if CFG.prioritizeclosest then
 		table.sort(candidates, function(a, b) return a.dist < b.dist end)
@@ -5176,10 +5161,6 @@ local scanOffsets = {
 	Vector3.new(0.7, -0.6, 0.5), Vector3.new(0, -1, 0),
 }
 
--- 🔥 OTIMIZAÇÃO: limite duro de raios e tempo para não travar frame
-local MAX_RAYS_PER_SCAN = 400
-local MAX_SCAN_TIME = 0.008
-
 function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 	if self.Cache[part] then
 		return table.unpack(self.Cache[part])
@@ -5217,11 +5198,8 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 	end
 
 	local function try(hitboxes, scans)
-		local rays = 0
 		for _, hitbox in ipairs(hitboxes) do
 			for _, pos in ipairs(scans) do
-				rays += 1
-				if rays > MAX_RAYS_PER_SCAN then return nil end
 				local ray = workspace:Raycast(hitbox, (pos - hitbox), rayParams)
 				if not ray then
 					self.Cache[part] = {pos, hitbox ~= target and hitbox or nil}
@@ -5250,7 +5228,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 			end
 		end
 
-		local deadline = now + MAX_SCAN_TIME
+		local deadline = now + 0.009
 		local toTarget = target - origin
 		local dist = toTarget.Magnitude
 		local fwd = dist > 0.001 and toTarget.Unit or Vector3.new(0, 0, 1)
@@ -5295,7 +5273,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 
 		local extScans = {}
 		local function addScan(pos)
-			if #extScans < 200 and checkPoint(pos, overlapParams) then
+			if #extScans < 260 and checkPoint(pos, overlapParams) then
 				table.insert(extScans, pos)
 			end
 		end
@@ -5319,7 +5297,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 				end
 			end
 		end
-		local N = 24
+		local N = 34
 		for _, r in ipairs(radii) do
 			for i = 0, N - 1 do
 				if os.clock() > deadline then break end
@@ -5335,7 +5313,7 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 		for _, hitbox in ipairs(extHitboxes) do
 			for _, pos in ipairs(extScans) do
 				rays += 1
-				if rays > MAX_RAYS_PER_SCAN or os.clock() > deadline then
+				if rays > 1600 or os.clock() > deadline then
 					self.Memory[part] = {t = os.clock(), fail = true}
 					self.Fail[part] = true
 					return nil
@@ -5359,7 +5337,7 @@ function OriginScanner:UpdateIgnore()
 	lastIgnoreUpdate = os.clock()
 	local ignoreList = {}
 	if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
-	for _, plr in ipairs(getPlayersCached()) do
+	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Character then table.insert(ignoreList, plr.Character) end
 	end
 	rayParams.FilterDescendantsInstances = ignoreList
@@ -5369,15 +5347,8 @@ function OriginScanner:EnsureIgnore()
 	if os.clock() - lastIgnoreUpdate > 0.5 then self:UpdateIgnore() end
 end
 
--- 🔥 OTIMIZAÇÃO: Heartbeat do scanner com throttle de 0.05s e early-out
 local localPositions = {}
-local lastScannerTick = 0
 trackConn(RunService.Heartbeat:Connect(function()
-	if not CFG.enabled then return end
-	local now = os.clock()
-	if now - lastScannerTick < 0.05 then return end
-	lastScannerTick = now
-
 	pcall(function()
 		table.clear(OriginScanner.Cache)
 		table.clear(OriginScanner.Fail)
@@ -5385,13 +5356,13 @@ trackConn(RunService.Heartbeat:Connect(function()
 		if root then
 			while true do
 				local obj = localPositions[1]
-				if obj and (now - obj[2]) > 0.1 then
+				if obj and (os.clock() - obj[2]) > 0.1 then
 					table.remove(localPositions, 1)
 				else
 					break
 				end
 			end
-			table.insert(localPositions, {root.Position, now})
+			table.insert(localPositions, {root.Position, os.clock()})
 			OriginScanner.Offset = (root.Position - (localPositions[1] and localPositions[1][1] or root.Position)).Magnitude
 		else
 			table.clear(localPositions)
@@ -5490,9 +5461,6 @@ local function castRayHandler(startPos, targetPos, ...)
 	if not CFG.enabled or not canUsePowerOnRole(LocalPlayer) then
 		return origCastRay(startPos, targetPos, ...)
 	end
-	if not State.currentGun then
-		return origCastRay(startPos, targetPos, ...)
-	end
 
 	local closest, closestPos = getClosest(CFG.fov)
 	if not closest then
@@ -5572,10 +5540,7 @@ local ShootEvent = ReplicatedStorage:WaitForChild("GunRemotes"):WaitForChild("Sh
 do
 	local installed = false
 	local function handler(old, self, ...)
-		if not CFG.enabled then
-			return old(self, ...)
-		end
-		if CFG.wallbang and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
+		if CFG.wallbang and CFG.enabled and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
 			local okM, method = pcall(getnamecallmethod)
 			if okM and method == "FireServer" then
 				local rewritten = wallbangRewriteShots((...))
@@ -5623,26 +5588,16 @@ local lastAutoReload = 0
 local targetAcquiredTime = 0
 local lastAutoTarget = nil
 local cachedBulletsLabel = nil
-local lastGunScan = 0
-local cachedGun = nil
-local cachedGunChar = nil
-local lastAutoShootTick = 0
 
 local function getGun()
 	local char = LocalPlayer.Character
-	if char ~= cachedGunChar then
-		cachedGunChar = char
-		cachedGun = nil
-		if char then
-			for _, tool in ipairs(char:GetChildren()) do
-				if tool:IsA("Tool") and tool:GetAttribute("ToolType") == "Gun" then
-					cachedGun = tool
-					break
-				end
-			end
+	if not char then return nil end
+	for _, tool in ipairs(char:GetChildren()) do
+		if tool:IsA("Tool") and tool:GetAttribute("ToolType") == "Gun" then
+			return tool
 		end
 	end
-	return cachedGun
+	return nil
 end
 
 local function findReloadRemote()
@@ -5792,6 +5747,7 @@ local function autoShootWallbang()
 	end
 end
 
+-- Registro dos toggles no seu menu (WeaponTab)
 pcall(function()
 	local WeaponTab = WeaponTab
 		or rawget(genv, "WeaponTab") or rawget(genv, "weaponTab")
@@ -5861,15 +5817,7 @@ pcall(function()
 end)
 
 local lastGun = nil
--- 🔥 OTIMIZAÇÃO: throttle do Heartbeat principal
-local lastHeartbeatTick = 0
 trackConn(RunService.Heartbeat:Connect(function()
-	if not CFG.enabled and not CFG.autoreload then return end
-
-	local now = os.clock()
-	if now - lastHeartbeatTick < 0.02 then return end
-	lastHeartbeatTick = now
-
 	State.currentGun = getGun()
 	if State.currentGun ~= lastGun then
 		lastAutoShoot = 0
@@ -5902,6 +5850,7 @@ genv.__SilentAimWallbangCleanup = function()
 	end
 	genv.__SilentAimWallbangLoaded = false
 end
+
 
 
 -- ================= REVENGE (OTIMIZADO) =================
@@ -7862,7 +7811,6 @@ pcall(function()
 		end)
 	end)
 end)
-
 pcall(function()
 	local _csPlayers = (cloneref and cloneref(game:GetService("Players"))) or game:GetService("Players")
 	local _csStorage = (cloneref and cloneref(game:GetService("ReplicatedStorage"))) or game:GetService("ReplicatedStorage")
@@ -7877,6 +7825,21 @@ pcall(function()
 	local CAR_LONG_SIDE_UP = false
 	local CAR_OWNER_RADIUS = 100
 	local CAR_SHIELD_MODE = "Normal (Front Only)"
+
+	-- 🔥 OTIMIZAÇÃO: cache de referências
+	local _csGEnv = getgenv and getgenv() or _G
+	local _sethidden = _csGEnv.sethiddenproperty or _G.sethiddenproperty
+	local _setsim = _csGEnv.setsimulationradius or _G.setsimulationradius
+
+	local function _csSetMaxSimRadius()
+		if typeof(_sethidden) == "function" then
+			pcall(_sethidden, _csLocalPlayer, "SimulationRadius", 1e9)
+			pcall(_sethidden, _csLocalPlayer, "MaximumSimulationRadius", 1e9)
+		end
+		if typeof(_setsim) == "function" then
+			pcall(_setsim, 1e9)
+		end
+	end
 
 	local CarShield = {
 		enabled = false,
@@ -7913,25 +7876,11 @@ pcall(function()
 	local function _csGetRoot()
 		local ch = _csGetChar()
 		if not ch then return nil end
-		if ch:FindFirstChild("HumanoidRootPart") then
-			return ch:FindFirstChild("HumanoidRootPart")
-		else
-			local t0 = os.clock()
-			repeat task.wait() until ch:FindFirstChild("HumanoidRootPart") or (os.clock() - t0 > 5)
-			return ch:FindFirstChild("HumanoidRootPart")
-		end
-	end
-
-	local function _csSetMaxSimRadius()
-		local sethidden = (getgenv and getgenv().sethiddenproperty) or _G.sethiddenproperty or sethiddenproperty
-		local setsim = (getgenv and getgenv().setsimulationradius) or _G.setsimulationradius or setsimulationradius
-		if typeof(sethidden) == "function" then
-			pcall(sethidden, _csLocalPlayer, "SimulationRadius", 1e9)
-			pcall(sethidden, _csLocalPlayer, "MaximumSimulationRadius", 1e9)
-		end
-		if typeof(setsim) == "function" then
-			pcall(setsim, 1e9)
-		end
+		local r = ch:FindFirstChild("HumanoidRootPart")
+		if r then return r end
+		local t0 = os.clock()
+		repeat task.wait() until ch:FindFirstChild("HumanoidRootPart") or (os.clock() - t0 > 5)
+		return ch:FindFirstChild("HumanoidRootPart")
 	end
 
 	local function _csSpawnCar(spawnerIndex, customCF)
@@ -7943,7 +7892,7 @@ pcall(function()
 		if not Event then return end
 
 		local idx = spawnerIndex or 4
-		local container = _csWorkspace:FindFirstChild("CarContainer")
+		local container = _csWorkspace:FindFirstChild(CAR_CONTAINER)
 		if container and CAR_SHIELD_MODE ~= "Front & Back (Dual Car)" then
 			for _, v in pairs(container:GetChildren()) do
 				if v.Name == "Squad" then v:Destroy() end
@@ -8021,18 +7970,25 @@ pcall(function()
 			end)
 		end
 
-		local sethidden = (getgenv and getgenv().sethiddenproperty) or _G.sethiddenproperty or sethiddenproperty
 		local function forceOwn()
-			if typeof(sethidden) == "function" then
-				if main then pcall(sethidden, main, "NetworkIsSleeping", true) end
-				if seat then pcall(sethidden, seat, "NetworkIsSleeping", true) end
-				if box then pcall(sethidden, box, "NetworkIsSleeping", true) end
+			if typeof(_sethidden) == "function" then
+				if main then pcall(_sethidden, main, "NetworkIsSleeping", true) end
+				if seat then pcall(_sethidden, seat, "NetworkIsSleeping", true) end
+				if box then pcall(_sethidden, box, "NetworkIsSleeping", true) end
 			end
 			pcall(_csSetMaxSimRadius)
 		end
 		forceOwn()
 
 		local lastPark = 0
+		local lastForceOwn = 0
+		local lastSimRadius = 0
+		local boxSizeY, boxSizeX, boxSizeZ
+		local cachedBoxSizeValid = false
+
+		-- 🔥 OTIMIZAÇÃO: throttle do forceOwn (0.5s) e setMaxSimRadius (2s)
+		-- 🔥 OTIMIZAÇÃO: cache do box.Size para não ler 3x por frame
+		-- 🔥 OTIMIZAÇÃO: throttle do lastPark (1s já era)
 		local conn
 		conn = _csRunService.Heartbeat:Connect(function()
 			if not CarShield.enabled or myGen ~= CarShield.gen or not car.Parent or not box.Parent then
@@ -8050,9 +8006,28 @@ pcall(function()
 			local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 			if not root or not humanoid or humanoid.Health <= 0 then return end
 
-			forceOwn()
-
 			local now = tick()
+
+			-- 🔥 forceOwn throttle 0.5s (era todo frame)
+			if now - lastForceOwn > 0.5 then
+				lastForceOwn = now
+				forceOwn()
+			end
+
+			-- 🔥 setMaxSimRadius throttle 2s (era dentro do forceOwn toda hora)
+			if now - lastSimRadius > 2 then
+				lastSimRadius = now
+				pcall(_csSetMaxSimRadius)
+			end
+
+			-- 🔥 cache do box.Size (só atualiza quando o box mudar)
+			if not cachedBoxSizeValid then
+				cachedBoxSizeValid = true
+				boxSizeY = box.Size.Y
+				boxSizeX = box.Size.X
+				boxSizeZ = box.Size.Z
+			end
+
 			if main and main.Parent and now - lastPark > 1 then
 				lastPark = now
 				pcall(function()
@@ -8073,20 +8048,20 @@ pcall(function()
 			if right.Magnitude < 0.01 then return end
 			right = right.Unit
 
-			local thickness = box.Size.Y
+			local thickness = boxSizeY
 			local height, cf
 
 			if CAR_LONG_SIDE_UP then
-				height = box.Size.Z
+				height = boxSizeZ
 				cf = CFrame.fromMatrix(Vector3.zero, -right, -forward, up)
 			else
-				height = box.Size.X
+				height = boxSizeX
 				cf = CFrame.fromMatrix(Vector3.zero, up, -forward, right)
 			end
 
-			local feetY = root.Position.Y - humanoid.HipHeight - (root.Size.Y / 2)
-			local center = Vector3.new(root.Position.X, feetY + height / 2 - 3, root.Position.Z)
-				+ dir * (CAR_DISTANCE + thickness / 2)
+			local feetY = root.Position.Y - humanoid.HipHeight - (root.Size.Y * 0.5)
+			local center = Vector3.new(root.Position.X, feetY + height * 0.5 - 3, root.Position.Z)
+				+ dir * (CAR_DISTANCE + thickness * 0.5)
 
 			pcall(function()
 				box.CFrame = cf + center
@@ -8269,275 +8244,308 @@ pcall(function()
 			end,
 		})
 	end)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 
-local LocalPlayer = Players.LocalPlayer
+	-- ==========================================
+	-- SPAM CAR (OTIMIZADO)
+	-- ==========================================
+	local SPAM_CAR_POS_A = CFrame.new(624, 98, 2495)
+	local SPAM_CAR_POS_B = CFrame.new(589.8, 98.4, 2494.5)
+	local SPAM_CAR_TARGET_POS = Vector3.new(605.6, 98.0, 2431.3)
+	local SPAM_CAR_DRAG_SPEED = 48
+	local SPAM_CAR_MAX_SPEED = 75
+	local SPAM_CAR_STOP_RADIUS = 4.0
+	local SPAM_CAR_WAIT_NEW = 6
+	local SPAM_CAR_MAX_POOL = 24
+	local SPAM_CAR_LOOP_DELAY = 0.6
 
--- ==========================================
--- SPAM CAR (TOGGLE EM CarTab  ARRASTO FIXO)
--- ==========================================
-local SPAM_CAR_POS_A = CFrame.new(624, 98, 2495)
-local SPAM_CAR_POS_B = CFrame.new(589.8, 98.4, 2494.5)
-local SPAM_CAR_TARGET_POS = Vector3.new(605.6, 98.0, 2431.3)
-local SPAM_CAR_DRAG_SPEED = 48
-local SPAM_CAR_MAX_SPEED = 75
-local SPAM_CAR_STOP_RADIUS = 4.0
-local SPAM_CAR_WAIT_NEW = 6
-local SPAM_CAR_MAX_POOL = 24
-local SPAM_CAR_LOOP_DELAY = 0.6
+	local SpamCar = {
+		enabled = false,
+		gen = 0,
+		thread = nil,
+		pullConn = nil,
+		tracked = {},
+		warnedNoOwner = {},
+	}
 
-local SpamCar = {
-	enabled = false,
-	gen = 0,
-	thread = nil,
-	pullConn = nil,
-	tracked = {},
-	warnedNoOwner = {},
-}
-
-local function _scGetContainer()
-	return workspace:FindFirstChild("CarContainer")
-end
-
-local function _scGetHRP()
-	local ch = LocalPlayer.Character
-	return ch and ch:FindFirstChild("HumanoidRootPart")
-end
-
-local function _scHasNetworkOwner(part)
-	if typeof(isnetworkowner) ~= "function" then
-		return true
+	local function _scGetContainer()
+		return _csWorkspace:FindFirstChild(CAR_CONTAINER)
 	end
-	local ok, owned = pcall(isnetworkowner, part)
-	return ok and owned == true
-end
 
-local function _scGetCarAnchor(carModel)
-	if not carModel or not carModel.Parent then return nil end
-	if carModel.PrimaryPart then
-		return carModel.PrimaryPart
+	local function _scGetHRP()
+		local ch = _csLocalPlayer.Character
+		return ch and ch:FindFirstChild("HumanoidRootPart")
 	end
-	local body = carModel:FindFirstChild("Body")
-	if body then
-		local seat = body:FindFirstChild("VehicleSeat")
-		if seat and seat:IsA("BasePart") then
-			return seat
+
+	local function _scHasNetworkOwner(part)
+		if typeof(isnetworkowner) ~= "function" then
+			return true
 		end
-	end
-	for _, desc in ipairs(carModel:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			return desc
-		end
-	end
-	return nil
-end
-
-local function _scDragCarToFixedPos(carModel)
-	if not carModel or not carModel.Parent then return false end
-	local anchor = _scGetCarAnchor(carModel)
-	if not anchor then return false end
-
-	if not _scHasNetworkOwner(anchor) then
-		if not SpamCar.warnedNoOwner[carModel] then
-			SpamCar.warnedNoOwner[carModel] = true
-			warn(string.format("[SpamCar] Sem network owner em %s", carModel.Name))
-		end
-		return false
+		local ok, owned = pcall(isnetworkowner, part)
+		return ok and owned == true
 	end
 
-	SpamCar.warnedNoOwner[carModel] = nil
-
-	local movedAny = false
-	pcall(function()
-		local delta = SPAM_CAR_TARGET_POS - anchor.Position
-		local dist = delta.Magnitude
-		local vel = Vector3.zero
-
-		if dist > SPAM_CAR_STOP_RADIUS then
-			local speed = math.clamp(dist * 1.6, 18, SPAM_CAR_MAX_SPEED)
-			speed = math.min(speed, SPAM_CAR_DRAG_SPEED)
-			vel = delta.Unit * speed
+	local function _scGetCarAnchor(carModel)
+		if not carModel or not carModel.Parent then return nil end
+		if carModel.PrimaryPart then
+			return carModel.PrimaryPart
 		end
-
+		local body = carModel:FindFirstChild("Body")
+		if body then
+			local seat = body:FindFirstChild("VehicleSeat")
+			if seat and seat:IsA("BasePart") then
+				return seat
+			end
+		end
 		for _, desc in ipairs(carModel:GetDescendants()) do
-			if desc:IsA("BasePart") and not desc.Anchored and _scHasNetworkOwner(desc) then
-				desc.AssemblyLinearVelocity = vel
-				desc.AssemblyAngularVelocity = Vector3.zero
-				movedAny = true
+			if desc:IsA("BasePart") then
+				return desc
 			end
 		end
-	end)
-	return movedAny
-end
-
-local function _scStartFixedPullLoop(myGen)
-	if SpamCar.pullConn then
-		pcall(function() SpamCar.pullConn:Disconnect() end)
-		SpamCar.pullConn = nil
+		return nil
 	end
 
-	SpamCar.pullConn = RunService.Heartbeat:Connect(function()
-		if not SpamCar.enabled or SpamCar.gen ~= myGen then return end
+	-- 🔥 OTIMIZAÇÃO: cache de BaseParts do carro (não pega GetDescendants toda vez)
+	local _scPartCache = setmetatable({}, { __mode = "k" })
 
-		for i = #SpamCar.tracked, 1, -1 do
-			local model = SpamCar.tracked[i]
-			if not model or not model.Parent then
-				warn(string.format("[SpamCar] Carro removido/saiu do container: %s", tostring(model and model.Name)))
-				SpamCar.warnedNoOwner[model] = nil
-				table.remove(SpamCar.tracked, i)
-			else
-				_scDragCarToFixedPos(model)
-			end
-		end
-	end)
-end
-
-local function _scTrackCars(cars)
-	if not cars then return end
-	local known = {}
-	for _, m in ipairs(SpamCar.tracked) do
-		if m and m.Parent then
-			known[m] = true
-		end
-	end
-
-	for _, car in ipairs(cars) do
-		if typeof(car) == "Instance" and car.Parent and not known[car] then
-			known[car] = true
-			table.insert(SpamCar.tracked, car)
-			_scDragCarToFixedPos(car)
-		end
-	end
-
-	while #SpamCar.tracked > SPAM_CAR_MAX_POOL do
-		local oldest = table.remove(SpamCar.tracked, 1)
-		SpamCar.warnedNoOwner[oldest] = nil
-	end
-end
-
-local function stopSpamCar(silent)
-	SpamCar.enabled = false
-	SpamCar.gen += 1
-	SpamCar.tracked = {}
-	SpamCar.warnedNoOwner = {}
-
-	if SpamCar.pullConn then
-		pcall(function() SpamCar.pullConn:Disconnect() end)
-		SpamCar.pullConn = nil
-	end
-
-	if SpamCar.thread and coroutine.running() ~= SpamCar.thread then
-		pcall(task.cancel, SpamCar.thread)
-	end
-	SpamCar.thread = nil
-
-	if not silent and type(_csNotify) == "function" then
-		pcall(_csNotify, "Spam Car desativado", 2.5)
-	end
-end
-
-local function startSpamCar()
-	stopSpamCar(true)
-	SpamCar.enabled = true
-	SpamCar.gen += 1
-	local myGen = SpamCar.gen
-
-	_scStartFixedPullLoop(myGen)
-
-	SpamCar.thread = task.spawn(function()
-		local useA = true
-		while SpamCar.enabled and SpamCar.gen == myGen do
-			pcall(_csSetMaxSimRadius)
-
-			local container = _scGetContainer()
-			if not container then
-				task.wait(0.35)
-				continue
-			end
-
-			local before = {}
-			for _, child in ipairs(container:GetChildren()) do
-				before[child] = true
-			end
-
-			local targetCF = useA and SPAM_CAR_POS_A or SPAM_CAR_POS_B
-			useA = not useA
-
-			local hrp = _scGetHRP()
-			if hrp then
-				pcall(function()
-					hrp.CFrame = targetCF
-					hrp.AssemblyLinearVelocity = Vector3.zero
-					hrp.AssemblyAngularVelocity = Vector3.zero
-				end)
-			end
-
-			pcall(_csSpawnCar, 4, SPAM_CAR_POS_A)
-			local frontCar = nil
-			if type(_csWaitForNewCar) == "function" then
-				local ok, res = pcall(_csWaitForNewCar, container, before, SPAM_CAR_WAIT_NEW)
-				if ok then frontCar = res end
-			end
-
-			pcall(_csSpawnCar, 5, SPAM_CAR_POS_B)
-			local backCar = nil
-			if type(_csWaitForNewCar) == "function" then
-				local ok, res = pcall(_csWaitForNewCar, container, before, SPAM_CAR_WAIT_NEW)
-				if ok then backCar = res end
-			end
-
-			local spawned = {}
-			if frontCar then table.insert(spawned, frontCar) end
-			if backCar then table.insert(spawned, backCar) end
-
-			if #spawned == 0 then
-				for _, child in ipairs(container:GetChildren()) do
-					if not before[child] and child:IsA("Model") then
-						table.insert(spawned, child)
-					end
+	local function _scGetBaseParts(carModel)
+		local parts = _scPartCache[carModel]
+		if parts then
+			-- valida se ainda estão no carro
+			local allValid = true
+			for i = 1, #parts do
+				if not parts[i].Parent then
+					allValid = false
+					break
 				end
 			end
+			if allValid then return parts end
+		end
+		parts = {}
+		for _, desc in ipairs(carModel:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				parts[#parts + 1] = desc
+			end
+		end
+		_scPartCache[carModel] = parts
+		return parts
+	end
 
-			if #spawned > 0 then
-				_scTrackCars(spawned)
-			elseif type(_csNotify) == "function" then
-				pcall(_csNotify, "Failed to spawn cars", 3)
+	local function _scDragCarToFixedPos(carModel)
+		if not carModel or not carModel.Parent then return false end
+		local anchor = _scGetCarAnchor(carModel)
+		if not anchor then return false end
+
+		if not _scHasNetworkOwner(anchor) then
+			if not SpamCar.warnedNoOwner[carModel] then
+				SpamCar.warnedNoOwner[carModel] = true
+				warn(string.format("[SpamCar] Sem network owner em %s", carModel.Name))
+			end
+			return false
+		end
+
+		SpamCar.warnedNoOwner[carModel] = nil
+
+		local movedAny = false
+		pcall(function()
+			local delta = SPAM_CAR_TARGET_POS - anchor.Position
+			local dist = delta.Magnitude
+			local vel = Vector3.zero
+
+			if dist > SPAM_CAR_STOP_RADIUS then
+				local speed = math.clamp(dist * 1.6, 18, SPAM_CAR_MAX_SPEED)
+				speed = math.min(speed, SPAM_CAR_DRAG_SPEED)
+				vel = delta.Unit * speed
 			end
 
-			task.wait(SPAM_CAR_LOOP_DELAY)
-		end
-	end)
-end
-
-getgenv().spamcar = function(state)
-	if state == false then
-		stopSpamCar(false)
-	elseif state == true then
-		startSpamCar()
-	elseif SpamCar.enabled then
-		stopSpamCar(false)
-	else
-		startSpamCar()
+			-- 🔥 usa cache de parts
+			local parts = _scGetBaseParts(carModel)
+			for i = 1, #parts do
+				local desc = parts[i]
+				if not desc.Anchored and desc.Parent then
+					desc.AssemblyLinearVelocity = vel
+					desc.AssemblyAngularVelocity = Vector3.zero
+					movedAny = true
+				end
+			end
+		end)
+		return movedAny
 	end
-end
 
-getgenv().unspamcar = function()
-	stopSpamCar(false)
-end
-
-CarTab:CreateToggle({
-	Title = "Spam Car",
-	CurrentValue = false,
-	Callback = function(state)
-		if state then
-			startSpamCar()
-		else
-			stopSpamCar(false)
+	local function _scStartFixedPullLoop(myGen)
+		if SpamCar.pullConn then
+			pcall(function() SpamCar.pullConn:Disconnect() end)
+			SpamCar.pullConn = nil
 		end
-	end,
-})
 
+		-- 🔥 OTIMIZAÇÃO: throttle de 0.03s (era todo frame)
+		local lastTick = 0
+		SpamCar.pullConn = _csRunService.Heartbeat:Connect(function()
+			if not SpamCar.enabled or SpamCar.gen ~= myGen then return end
+			local now = os.clock()
+			if now - lastTick < 0.03 then return end
+			lastTick = now
+
+			for i = #SpamCar.tracked, 1, -1 do
+				local model = SpamCar.tracked[i]
+				if not model or not model.Parent then
+					warn(string.format("[SpamCar] Carro removido/saiu do container: %s", tostring(model and model.Name)))
+					SpamCar.warnedNoOwner[model] = nil
+					table.remove(SpamCar.tracked, i)
+				else
+					_scDragCarToFixedPos(model)
+				end
+			end
+		end)
+	end
+
+	local function _scTrackCars(cars)
+		if not cars then return end
+		local known = {}
+		for _, m in ipairs(SpamCar.tracked) do
+			if m and m.Parent then
+				known[m] = true
+			end
+		end
+
+		for _, car in ipairs(cars) do
+			if typeof(car) == "Instance" and car.Parent and not known[car] then
+				known[car] = true
+				table.insert(SpamCar.tracked, car)
+				_scDragCarToFixedPos(car)
+			end
+		end
+
+		while #SpamCar.tracked > SPAM_CAR_MAX_POOL do
+			local oldest = table.remove(SpamCar.tracked, 1)
+			SpamCar.warnedNoOwner[oldest] = nil
+		end
+	end
+
+	local function stopSpamCar(silent)
+		SpamCar.enabled = false
+		SpamCar.gen += 1
+		SpamCar.tracked = {}
+		SpamCar.warnedNoOwner = {}
+
+		if SpamCar.pullConn then
+			pcall(function() SpamCar.pullConn:Disconnect() end)
+			SpamCar.pullConn = nil
+		end
+
+		if SpamCar.thread and coroutine.running() ~= SpamCar.thread then
+			pcall(task.cancel, SpamCar.thread)
+		end
+		SpamCar.thread = nil
+
+		if not silent and type(_csNotify) == "function" then
+			pcall(_csNotify, "Spam Car desativado", 2.5)
+		end
+	end
+
+	local function startSpamCar()
+		stopSpamCar(true)
+		SpamCar.enabled = true
+		SpamCar.gen += 1
+		local myGen = SpamCar.gen
+
+		_scStartFixedPullLoop(myGen)
+
+		SpamCar.thread = task.spawn(function()
+			local useA = true
+			while SpamCar.enabled and SpamCar.gen == myGen do
+				pcall(_csSetMaxSimRadius)
+
+				local container = _scGetContainer()
+				if not container then
+					task.wait(0.35)
+					continue
+				end
+
+				local before = {}
+				for _, child in ipairs(container:GetChildren()) do
+					before[child] = true
+				end
+
+				local targetCF = useA and SPAM_CAR_POS_A or SPAM_CAR_POS_B
+				useA = not useA
+
+				local hrp = _scGetHRP()
+				if hrp then
+					pcall(function()
+						hrp.CFrame = targetCF
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+					end)
+				end
+
+				pcall(_csSpawnCar, 4, SPAM_CAR_POS_A)
+				local frontCar = nil
+				if type(_csWaitForNewCar) == "function" then
+					local ok, res = pcall(_csWaitForNewCar, container, before, SPAM_CAR_WAIT_NEW)
+					if ok then frontCar = res end
+				end
+
+				pcall(_csSpawnCar, 5, SPAM_CAR_POS_B)
+				local backCar = nil
+				if type(_csWaitForNewCar) == "function" then
+					local ok, res = pcall(_csWaitForNewCar, container, before, SPAM_CAR_WAIT_NEW)
+					if ok then backCar = res end
+				end
+
+				local spawned = {}
+				if frontCar then table.insert(spawned, frontCar) end
+				if backCar then table.insert(spawned, backCar) end
+
+				if #spawned == 0 then
+					for _, child in ipairs(container:GetChildren()) do
+						if not before[child] and child:IsA("Model") then
+							table.insert(spawned, child)
+						end
+					end
+				end
+
+				if #spawned > 0 then
+					_scTrackCars(spawned)
+				elseif type(_csNotify) == "function" then
+					pcall(_csNotify, "Failed to spawn cars", 3)
+				end
+
+				task.wait(SPAM_CAR_LOOP_DELAY)
+			end
+		end)
+	end
+
+	getgenv().spamcar = function(state)
+		if state == false then
+			stopSpamCar(false)
+		elseif state == true then
+			startSpamCar()
+		elseif SpamCar.enabled then
+			stopSpamCar(false)
+		else
+			startSpamCar()
+		end
+	end
+
+	getgenv().unspamcar = function()
+		stopSpamCar(false)
+	end
+
+	CarTab:CreateToggle({
+		Title = "Spam Car",
+		CurrentValue = false,
+		Callback = function(state)
+			if state then
+				startSpamCar()
+			else
+				stopSpamCar(false)
+			end
+		end,
+	})
+
+	-- ==========================================
+	-- CAR SPEED (OTIMIZADO)
+	-- ==========================================
 	local _csSpeedEnabled = false
 	local _csSpeedValue = 200
 	local _csTorqueValue = 4
@@ -8547,7 +8555,7 @@ CarTab:CreateToggle({
 	local _csHeartbeatConn = nil
 
 	local function _csGetCarContainer()
-		return (Workspace or workspace):FindFirstChild("CarContainer")
+		return _csWorkspace:FindFirstChild(CAR_CONTAINER)
 	end
 
 	local function _csIsInCar(seat)
@@ -8566,7 +8574,7 @@ CarTab:CreateToggle({
 
 		for _, desc in ipairs(vehicle:GetDescendants()) do
 			if desc:IsA("VehicleSeat") then
-				table.insert(_csCachedSeats, desc)
+				_csCachedSeats[#_csCachedSeats + 1] = desc
 			end
 		end
 	end
@@ -8574,7 +8582,7 @@ CarTab:CreateToggle({
 	local function _csApplySpeed()
 		if not _csSpeedEnabled then return end
 
-		local char = (Client and Client.Character) or (_csLocalPlayer and _csLocalPlayer.Character)
+		local char = _csLocalPlayer and _csLocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local seat = hum and hum.SeatPart
 
@@ -8662,8 +8670,6 @@ CarTab:CreateToggle({
 		})
 	end)
 end)
-
-
 
 
 pcall(function()
