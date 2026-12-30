@@ -17416,10 +17416,10 @@ local GUN_CONFIG = {
 }
 
 pcall(function()
-	local Players = game:GetService("Players")
+	local Players           = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
-	local RunService = game:GetService("RunService")
-	local Workspace = game:GetService("Workspace")
+	local RunService        = game:GetService("RunService")
+	local Workspace         = game:GetService("Workspace")
 
 	local LocalPlayer = Players.LocalPlayer
 	local AdminTab = AdminTab or rawget(_G, "AdminTab") or rawget(_G, "adminTab")
@@ -17430,6 +17430,9 @@ pcall(function()
 	local targetMenuTab = AdminTab or existingAntiTab
 	if not targetMenuTab then return end
 
+	-- ==================================================================
+	-- CONFIG
+	-- ==================================================================
 	local TARGET_POSITION = Vector3.new(-542.9, -20.0, 2121.8)
 	local PROXIMITY_THRESHOLD = 7
 	local SAFE_RETURN_DISTANCE = 10
@@ -17444,6 +17447,18 @@ pcall(function()
 	local FAST_RESPAWN_PROTECTION_TIME = 0.5
 	local ANTI_HACK_PROTECTION_TIME = 2.0
 
+	local KNIFE_RETRY_INTERVAL = 1
+	local WALLBANG_RANGE = 20
+
+	local KNIFE_GRAB_POSITIONS = {
+		CFrame.new(792.9, 98.2, 2390.8),
+		CFrame.new(705.4, 98.0, 2501.4),
+	}
+	local KNIFE_NAME = "Crude Knife"
+
+	-- ==================================================================
+	-- ESTADO (HvH V2)
+	-- ==================================================================
 	local hvhSessionToken = 0
 	local autoHvhV2Enabled = false
 	local autoHvhLoopConn = nil
@@ -17469,6 +17484,18 @@ pcall(function()
 	local cachedHvhShootEvent = nil
 	local cachedReloadRemote = nil
 
+	-- estado (Kill Knife)
+	local killKnifeEnabled = false
+	local killKnifeStopOnTargetDeath = false
+	local killKnifeSessionId = 0
+	local killKnifeLoopConn = nil
+	local killKnifeDiedConn = nil
+	local killKnifeTask = nil
+	local knifeAcquiring = false
+	local lastKnifeHitTick = 0
+	local lastKnifeEquipTick = 0
+
+	-- estado compartilhado
 	local cloneActive = false
 	local cloneLockConn = nil
 	local cloneCharAddedConn = nil
@@ -17492,11 +17519,21 @@ pcall(function()
 	local fastRespawnDiedConn = nil
 	local fastRespawnCharConn = nil
 
+	-- wallbang
+	local wallbangPending = nil
+
 	local ammoKeys = {
 		"Ammo", "ammo", "CurrentAmmo", "currentAmmo", "Mag", "mag",
 		"Magazine", "magazine", "Clip", "clip", "Bullets", "bullets"
 	}
 
+	local KNIFE_CONFIG = {
+		Names = { "knife", "faca", "crude" },
+	}
+
+	-- ==================================================================
+	-- HELPERS
+	-- ==================================================================
 	local function buildAntiKillPoints()
 		local pts = {
 			Vector3.new(-943.46, -19.0, 2063.63),
@@ -17712,6 +17749,25 @@ pcall(function()
 			if desc:IsA("ForceField") then
 				return true
 			end
+		end
+		return false
+	end
+
+	local function shouldWaitOwnShield(char)
+		return isLocalCriminal() and hasOwnShield(char)
+	end
+
+	local function waitUntilOwnShieldEnds(sessionId)
+		while killKnifeEnabled and sessionId == killKnifeSessionId do
+			local char = LocalPlayer.Character
+			local hum = getHvhHumanoid(char)
+			if not char or not hum or hum.Health <= 0 then
+				return false
+			end
+			if not shouldWaitOwnShield(char) then
+				return true
+			end
+			task.wait(0.05)
 		end
 		return false
 	end
@@ -17961,7 +18017,7 @@ pcall(function()
 		end
 
 		cloneLockConn = RunService.Heartbeat:Connect(function()
-			if not cloneActive or not autoHvhV2Enabled then return end
+			if not cloneActive or (not autoHvhV2Enabled and not killKnifeEnabled) then return end
 			pcall(function()
 				local char = LocalPlayer.Character
 				local hum = getHvhHumanoid(char)
@@ -17987,6 +18043,9 @@ pcall(function()
 		end)
 	end
 
+	-- ==================================================================
+	-- GUNS
+	-- ==================================================================
 	local function isTargetGunName(nameStr)
 		if not nameStr then return false end
 		local lower = string.lower(tostring(nameStr))
@@ -18012,28 +18071,20 @@ pcall(function()
 		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
 		if char then
 			for _, child in ipairs(char:GetChildren()) do
-				if isTargetGun(child) then
-					return child
-				end
+				if isTargetGun(child) then return child end
 			end
 		end
 		if backpack then
 			for _, item in ipairs(backpack:GetChildren()) do
-				if isTargetGun(item) then
-					return item
-				end
+				if isTargetGun(item) then return item end
 			end
 		end
 		return nil
 	end
 
 	local function acquireMp5OrAkIfMissing()
-		if findGunInBackpackOrChar() then
-			return true
-		end
-		if hvhAcquiringGun then
-			return false
-		end
+		if findGunInBackpackOrChar() then return true end
+		if hvhAcquiringGun then return false end
 		hvhAcquiringGun = true
 
 		local char = LocalPlayer.Character
@@ -18118,14 +18169,10 @@ pcall(function()
 				end
 			end
 		end
-		if equippedGun then
-			return equippedGun
-		end
+		if equippedGun then return equippedGun end
 
 		local now = os.clock()
-		if (now - lastHvhEquipTick) < 0.06 then
-			return nil
-		end
+		if (now - lastHvhEquipTick) < 0.06 then return nil end
 		lastHvhEquipTick = now
 
 		if backpack then
@@ -18133,9 +18180,7 @@ pcall(function()
 				if isTargetGun(item) then
 					pcall(function() hum:EquipTool(item) end)
 					pcall(function() item.Parent = char end)
-					if item.Parent == char then
-						return item
-					end
+					if item.Parent == char then return item end
 				end
 			end
 		end
@@ -18145,9 +18190,7 @@ pcall(function()
 				if isTargetGun(item) then
 					pcall(function() hum:EquipTool(item) end)
 					pcall(function() item.Parent = char end)
-					if item.Parent == char then
-						return item
-					end
+					if item.Parent == char then return item end
 				end
 			end
 		end
@@ -18277,6 +18320,304 @@ pcall(function()
 		return nil
 	end
 
+	-- ==================================================================
+	-- WALLBANG
+	-- ==================================================================
+	local OriginScanner = { Cache = {}, Fail = {}, Offset = 0, Memory = setmetatable({}, {__mode = "k"}) }
+
+	local wbRayParams = RaycastParams.new()
+	local wbOverlapParams = OverlapParams.new()
+	pcall(function() wbRayParams.CollisionGroup = "ClientBullet" end)
+	wbRayParams.FilterType = Enum.RaycastFilterType.Exclude
+	pcall(function() wbOverlapParams.CollisionGroup = "ClientBullet" end)
+	wbOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
+
+	local function wbCheckPoint(pos)
+		for _, part in ipairs(Workspace:GetPartBoundsInRadius(pos, 0, wbOverlapParams)) do
+			if part.CanCollide and (part:GetClosestPointOnSurface(pos) - pos).Magnitude <= 0.0001 then
+				return false
+			end
+		end
+		return true
+	end
+
+	local wbScanOffsets = {
+		Vector3.new(0,1,0), Vector3.new(1,0,0), Vector3.new(0.7,-0.5,-0.5),
+		Vector3.new(-0.1,-0.8,-0.8), Vector3.new(-0.8,-0.5,-0.5), Vector3.new(-1,0,0),
+		Vector3.new(-0.8,0.4,0.4), Vector3.new(0,0.7,0.7), Vector3.new(0.7,0.5,0.5),
+		Vector3.new(1,0,0), Vector3.new(0.7,0,-0.8), Vector3.new(-0.1,0,-1),
+		Vector3.new(-0.8,0,-0.8), Vector3.new(-1,0,0), Vector3.new(-0.8,0,0.7),
+		Vector3.new(0,0,1), Vector3.new(0.7,0,0.7), Vector3.new(1,0,0),
+		Vector3.new(0.7,0.4,-0.5), Vector3.new(-0.1,0.7,-0.8), Vector3.new(-0.8,0.4,-0.5),
+		Vector3.new(-1,-0.1,0), Vector3.new(-0.8,-0.5,0.4), Vector3.new(0,-0.8,0.7),
+		Vector3.new(0.7,-0.6,0.5), Vector3.new(0,-1,0),
+	}
+
+	function OriginScanner:Scan(origin, target, extra, part, entityRoot)
+		if self.Cache[part] then
+			return table.unpack(self.Cache[part])
+		end
+		if not entityRoot then return nil end
+
+		local hitboxPositions = {}
+		if wbCheckPoint(target) then
+			if extra and (origin - extra).Magnitude < 7.5 then
+				self.Cache[part] = {extra}
+				return extra
+			end
+			table.insert(hitboxPositions, target)
+		end
+
+		local scanPositions = {origin}
+		local diff = CFrame.lookAt(origin * Vector3.new(1, 0, 1), target * Vector3.new(1, 0, 1)).LookVector
+		for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
+			local offset = Vector3.fromNormalId(normal)
+			if (offset * Vector3.new(1, 0, 1)):Dot(-diff) > -0.5 then
+				local pos = entityRoot.Position + offset * 7.4
+				if wbCheckPoint(pos) then table.insert(hitboxPositions, pos) end
+			end
+		end
+		for _, offset in ipairs(wbScanOffsets) do
+			if (offset * Vector3.new(1, 0, 1)):Dot(diff) > -0.5 then
+				local pos = origin + offset * (7 - math.min(self.Offset, 1))
+				if wbCheckPoint(pos) then table.insert(scanPositions, pos) end
+			end
+		end
+
+		local function try(hitboxes, scans)
+			for _, hitbox in ipairs(hitboxes) do
+				for _, pos in ipairs(scans) do
+					local ray = Workspace:Raycast(hitbox, (pos - hitbox), wbRayParams)
+					if not ray then
+						self.Cache[part] = {pos, hitbox ~= target and hitbox or nil}
+						return pos, hitbox
+					end
+				end
+			end
+		end
+
+		local p1, p2 = try(hitboxPositions, scanPositions)
+		if p1 then return p1, p2 end
+
+		local range = WALLBANG_RANGE
+		if range > 7.5 and not self.Fail[part] then
+			local now = os.clock()
+			local mem = self.Memory[part]
+			if mem and now - mem.t < (mem.fail and 0.2 or 0.06) then
+				if mem.fail then
+					self.Fail[part] = true
+					return nil
+				end
+				local h = mem.hit or target
+				if not Workspace:Raycast(h, mem.pos - h, wbRayParams) then
+					self.Cache[part] = {mem.pos, mem.hit}
+					return mem.pos, mem.hit
+				end
+			end
+
+			local deadline = now + 0.009
+			local toTarget = target - origin
+			local dist = toTarget.Magnitude
+			local fwd = dist > 0.001 and toTarget.Unit or Vector3.new(0, 0, 1)
+			local up = Vector3.new(0, 1, 0)
+			local right = fwd:Cross(up)
+			right = right.Magnitude > 0.001 and right.Unit or Vector3.new(1, 0, 0)
+
+			local steps = math.clamp(math.ceil((range - 7) / 5) + 1, 2, 8)
+			local radii = {}
+			for i = 1, steps do radii[i] = 7 + (range - 7) * i / steps end
+
+			local hbMax = 7.4 + math.min((range - 7) * 0.75, 30)
+			local hbDirs = {}
+			for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
+				table.insert(hbDirs, Vector3.fromNormalId(normal))
+			end
+			for _, d in ipairs({Vector3.new(1,0,1), Vector3.new(1,0,-1), Vector3.new(-1,0,1), Vector3.new(-1,0,-1)}) do
+				table.insert(hbDirs, d.Unit)
+			end
+			local extHitboxes = {}
+			if wbCheckPoint(target) then table.insert(extHitboxes, target) end
+			for _, r in ipairs({(7.4 + hbMax) / 2, hbMax}) do
+				for _, d in ipairs(hbDirs) do
+					local pos = entityRoot.Position + d * r
+					if wbCheckPoint(pos) then table.insert(extHitboxes, pos) end
+				end
+			end
+
+			local rootPos = entityRoot.Position
+			local horizToMe = Vector3.new(origin.X - rootPos.X, 0, origin.Z - rootPos.Z)
+			horizToMe = horizToMe.Magnitude > 0.001 and horizToMe.Unit or Vector3.new(0, 0, 1)
+			if math.abs(target.Y - origin.Y) > 6 then
+				for _, h in ipairs({3, 6, 10, 14}) do
+					local up1 = rootPos + up * h
+					if wbCheckPoint(up1) then table.insert(extHitboxes, up1) end
+					for _, k in ipairs({3, 6, 10, 16}) do
+						local pos = rootPos + horizToMe * k + up * h
+						if wbCheckPoint(pos) then table.insert(extHitboxes, pos) end
+					end
+				end
+			end
+
+			local extScans = {}
+			local function addScan(pos)
+				if #extScans < 260 and wbCheckPoint(pos) then
+					table.insert(extScans, pos)
+				end
+			end
+			for _, r in ipairs(radii) do
+				if r < dist then
+					local base = origin + fwd * r
+					addScan(base)
+					addScan(base + up * 3)
+					addScan(base - up * 3)
+					addScan(base + right * 3)
+					addScan(base - right * 3)
+				end
+			end
+			if math.abs(target.Y - origin.Y) > 6 then
+				local vdir = target.Y > origin.Y and 1 or -1
+				local horizToTarget = Vector3.new(-horizToMe.X, 0, -horizToMe.Z)
+				local horizDist = Vector3.new(target.X - origin.X, 0, target.Z - origin.Z).Magnitude
+				for _, h in ipairs(radii) do
+					for _, w in ipairs({0, 3, 6, math.min(horizDist, range * 0.5)}) do
+						addScan(origin + up * (vdir * h) + horizToTarget * math.min(w, horizDist))
+					end
+				end
+			end
+			local N = 34
+			for _, r in ipairs(radii) do
+				for i = 0, N - 1 do
+					if os.clock() > deadline then break end
+					local y = 1 - 2 * (i + 0.5) / N
+					local rr = math.sqrt(math.max(0, 1 - y * y))
+					local th = i * 2.399963
+					addScan(origin + Vector3.new(math.cos(th) * rr, y, math.sin(th) * rr) * r)
+				end
+			end
+			table.sort(extScans, function(a, b) return (a - target).Magnitude < (b - target).Magnitude end)
+
+			local rays = 0
+			for _, hitbox in ipairs(extHitboxes) do
+				for _, pos in ipairs(extScans) do
+					rays += 1
+					if rays > 1600 or os.clock() > deadline then
+						self.Memory[part] = {t = os.clock(), fail = true}
+						self.Fail[part] = true
+						return nil
+					end
+					if not Workspace:Raycast(hitbox, (pos - hitbox), wbRayParams) then
+						local hit = hitbox ~= target and hitbox or nil
+						self.Cache[part] = {pos, hit}
+						self.Memory[part] = {t = os.clock(), pos = pos, hit = hit}
+						return pos, hitbox
+					end
+				end
+			end
+			self.Memory[part] = {t = os.clock(), fail = true}
+			self.Fail[part] = true
+		end
+		return nil
+	end
+
+	local lastIgnoreUpdate = 0
+	function OriginScanner:UpdateIgnore()
+		lastIgnoreUpdate = os.clock()
+		local ignoreList = {}
+		if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character then table.insert(ignoreList, plr.Character) end
+		end
+		wbRayParams.FilterDescendantsInstances = ignoreList
+		wbOverlapParams.FilterDescendantsInstances = ignoreList
+	end
+	function OriginScanner:EnsureIgnore()
+		if os.clock() - lastIgnoreUpdate > 0.5 then self:UpdateIgnore() end
+	end
+
+	local function wallbangResolve(startPos, aimPos, targetPart)
+		if not (startPos and aimPos and targetPart) then return nil end
+		local okAll, newOrigin, hit = pcall(function()
+			OriginScanner:EnsureIgnore()
+			local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			local targetRoot = targetPart.Parent and (targetPart.Parent:FindFirstChild("HumanoidRootPart") or targetPart)
+			if not myRoot or not targetRoot then return nil end
+			local ray
+			if not OriginScanner.Cache[targetPart] then
+				ray = Workspace:Raycast(aimPos, (startPos - aimPos), wbRayParams)
+			end
+			if OriginScanner.Cache[targetPart] or ray or Workspace:Raycast(startPos, (aimPos - startPos), wbRayParams) then
+				return OriginScanner:Scan(myRoot.Position, aimPos, ray and ray.Position + ray.Normal * 0.01 or nil, targetPart, targetRoot)
+			end
+			return nil
+		end)
+		if okAll and newOrigin then return newOrigin, hit end
+		return nil
+	end
+
+	local function wallbangRewriteShots(shots)
+		local pending = wallbangPending
+		if not pending then return nil end
+		if os.clock() - pending.t > 0.6 then wallbangPending = nil return nil end
+		if type(shots) ~= "table" then return nil end
+		local out, changed = {}, false
+		for i, shot in pairs(shots) do
+			if type(shot) == "table" and shot[3] ~= nil and shot[3] == pending.part then
+				local copy = {}
+				for k, v in pairs(shot) do copy[k] = v end
+				copy[1] = pending.origin
+				if pending.hit then copy[2] = pending.hit end
+				out[i] = copy
+				changed = true
+			else
+				out[i] = shot
+			end
+		end
+		if changed then return out end
+		return nil
+	end
+
+	local ShootEvent = nil
+	do
+		local gr = ReplicatedStorage:FindFirstChild("GunRemotes")
+		ShootEvent = gr and gr:FindFirstChild("ShootEvent")
+	end
+
+	local function installShootEventHook()
+		if not ShootEvent then return end
+		local function handler(old, self, ...)
+			if rawequal(self, ShootEvent) then
+				local okM, method = pcall(getnamecallmethod)
+				if okM and method == "FireServer" then
+					local rewritten = wallbangRewriteShots((...))
+					if rewritten then
+						return old(self, rewritten, select(2, ...))
+					end
+				end
+			end
+			return old(self, ...)
+		end
+		if hookmetamethod and getrawmetatable then
+			local previous
+			pcall(function()
+				local mt = getrawmetatable(game)
+				if mt and type(mt.__namecall) == "function" then previous = mt.__namecall end
+			end)
+			if type(previous) == "function" then
+				local old = previous
+				pcall(function()
+					local returned = hookmetamethod(game, "__namecall", function(self, ...)
+						return handler(old, self, ...)
+					end)
+					if type(returned) == "function" then old = returned end
+				end)
+			end
+		end
+	end
+	task.spawn(installShootEventHook)
+
+	-- ==================================================================
+	-- AÇÕES
+	-- ==================================================================
 	local function performStrongAutoShoot(gun, targetChar, targetRoot)
 		if not targetRoot or hasTargetForceField(targetChar) then return end
 		if gun and isWeaponEmpty(gun) then
@@ -18295,6 +18636,20 @@ pcall(function()
 		local originPos = latestOriginCF and latestOriginCF.Position or (fallbackPart and fallbackPart.Position)
 		local targetPart = getHvhHead(targetChar) or targetRoot
 		local targetPos = latestTargetCF and latestTargetCF.Position or targetPart.Position
+
+		if originPos and targetPos and targetPart then
+			local wbOrigin, wbHit = wallbangResolve(originPos, targetPos, targetPart)
+			if wbOrigin then
+				wallbangPending = {
+					origin = wbOrigin,
+					hit    = wbHit,
+					part   = targetPart,
+					t      = os.clock(),
+				}
+				originPos = wbOrigin
+				targetPos = wbHit or targetPos
+			end
+		end
 
 		local shootEvent = findHvhShootEvent()
 		if shootEvent and originPos and targetPos then
@@ -18423,6 +18778,235 @@ pcall(function()
 		end
 	end
 
+	-- ==================================================================
+	-- KNIFE GRAB (GiverPressed)
+	-- ==================================================================
+	local GIVER_REMOTE = nil
+	do
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		if remotes then
+			GIVER_REMOTE = remotes:FindFirstChild("GiverPressed")
+		end
+	end
+
+	local function temItem(nome)
+		local bp = LocalPlayer:FindFirstChild("Backpack")
+		if bp and bp:FindFirstChild(nome) then return true end
+		local char = LocalPlayer.Character
+		if char and char:FindFirstChild(nome) then return true end
+		return false
+	end
+
+	local function acharNoMapa(nome)
+		local rs = ReplicatedStorage:FindFirstChild(nome)
+		if rs then return rs end
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj.Name == nome then return obj end
+		end
+		return nil
+	end
+
+	local giverHookInstalled = false
+	local giverHookFlag = false
+	local giverHookItem = nil
+	local function installGiverHookOnce()
+		if giverHookInstalled then return end
+		if not hookmetamethod or not getnamecallmethod then return end
+		giverHookInstalled = true
+		local oldNamecall
+		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			if giverHookFlag and getnamecallmethod() == "FireServer" and self.Name == "GiverPressed" then
+				giverHookFlag = false
+				return oldNamecall(self, giverHookItem)
+			end
+			return oldNamecall(self, ...)
+		end)
+	end
+
+	local function grabKnifeItem(itemName, positions)
+		if isLocalPolice() then return true end
+		if temItem(itemName) then return true end
+		local item = acharNoMapa(itemName)
+		if not item then return false end
+
+		local char = LocalPlayer.Character
+		local root = getHvhRoot(char)
+		local hum = getHvhHumanoid(char)
+		if not char or not root or not hum then return false end
+
+		if not GIVER_REMOTE then
+			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+			GIVER_REMOTE = remotes and remotes:FindFirstChild("GiverPressed")
+		end
+		if not GIVER_REMOTE then return false end
+
+		installGiverHookOnce()
+		giverHookItem = item
+
+		local origCF = root.CFrame
+		local origWalk, origJump = hum.WalkSpeed, hum.JumpPower
+
+		for _, pos in ipairs(positions) do
+			pcall(function()
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				root.CFrame = pos
+				hum.WalkSpeed = 0
+				hum.JumpPower = 0
+			end)
+			task.wait(0.1)
+			giverHookFlag = true
+			pcall(function() GIVER_REMOTE:FireServer(item) end)
+			task.wait(0.1)
+		end
+
+		pcall(function()
+			root.CFrame = origCF
+			hum.WalkSpeed = origWalk
+			hum.JumpPower = origJump
+		end)
+		giverHookFlag = false
+
+		return temItem(itemName)
+	end
+
+	local function grabKnife()
+		return grabKnifeItem(KNIFE_NAME, KNIFE_GRAB_POSITIONS)
+	end
+
+	-- ==================================================================
+	-- KNIFE TOOL
+	-- ==================================================================
+	local function isKnifeName(nameStr)
+		if not nameStr then return false end
+		local lower = string.lower(tostring(nameStr))
+		for _, alias in ipairs(KNIFE_CONFIG.Names) do
+			if string.find(lower, alias, 1, true) ~= nil then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isKnifeTool(tool)
+		if not tool or not tool:IsA("Tool") then return false end
+		return isKnifeName(tool.Name)
+	end
+
+	local function findKnifeEquippedInHand()
+		local char = LocalPlayer.Character
+		if not char then return nil end
+		for _, child in ipairs(char:GetChildren()) do
+			if isKnifeTool(child) then
+				return child
+			end
+		end
+		return nil
+	end
+
+	local function findKnifeInBackpackOrChar()
+		local char = LocalPlayer.Character
+		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+		if char then
+			for _, child in ipairs(char:GetChildren()) do
+				if isKnifeTool(child) then return child end
+			end
+		end
+		if backpack then
+			for _, item in ipairs(backpack:GetChildren()) do
+				if isKnifeTool(item) then return item end
+			end
+		end
+		return nil
+	end
+
+	local function equipKnife(sessionId, bypassCooldown)
+		local char = LocalPlayer.Character
+		local hum = getHvhHumanoid(char)
+		if not char or not hum then return nil end
+
+		local equipped = findKnifeEquippedInHand()
+		if equipped then return equipped end
+
+		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+
+		if not bypassCooldown then
+			local now = os.clock()
+			if (now - lastKnifeEquipTick) < 0.06 then return nil end
+			lastKnifeEquipTick = now
+		end
+
+		if backpack then
+			for _, item in ipairs(backpack:GetChildren()) do
+				if isKnifeTool(item) then
+					pcall(function() hum:EquipTool(item) end)
+					pcall(function() item.Parent = char end)
+					if item.Parent == char then return item end
+				end
+			end
+		end
+
+		return findKnifeEquippedInHand()
+	end
+
+	local function ensureKnifeReadyFirst(sessionId)
+		local inHand = findKnifeEquippedInHand()
+		if inHand then return inHand end
+
+		local existing = findKnifeInBackpackOrChar()
+		if existing then
+			local equipped = equipKnife(sessionId, true)
+			if equipped then return equipped end
+		end
+
+		while sessionId == killKnifeSessionId do
+			if sessionId ~= killKnifeSessionId then return nil end
+			if not findKnifeInBackpackOrChar() then
+				grabKnife()
+			end
+			local equipped = equipKnife(sessionId, true)
+			if equipped then return equipped end
+			task.wait(KNIFE_RETRY_INTERVAL)
+		end
+
+		return nil
+	end
+
+	local function performKnifeAttack(knife, targetPlr, targetChar, targetRoot)
+		if not targetRoot or hasTargetForceField(targetChar) then return end
+
+		local now = os.clock()
+		if (now - lastKnifeHitTick) < 0.02 then return end
+		lastKnifeHitTick = now
+
+		if knife then
+			pcall(function() knife:Activate() end)
+			for _, desc in ipairs(knife:GetDescendants()) do
+				if desc:IsA("RemoteEvent") then
+					pcall(function()
+						desc:FireServer(targetRoot.Position, targetRoot)
+						desc:FireServer(targetPlr, targetRoot)
+						desc:FireServer({ Position = targetRoot.Position, Hit = targetRoot, Target = targetRoot })
+					end)
+				elseif desc:IsA("RemoteFunction") then
+					pcall(function()
+						desc:InvokeServer(targetRoot.Position, targetRoot)
+					end)
+				end
+			end
+		end
+
+		local meleeEvent = findHvhMeleeEvent()
+		if meleeEvent and meleeEvent:IsA("RemoteEvent") and targetPlr then
+			pcall(function()
+				meleeEvent:FireServer(targetPlr, 1, 1)
+			end)
+		end
+	end
+
+	-- ==================================================================
+	-- FAST RESPAWN
+	-- ==================================================================
 	local function fastRespawnTeleport(char)
 		local root = getHvhRoot(char)
 		if not root or fastRespawnActive then return end
@@ -18489,6 +19073,9 @@ pcall(function()
 
 	startFastRespawnProtection()
 
+	-- ==================================================================
+	-- STOP / START — AUTO HVH V2
+	-- ==================================================================
 	local function stopAutoHvhV2()
 		autoHvhV2Enabled = false
 		hvhSessionToken += 1
@@ -18503,6 +19090,7 @@ pcall(function()
 		returnFramesLeft = 0
 		currentHvhTpOffset = UNDER_TARGET_OFFSET
 		activeHvhTarget = nil
+		wallbangPending = nil
 		clearClone()
 		setHvhInvisibleBypass(false)
 		if cloneLockConn then
@@ -18536,6 +19124,7 @@ pcall(function()
 		currentVoidOffset = Vector3.zero
 		currentVoidYawDeg = 0
 		activeHvhTarget = nil
+		wallbangPending = nil
 		buildAntiKillPoints()
 		resolveHvhTarget()
 
@@ -18778,984 +19367,9 @@ pcall(function()
 		end)
 	end
 
-	if cloneCharAddedConn then
-		pcall(function() cloneCharAddedConn:Disconnect() end)
-		cloneCharAddedConn = nil
-	end
-
-	cloneCharAddedConn = LocalPlayer.CharacterAdded:Connect(function()
-		clearClone()
-		if autoHvhV2Enabled and cloneActive then
-			task.wait(0.15)
-			if autoHvhV2Enabled and cloneActive then
-				startFrameLock()
-			end
-		end
-	end)
-
-	pcall(function()
-		targetMenuTab:CreateToggle({
-			Title = "Auto HvH V2 [BEST]",
-			Default = false,
-			Callback = function(state)
-				if state then
-					startAutoHvhV2()
-				else
-					stopAutoHvhV2()
-				end
-			end,
-		})
-	end)
-end)
-
-
-local function attach(Part, TargetPart)
-	if sethiddenproperty and InstanceHandle and Part then
-		pcall(function()
-			sethiddenproperty(Part, "PhysicsRepRootRef", InstanceHandle.new(TargetPart or Part))
-		end)
-	end
-end
-
-local function detach(Part)
-	if sethiddenproperty and Part then
-		pcall(function()
-			sethiddenproperty(Part, "PhysicsRepRootRef", nil)
-		end)
-	end
-end
-
-local KNIFE_URL = "https://raw.githubusercontent.com/swat07script77/Script-Prison-life-/refs/heads/main/Auto%20knife"
-
-local KNIFE_CONFIG = {
-	Names = { "knife", "faca" },
-}
-
-pcall(function()
-	local Players = game:GetService("Players")
-	local ReplicatedStorage = game:GetService("ReplicatedStorage")
-	local RunService = game:GetService("RunService")
-	local Workspace = game:GetService("Workspace")
-
-	local LocalPlayer = Players.LocalPlayer
-	local AdminTab = AdminTab or rawget(_G, "AdminTab") or rawget(_G, "adminTab")
-	local existingAntiTab = rawget(_G, "SwatAntiTab")
-	if not existingAntiTab and type(rawget(_G, "AntiTab")) == "table" then
-		existingAntiTab = rawget(_G, "AntiTab")
-	end
-	local targetMenuTab = AdminTab or existingAntiTab
-	if not targetMenuTab then return end
-
-	local TARGET_POSITION = Vector3.new(-542.9, -20.0, 2121.8)
-	local PROXIMITY_THRESHOLD = 7
-	local SAFE_RETURN_DISTANCE = 10
-	local BELOW_HEIGHT_THRESHOLD = 1.5
-	local TP_INTERVAL = 1
-	local STAY_DURATION = 1
-	local RETURN_RETRY_FRAMES = 4
-	local UNDER_TARGET_OFFSET = Vector3.new(-4, -6, -3)
-	local ATTACK_RUN_PHASE_DURATION = 0.3
-	local KNIFE_RETRY_INTERVAL = 1
-
-	local killKnifeEnabled = false
-	local killKnifeStopOnTargetDeath = false
-	local killKnifeSessionId = 0
-	local killKnifeLoopConn = nil
-	local killKnifeDiedConn = nil
-	local killKnifeTask = nil
-	local hvhSavedPos = nil
-	local hvhTargetWasAlive = false
-	local hvhSavedPartsState = {}
-	local knifeAcquiring = false
-	local hvhSteppingBypass = false
-	local hvhSavedCamOffset = Vector3.zero
-	local lastKnifeHitTick = 0
-	local lastHvhJuiceTick = 0
-	local lastHvhArrestTick = 0
-	local lastKnifeEquipTick = 0
-	local lastHvhTpTick = 0
-	local lastVoidSpinTick = 0
-	local lastPhaseSwitchTick = 0
-	local isAttackPhase = true
-	local currentHvhTpOffset = UNDER_TARGET_OFFSET
-	local currentVoidOffset = Vector3.zero
-	local currentVoidYawDeg = 0
-	local activeHvhTarget = nil
-	local cachedHvhMeleeEvent = nil
-
-	local cloneActive = false
-	local cloneLockConn = nil
-	local cloneCharAddedConn = nil
-	local currentClone = nil
-	local latestOriginCF = nil
-	local latestTargetCF = nil
-
-	local savedReturnCFrame = nil
-	local savedHipHeight = nil
-	local isEvading = false
-	local lockedTargetPlayer = nil
-	local noThreatSinceTick = nil
-	local pendingReturnCF = nil
-	local returnFramesLeft = 0
-	local waitingTargetRespawnAndKill = false
-	local antiKillPoints = nil
-
-		local function buildAntiKillPoints()
-		local pts = {
-			Vector3.new(-943.46, -19.0, 2063.63),
-			Vector3.new(-948.20, -19.0, 2094.79),
-			Vector3.new(918.77, -19.0, 2379.07),
-			Vector3.new(821.42, -19.0, 2479.51),
-			Vector3.new(829.26, -19.0, 2242.13),
-		}
-		local rp = RaycastParams.new()
-		rp.FilterType = (Enum.RaycastFilterType and Enum.RaycastFilterType.Exclude) or Enum.RaycastFilterType.Blacklist
-		rp.RespectCanCollide = true
-		local ignore = {}
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p.Character then table.insert(ignore, p.Character) end
-		end
-		for _, folderName in ipairs({ "CarContainer", "Cars", "Vehicles" }) do
-			local f = Workspace:FindFirstChild(folderName)
-			if f then table.insert(ignore, f) end
-		end
-		rp.FilterDescendantsInstances = ignore
-		for _, d in ipairs(Workspace:GetDescendants()) do
-			if d:IsA("SpawnLocation") and d.Position.Y >= 68 and d.Position.Y <= 165 then
-				table.insert(pts, Vector3.new(d.Position.X + (d.Size.X * 0), -19.0, d.Position.Z + (d.Size.Z * 0)))
-			end
-		end
-		local zones = {
-			{ 750, 960, 2230, 2500 },
-			{ 500, 730, 2230, 2460 },
-			{ -965, -895, 2045, 2120 },
-			{ -720, 440, 2120, 2420 },
-		}
-		for _, z in ipairs(zones) do
-			for _ = 1, 9 do
-				local x = math.random(z[1], z[2])
-				local zv = math.random(z[3], z[4])
-				local hit = Workspace:Raycast(Vector3.new(x, 260, zv), Vector3.new(0, -200, 0), rp)
-				if hit and hit.Instance and hit.Instance.CanCollide and hit.Normal.Y >= 0.78 then
-					local pos = Vector3.new(hit.Position.X, -19.0, hit.Position.Z)
-					if pos.Y >= -25 and pos.Y <= -10 then
-						local headClear = Workspace:Raycast(pos + Vector3.new(0, 1.5, 0), Vector3.new(0, 7, 0), rp)
-						if not headClear then table.insert(pts, pos) end
-					end
-				end
-			end
-		end
-		antiKillPoints = pts
-		return pts
-	end
-
-	local function getHvhRoot(char)
-		if not char then return nil end
-		return char:FindFirstChild("HumanoidRootPart")
-			or char:FindFirstChild("Torso")
-			or char:FindFirstChild("UpperTorso")
-	end
-
-	local function getHvhHead(char)
-		if not char then return nil end
-		local head = char:FindFirstChild("Head")
-		if head and head:IsA("BasePart") then
-			return head
-		end
-		return nil
-	end
-
-	local function getHvhHumanoid(char)
-		if not char then return nil end
-		return char:FindFirstChildOfClass("Humanoid") or char:FindFirstChild("Humanoid")
-	end
-
-	local function clearClone()
-		latestOriginCF = nil
-		latestTargetCF = nil
-		if currentClone then
-			pcall(function()
-				if currentClone.Parent then
-					currentClone:Destroy()
-				end
-			end)
-			currentClone = nil
-		end
-	end
-
-	local function hideCloneVisuals(clone)
-		if not clone then return end
-		for _, desc in ipairs(clone:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				desc.Transparency = 1
-				desc.LocalTransparencyModifier = 1
-				desc.CanCollide = false
-				desc.CanTouch = false
-				desc.CanQuery = false
-				desc.Anchored = true
-				desc.AssemblyLinearVelocity = Vector3.zero
-				desc.AssemblyAngularVelocity = Vector3.zero
-			elseif desc:IsA("Decal") or desc:IsA("Texture") then
-				desc.Transparency = 1
-			elseif desc:IsA("Script")
-				or desc:IsA("LocalScript")
-				or desc:IsA("Humanoid")
-				or desc:IsA("BillboardGui")
-				or desc:IsA("Highlight")
-				or desc:IsA("SelectionBox") then
-				pcall(function() desc:Destroy() end)
-			end
-		end
-	end
-
-	local function ensureInvisibleClone(char, cf)
-		if not char or not cf then return nil end
-		if currentClone and currentClone.Parent then
-			pcall(function()
-				hideCloneVisuals(currentClone)
-				currentClone:PivotTo(cf)
-			end)
-			return currentClone
-		end
-
-		clearClone()
-
-		local ok, clone = pcall(function()
-			char.Archivable = true
-			local c = char:Clone()
-			char.Archivable = false
-			return c
-		end)
-		if not ok or not clone then return nil end
-
-		hideCloneVisuals(clone)
-
-		pcall(function()
-			clone.Name = LocalPlayer.Name .. "_InvisibleLockedClone"
-			clone:PivotTo(cf)
-			clone.Parent = Workspace
-		end)
-
-		currentClone = clone
-		return clone
-	end
-
-	local function isLocalCriminal()
-		if not LocalPlayer then return false end
-		if LocalPlayer.Team then
-			local tName = string.lower(tostring(LocalPlayer.Team.Name))
-			if string.find(tName, "crimin", 1, true) or string.find(tName, "crim", 1, true) then
-				return true
-			end
-		end
-		if LocalPlayer.TeamColor then
-			local tcName = string.lower(tostring(LocalPlayer.TeamColor.Name))
-			if string.find(tcName, "red", 1, true) or string.find(tcName, "maroon", 1, true) or string.find(tcName, "crimin", 1, true) then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function hasOwnShield(char)
-		if not char then return false end
-		for _, desc in ipairs(char:GetDescendants()) do
-			if desc:IsA("ForceField") then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function shouldWaitOwnShield(char)
-		return isLocalCriminal() and hasOwnShield(char)
-	end
-
-	local function waitUntilOwnShieldEnds(sessionId)
-		while killKnifeEnabled and sessionId == killKnifeSessionId do
-			local char = LocalPlayer.Character
-			local hum = getHvhHumanoid(char)
-			if not char or not hum or hum.Health <= 0 then
-				return false
-			end
-			if not shouldWaitOwnShield(char) then
-				return true
-			end
-			task.wait(0.05)
-		end
-		return false
-	end
-
-	local function hasTargetForceField(char)
-		if not char then return false end
-		for _, desc in ipairs(char:GetDescendants()) do
-			if desc:IsA("ForceField") then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function applyHeightSupport(myRoot, myHum, referencePos)
-		if not myRoot or not myRoot.Parent then return end
-		pcall(function()
-			local vel = myRoot.AssemblyLinearVelocity
-			myRoot.AssemblyLinearVelocity = Vector3.new(vel.X, 0, vel.Z)
-
-			if referencePos and myRoot.Position.Y < (referencePos.Y - 2) then
-				local cur = myRoot.CFrame
-				myRoot.CFrame = CFrame.new(cur.X, referencePos.Y, cur.Z) * cur.Rotation
-			end
-		end)
-	end
-
-	local function restoreHeightSupport(myHum)
-		pcall(function()
-			if myHum and myHum.Parent and savedHipHeight ~= nil then
-				myHum.HipHeight = savedHipHeight
-			end
-		end)
-		savedHipHeight = nil
-	end
-
-	local function isPlayerBelowMe(myRoot, otherRoot)
-		if not myRoot or not otherRoot then return false end
-		return (myRoot.Position.Y - otherRoot.Position.Y) >= BELOW_HEIGHT_THRESHOLD
-	end
-
-	local function isSuspiciousHackerTarget(myRoot, targetChar, targetRoot, targetHum)
-		if not myRoot or not targetChar or not targetRoot or not targetHum then return false end
-		local vel = targetRoot.AssemblyLinearVelocity
-		local horizSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-		local dist = (myRoot.Position - targetRoot.Position).Magnitude
-		local toMe = (myRoot.Position - targetRoot.Position)
-		local movingTowardMe = (horizSpeed > 38 and dist <= 28 and (vel.Unit:Dot(toMe.Unit) > 0.65))
-		local weirdState = targetHum.PlatformStand or (math.abs(vel.Y) > 75) or (horizSpeed > 95)
-		return movingTowardMe or weirdState
-	end
-
-	local function getClosestThreat(myRoot)
-		if not myRoot then return nil, math.huge end
-		local closestPlr = nil
-		local closestDist = math.huge
-		local myPos = myRoot.Position
-
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr.Parent then
-				local otherChar = plr.Character
-				local otherHum = getHvhHumanoid(otherChar)
-				local otherRoot = getHvhRoot(otherChar)
-
-				if otherChar and otherHum and otherHum.Health > 0 and otherRoot and isPlayerBelowMe(myRoot, otherRoot) then
-					local dist = (otherRoot.Position - myPos).Magnitude
-					if dist < closestDist then
-						closestDist = dist
-						closestPlr = plr
-					end
-				end
-			end
-		end
-
-		return closestPlr, closestDist
-	end
-
-	local function returnToSavedPosition(myRoot, myHum)
-		local targetCF = savedReturnCFrame
-		savedReturnCFrame = nil
-		isEvading = false
-		noThreatSinceTick = nil
-		restoreHeightSupport(myHum)
-
-		if targetCF and myRoot and myRoot.Parent then
-			pendingReturnCF = targetCF
-			returnFramesLeft = RETURN_RETRY_FRAMES
-			pcall(function()
-				myRoot.AssemblyLinearVelocity = Vector3.zero
-				myRoot.AssemblyAngularVelocity = Vector3.zero
-				myRoot.CFrame = targetCF
-			end)
-		end
-	end
-
-	local function getVoidTurnAndRandomCFrame(now)
-		if (now - lastVoidSpinTick) >= 0.025 then
-			lastVoidSpinTick = now
-			local angle = math.random() * math.pi * 2
-			local radius = math.random(2, 7)
-			currentVoidOffset = Vector3.new(
-				math.cos(angle) * radius,
-				0,
-				math.sin(angle) * radius
-			)
-			local turnDir = (math.random() < 0.5) and -1 or 1
-			currentVoidYawDeg = (currentVoidYawDeg + (turnDir * math.random(35, 85))) % 360
-		end
-		local pos = TARGET_POSITION + currentVoidOffset
-		return CFrame.new(pos.X, TARGET_POSITION.Y, pos.Z) * CFrame.Angles(0, math.rad(currentVoidYawDeg), 0)
-	end
-
-	local function setHvhInvisibleBypass(active, refPart)
-		local char = LocalPlayer.Character
-		if not char then return end
-		local myRoot = getHvhRoot(char)
-		local myHum = getHvhHumanoid(char)
-
-		if active then
-			if myRoot then
-				attach(myRoot, refPart or myRoot)
-			end
-			for _, desc in ipairs(char:GetDescendants()) do
-				if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
-					if not hvhSavedPartsState[desc] then
-						hvhSavedPartsState[desc] = {
-							Transparency = desc.Transparency,
-							LocalTransparencyModifier = desc.LocalTransparencyModifier,
-							CanCollide = desc.CanCollide
-						}
-					end
-					pcall(function()
-						desc.LocalTransparencyModifier = 1
-						desc.Transparency = 0.5
-						desc.CanCollide = false
-					end)
-				elseif desc:IsA("Decal") or desc:IsA("Texture") then
-					if not hvhSavedPartsState[desc] then
-						hvhSavedPartsState[desc] = { Transparency = desc.Transparency }
-					end
-					pcall(function()
-						desc.Transparency = 1
-					end)
-				end
-			end
-		else
-			if myRoot then
-				detach(myRoot)
-			end
-			if myHum and myHum.Parent and not hvhSteppingBypass then
-				pcall(function()
-					myHum.CameraOffset = hvhSavedCamOffset
-				end)
-			end
-			for obj, state in pairs(hvhSavedPartsState) do
-				if obj and obj.Parent then
-					pcall(function()
-						if state.Transparency ~= nil then
-							obj.Transparency = state.Transparency
-						end
-						if state.LocalTransparencyModifier ~= nil then
-							obj.LocalTransparencyModifier = state.LocalTransparencyModifier
-						end
-						if state.CanCollide ~= nil then
-							obj.CanCollide = state.CanCollide
-						end
-					end)
-				end
-				hvhSavedPartsState[obj] = nil
-			end
-		end
-	end
-
-	local function isTargetValid(plr)
-		if not plr or plr == LocalPlayer or not plr.Parent then return false end
-		local char = plr.Character
-		local root = getHvhRoot(char)
-		local hum = getHvhHumanoid(char)
-		return char ~= nil and root ~= nil and hum ~= nil and hum.Health > 0
-	end
-
-	local function resolveHvhTarget()
-		if activeHvhTarget and activeHvhTarget.Parent then
-			if isTargetValid(activeHvhTarget) then
-				return activeHvhTarget
-			end
-			return activeHvhTarget
-		end
-
-		local sel = rawget(_G, "SwatAdminSelectedTarget") or selectedTargetName
-		if type(sel) == "table" then
-			sel = sel[1]
-		end
-
-		if sel and tostring(sel) ~= "" then
-			local usernameMatch = string.match(tostring(sel), "@([^%)]+)")
-			if usernameMatch then
-				local found = Players:FindFirstChild(usernameMatch)
-				if found and found ~= LocalPlayer then
-					activeHvhTarget = found
-					return found
-				end
-			end
-
-			for _, other in ipairs(Players:GetPlayers()) do
-				if other ~= LocalPlayer then
-					local label = other.DisplayName .. " (@" .. other.Name .. ")"
-					if label == sel or other.Name == sel or other.DisplayName == sel then
-						activeHvhTarget = other
-						return other
-					end
-				end
-			end
-		end
-
-		for _, other in ipairs(Players:GetPlayers()) do
-			if isTargetValid(other) then
-				activeHvhTarget = other
-				return other
-			end
-		end
-
-		return nil
-	end
-
-	local function computeLockData(char, targetPlr)
-		if not char or not targetPlr or not targetPlr.Character then
-			return nil, nil, nil
-		end
-		local tHRP = getHvhRoot(targetPlr.Character)
-		if not tHRP then
-			return nil, nil, nil
-		end
-
-		local tHead = getHvhHead(targetPlr.Character)
-		local aimPos = (tHead and tHead.Position) or tHRP.Position
-		local vel = tHRP.AssemblyLinearVelocity or Vector3.zero
-		local predicted = aimPos + (vel * 0.03)
-
-		local offset = currentHvhTpOffset or UNDER_TARGET_OFFSET
-		local lockedPos = tHRP.Position + offset
-		local cloneCF = CFrame.lookAt(lockedPos, predicted)
-		local clone = ensureInvisibleClone(char, cloneCF)
-		if not clone then
-			return nil, nil, nil
-		end
-
-		local cloneRoot = clone:FindFirstChild("HumanoidRootPart")
-		local shotOriginPos = (cloneRoot and cloneRoot.Position) or lockedPos
-		local originCF = CFrame.lookAt(shotOriginPos, predicted)
-		local targetCF = CFrame.new(predicted)
-
-		return clone, originCF, targetCF
-	end
-
-	local function startFrameLock(sessionId)
-		if cloneLockConn then
-			pcall(function() cloneLockConn:Disconnect() end)
-			cloneLockConn = nil
-		end
-
-		cloneLockConn = RunService.Heartbeat:Connect(function()
-			if not cloneActive or not killKnifeEnabled or sessionId ~= killKnifeSessionId then return end
-			pcall(function()
-				local char = LocalPlayer.Character
-				local hum = getHvhHumanoid(char)
-				if not char or not hum or hum.Health <= 0 then
-					clearClone()
-					return
-				end
-
-				local targetPlr = resolveHvhTarget()
-				if not isTargetValid(targetPlr) then
-					clearClone()
-					return
-				end
-
-				local clone, originCF, targetCF = computeLockData(char, targetPlr)
-				if clone and originCF and targetCF then
-					latestOriginCF = originCF
-					latestTargetCF = targetCF
-				else
-					clearClone()
-				end
-			end)
-		end)
-	end
-
-	local function isKnifeName(nameStr)
-		if not nameStr then return false end
-		local lower = string.lower(tostring(nameStr))
-		for _, alias in ipairs(KNIFE_CONFIG.Names) do
-			if string.find(lower, alias, 1, true) ~= nil then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function isKnifeTool(tool)
-		if not tool or not tool:IsA("Tool") then return false end
-		return isKnifeName(tool.Name)
-	end
-
-	local function findKnifeEquippedInHand()
-		local char = LocalPlayer.Character
-		if not char then return nil end
-		for _, child in ipairs(char:GetChildren()) do
-			if isKnifeTool(child) then
-				return child
-			end
-		end
-		return nil
-	end
-
-	local function findKnifeInBackpackOrChar()
-		local char = LocalPlayer.Character
-		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-		if char then
-			for _, child in ipairs(char:GetChildren()) do
-				if isKnifeTool(child) then
-					return child
-				end
-			end
-		end
-		if backpack then
-			for _, item in ipairs(backpack:GetChildren()) do
-				if isKnifeTool(item) then
-					return item
-				end
-			end
-		end
-		return nil
-	end
-
-	local function acquireKnifeFromUrl(sessionId)
-		if findKnifeInBackpackOrChar() then
-			return true
-		end
-		if knifeAcquiring then
-			return false
-		end
-		if sessionId ~= nil and sessionId ~= killKnifeSessionId then
-			return false
-		end
-		knifeAcquiring = true
-
-		pcall(function()
-			local src = game:HttpGet(KNIFE_URL)
-			local fn = loadstring(src)
-			if type(fn) == "function" then
-				fn()
-			end
-		end)
-
-		task.wait(0.05)
-		knifeAcquiring = false
-		return findKnifeInBackpackOrChar() ~= nil
-	end
-
-	local function equipKnife(sessionId, bypassCooldown)
-		local char = LocalPlayer.Character
-		local hum = getHvhHumanoid(char)
-		if not char or not hum then return nil end
-
-		local equipped = findKnifeEquippedInHand()
-		if equipped then
-			return equipped
-		end
-
-		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-
-		if not bypassCooldown then
-			local now = os.clock()
-			if (now - lastKnifeEquipTick) < 0.06 then
-				return nil
-			end
-			lastKnifeEquipTick = now
-		end
-
-		if backpack then
-			for _, item in ipairs(backpack:GetChildren()) do
-				if isKnifeTool(item) then
-					pcall(function()
-						hum:EquipTool(item)
-					end)
-					pcall(function()
-						item.Parent = char
-					end)
-					if item.Parent == char then
-						return item
-					end
-				end
-			end
-		end
-
-		if acquireKnifeFromUrl(sessionId) and backpack then
-			for _, item in ipairs(backpack:GetChildren()) do
-				if isKnifeTool(item) then
-					pcall(function()
-						hum:EquipTool(item)
-					end)
-					pcall(function()
-						item.Parent = char
-					end)
-					if item.Parent == char then
-						return item
-					end
-				end
-			end
-		end
-
-		return findKnifeEquippedInHand()
-	end
-
-	local function ensureKnifeReadyFirst(sessionId)
-		local inHand = findKnifeEquippedInHand()
-		if inHand then
-			return inHand
-		end
-
-		local existing = findKnifeInBackpackOrChar()
-		if existing then
-			local equipped = equipKnife(sessionId, true)
-			if equipped then
-				return equipped
-			end
-		end
-
-		while sessionId == killKnifeSessionId do
-			if not findKnifeInBackpackOrChar() then
-				acquireKnifeFromUrl(sessionId)
-			end
-			if sessionId ~= killKnifeSessionId then
-				return nil
-			end
-			local equipped = equipKnife(sessionId, true)
-			if equipped then
-				return equipped
-			end
-			task.wait(KNIFE_RETRY_INTERVAL)
-		end
-
-		return nil
-	end
-
-	local function findHvhMeleeEvent()
-		if cachedHvhMeleeEvent and cachedHvhMeleeEvent.Parent then
-			return cachedHvhMeleeEvent
-		end
-		local direct = ReplicatedStorage:FindFirstChild("meleeEvent")
-		if direct and direct:IsA("RemoteEvent") then
-			cachedHvhMeleeEvent = direct
-			return direct
-		end
-		for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-			if desc:IsA("RemoteEvent") and string.lower(desc.Name) == "meleeevent" then
-				cachedHvhMeleeEvent = desc
-				return desc
-			end
-		end
-		return nil
-	end
-
-	local function performKnifeAttack(knife, targetPlr, targetChar, targetRoot)
-		if not targetRoot or hasTargetForceField(targetChar) then return end
-
-		local now = os.clock()
-		if (now - lastKnifeHitTick) < 0.02 then return end
-		lastKnifeHitTick = now
-
-		if knife then
-			pcall(function()
-				knife:Activate()
-			end)
-			for _, desc in ipairs(knife:GetDescendants()) do
-				if desc:IsA("RemoteEvent") then
-					pcall(function()
-						desc:FireServer(targetRoot.Position, targetRoot)
-						desc:FireServer(targetPlr, targetRoot)
-						desc:FireServer({ Position = targetRoot.Position, Hit = targetRoot, Target = targetRoot })
-					end)
-				elseif desc:IsA("RemoteFunction") then
-					pcall(function()
-						desc:InvokeServer(targetRoot.Position, targetRoot)
-					end)
-				end
-			end
-		end
-
-		local meleeEvent = findHvhMeleeEvent()
-		if meleeEvent and meleeEvent:IsA("RemoteEvent") and targetPlr then
-			pcall(function()
-				meleeEvent:FireServer(targetPlr, 1, 1)
-			end)
-		end
-	end
-
-	local function performAutoJuice(targetPlr, targetRoot)
-		local char = LocalPlayer.Character
-		local myRoot = getHvhRoot(char)
-		if not targetPlr or not myRoot or not targetRoot then return end
-		if hasTargetForceField(targetPlr.Character) then return end
-		if (myRoot.Position - targetRoot.Position).Magnitude > 14 then return end
-
-		local now = os.clock()
-		if (now - lastHvhJuiceTick) < 0.05 then return end
-		lastHvhJuiceTick = now
-
-		local meleeEvent = findHvhMeleeEvent()
-		if meleeEvent and meleeEvent:IsA("RemoteEvent") then
-			pcall(function()
-				meleeEvent:FireServer(targetPlr, 1, 1)
-			end)
-		end
-	end
-
-	local function performAutoPunch(targetChar, targetRoot)
-		local char = LocalPlayer.Character
-		local hum = getHvhHumanoid(char)
-		local myRoot = getHvhRoot(char)
-		if not char or not hum or not myRoot or not targetRoot then return end
-		if hasTargetForceField(targetChar) then return end
-
-		if (myRoot.Position - targetRoot.Position).Magnitude <= 14 then
-			for _, tool in ipairs(char:GetChildren()) do
-				if tool:IsA("Tool") then
-					pcall(function()
-						tool:Activate()
-					end)
-				end
-			end
-			for _, plrItem in ipairs(char:GetDescendants()) do
-				if plrItem:IsA("RemoteEvent") and (string.find(string.lower(plrItem.Name), "punch", 1, true) or string.find(string.lower(plrItem.Name), "hit", 1, true) or string.find(string.lower(plrItem.Name), "melee", 1, true)) then
-					pcall(function()
-						plrItem:FireServer(targetChar, targetRoot)
-					end)
-				end
-			end
-		end
-	end
-
-	local function performAutoArrest(targetPlr, targetRoot)
-		local char = LocalPlayer.Character
-		local myRoot = getHvhRoot(char)
-		if not targetPlr or not myRoot or not targetRoot then return end
-		if (myRoot.Position - targetRoot.Position).Magnitude > 16 then return end
-
-		local now = os.clock()
-		if (now - lastHvhArrestTick) < 0.08 then return end
-		lastHvhArrestTick = now
-
-		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-		local arrestRemote = remotes and (remotes:FindFirstChild("ArrestPlayer") or remotes:FindFirstChild("Arrest") or remotes:FindFirstChild("InteractWithItem"))
-		if arrestRemote then
-			if arrestRemote:IsA("RemoteEvent") then
-				pcall(function()
-					arrestRemote:FireServer(targetPlr, 1)
-					arrestRemote:FireServer(targetPlr)
-					arrestRemote:FireServer(targetRoot)
-				end)
-			elseif arrestRemote:IsA("RemoteFunction") then
-				task.spawn(function()
-					pcall(function()
-						arrestRemote:InvokeServer(targetPlr, 1)
-					end)
-				end)
-			end
-		end
-	end
-
-	local function pickUnderOffset()
-		return UNDER_TARGET_OFFSET
-	end
-
-	local function teleportAntiKillInstant(myRoot, myHum, moveGoalPos)
-		if not antiKillPoints or #antiKillPoints == 0 then
-			buildAntiKillPoints()
-		end
-		applyHeightSupport(myRoot, myHum, nil)
-		if antiKillPoints and #antiKillPoints > 0 and myRoot and myRoot.Parent then
-			local pt = antiKillPoints[math.random(1, #antiKillPoints)]
-			if pt then
-				myRoot.AssemblyLinearVelocity = Vector3.zero
-				myRoot.AssemblyAngularVelocity = Vector3.zero
-				myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
-			end
-		end
-		if myHum and myHum.Parent then
-			if myHum.WalkSpeed < 28 then
-				myHum.WalkSpeed = 28
-			end
-			if moveGoalPos then
-				myHum:MoveTo(moveGoalPos)
-			end
-		end
-	end
-
-	local function restoreOriginalUserPosition(returnCF)
-		if not returnCF then return end
-		local char = LocalPlayer.Character
-		local root = getHvhRoot(char)
-		local hum = getHvhHumanoid(char)
-		if not char or not hum or hum.Health <= 0 then return end
-		hvhSteppingBypass = false
-		restoreHeightSupport(hum)
-		if hum and hum.Parent then
-			pcall(function()
-				hum.CameraOffset = hvhSavedCamOffset
-			end)
-		end
-		if root and root.Parent then
-			pendingReturnCF = returnCF
-			returnFramesLeft = RETURN_RETRY_FRAMES
-			pcall(function()
-				root.AssemblyLinearVelocity = Vector3.zero
-				root.AssemblyAngularVelocity = Vector3.zero
-				root.CFrame = returnCF
-			end)
-			task.spawn(function()
-				for _ = 1, 6 do
-					task.wait(0.05)
-					local cChar = LocalPlayer.Character
-					local cHum = getHvhHumanoid(cChar)
-					local cRoot = getHvhRoot(cChar)
-					if cChar and cHum and cHum.Health > 0 and cRoot and cRoot.Parent and not killKnifeEnabled then
-						pcall(function()
-							cRoot.AssemblyLinearVelocity = Vector3.zero
-							cRoot.AssemblyAngularVelocity = Vector3.zero
-							cRoot.CFrame = returnCF
-						end)
-					end
-				end
-			end)
-		end
-	end
-
-	local function stopKillKnifeSystem(shouldReturnPos)
-		local posToRestore = (shouldReturnPos ~= false) and (savedReturnCFrame or hvhSavedPos) or nil
-		killKnifeSessionId = killKnifeSessionId + 1
-		killKnifeEnabled = false
-		killKnifeStopOnTargetDeath = false
-		cloneActive = false
-		hvhTargetWasAlive = false
-		hvhSteppingBypass = false
-		waitingTargetRespawnAndKill = false
-		isEvading = false
-		savedReturnCFrame = nil
-		lockedTargetPlayer = nil
-		pendingReturnCF = nil
-		returnFramesLeft = 0
-		currentHvhTpOffset = UNDER_TARGET_OFFSET
-		activeHvhTarget = nil
-		clearClone()
-		setHvhInvisibleBypass(false)
-		if killKnifeDiedConn then
-			pcall(function() killKnifeDiedConn:Disconnect() end)
-			killKnifeDiedConn = nil
-		end
-		if cloneLockConn then
-			pcall(function() cloneLockConn:Disconnect() end)
-			cloneLockConn = nil
-		end
-		if killKnifeLoopConn then
-			pcall(function() killKnifeLoopConn:Disconnect() end)
-			killKnifeLoopConn = nil
-		end
-		killKnifeTask = nil
-		if posToRestore then
-			restoreOriginalUserPosition(posToRestore)
-		end
-		hvhSavedPos = nil
-	end
-
+	-- ==================================================================
+	-- STOP / START — KILL KNIFE (com re-liga automática no respawn)
+	-- ==================================================================
 	local function bindLocalDeathWatcher(sessionId)
 		if killKnifeDiedConn then
 			pcall(function() killKnifeDiedConn:Disconnect() end)
@@ -19763,20 +19377,42 @@ pcall(function()
 		end
 		local char = LocalPlayer.Character
 		local hum = getHvhHumanoid(char)
-		if hum then
-			killKnifeDiedConn = hum.Died:Connect(function()
-				if killKnifeEnabled and sessionId == killKnifeSessionId then
-					stopKillKnifeSystem(false)
+		if not hum then return end
+		killKnifeDiedConn = hum.Died:Connect(function()
+			if killKnifeEnabled and sessionId == killKnifeSessionId then
+				-- NÃO desliga killKnifeEnabled. Só limpa o clone/estado.
+				-- O CharacterAdded vai religar o loop após o respawn.
+				cloneActive = false
+				hvhTargetWasAlive = false
+				hvhSteppingBypass = false
+				waitingTargetRespawnAndKill = false
+				isEvading = false
+				savedReturnCFrame = nil
+				lockedTargetPlayer = nil
+				pendingReturnCF = nil
+				returnFramesLeft = 0
+				currentHvhTpOffset = UNDER_TARGET_OFFSET
+				activeHvhTarget = nil
+				clearClone()
+				setHvhInvisibleBypass(false)
+				if cloneLockConn then
+					pcall(function() cloneLockConn:Disconnect() end)
+					cloneLockConn = nil
 				end
-			end)
-		end
+				if killKnifeLoopConn then
+					pcall(function() killKnifeLoopConn:Disconnect() end)
+					killKnifeLoopConn = nil
+				end
+				killKnifeTask = nil
+			end
+		end)
 	end
 
 	local function beginKillKnifeActiveLoop(sessionId)
 		if not killKnifeEnabled or sessionId ~= killKnifeSessionId then return end
 
 		bindLocalDeathWatcher(sessionId)
-		startFrameLock(sessionId)
+		startFrameLock()
 
 		killKnifeLoopConn = RunService.Heartbeat:Connect(function()
 			if not killKnifeEnabled or sessionId ~= killKnifeSessionId then return end
@@ -19785,13 +19421,18 @@ pcall(function()
 			local myRoot = getHvhRoot(myChar)
 			local myHum = getHvhHumanoid(myChar)
 			if not myChar or not myRoot or not myHum or myHum.Health <= 0 then
-				stopKillKnifeSystem(false)
+				-- NÃO desliga killKnifeEnabled. O CharacterAdded religa.
+				cloneActive = false
+				if killKnifeLoopConn then
+					pcall(function() killKnifeLoopConn:Disconnect() end)
+					killKnifeLoopConn = nil
+				end
+				killKnifeTask = nil
 				return
 			end
 
 			if hvhSteppingBypass then return end
 
-			-- Sistema de FF s para criminoso
 			if shouldWaitOwnShield(myChar) then
 				setHvhInvisibleBypass(false)
 				clearClone()
@@ -19823,10 +19464,29 @@ pcall(function()
 			local tHum = getHvhHumanoid(tChar)
 			local targetAliveNow = targetPlr ~= nil and targetPlr.Parent ~= nil and tChar ~= nil and tRoot ~= nil and tHum ~= nil and tHum.Health > 0
 
-			-- Teleporte instantneo (0s) na hora que o alvo morre e ativao simultnea do ciclo (0.3s)
 			if hvhTargetWasAlive and not targetAliveNow then
 				if killKnifeStopOnTargetDeath then
-					stopKillKnifeSystem(true)
+					killKnifeSessionId = killKnifeSessionId + 1
+					killKnifeEnabled = false
+					killKnifeStopOnTargetDeath = false
+					cloneActive = false
+					hvhTargetWasAlive = false
+					hvhSteppingBypass = false
+					waitingTargetRespawnAndKill = false
+					isEvading = false
+					savedReturnCFrame = nil
+					lockedTargetPlayer = nil
+					pendingReturnCF = nil
+					returnFramesLeft = 0
+					currentHvhTpOffset = UNDER_TARGET_OFFSET
+					activeHvhTarget = nil
+					clearClone()
+					setHvhInvisibleBypass(false)
+					if killKnifeLoopConn then
+						pcall(function() killKnifeLoopConn:Disconnect() end)
+						killKnifeLoopConn = nil
+					end
+					killKnifeTask = nil
 					return
 				end
 				hvhTargetWasAlive = false
@@ -19852,9 +19512,7 @@ pcall(function()
 						return
 					else
 						waitingTargetRespawnAndKill = false
-						if myHum.WalkSpeed < 28 then
-							myHum.WalkSpeed = 28
-						end
+						if myHum.WalkSpeed < 28 then myHum.WalkSpeed = 28 end
 						if not isAttackPhase then
 							teleportAntiKillInstant(myRoot, myHum, tRoot.Position)
 						end
@@ -19933,7 +19591,6 @@ pcall(function()
 						isEvading = true
 						lockedTargetPlayer = closestPlr
 						noThreatSinceTick = nil
-						lastHvhTpTick = now
 						applyHeightSupport(myRoot, myHum, TARGET_POSITION)
 						myRoot.AssemblyLinearVelocity = Vector3.zero
 						myRoot.AssemblyAngularVelocity = Vector3.zero
@@ -19995,12 +19652,11 @@ pcall(function()
 				local cChar = LocalPlayer.Character
 				local cHum = getHvhHumanoid(cChar)
 				if not cChar or not cHum or cHum.Health <= 0 then
-					stopKillKnifeSystem(false)
-					return
+					break
 				end
 				if not shouldWaitOwnShield(cChar) and not findKnifeEquippedInHand() then
 					if not findKnifeInBackpackOrChar() then
-						acquireKnifeFromUrl(sessionId)
+						grabKnife()
 					end
 					if killKnifeEnabled and sessionId == killKnifeSessionId then
 						equipKnife(sessionId, false)
@@ -20019,7 +19675,34 @@ pcall(function()
 			preservedPos = startRoot.CFrame
 		end
 
-		stopKillKnifeSystem(false)
+		killKnifeSessionId = killKnifeSessionId + 1
+		killKnifeEnabled = false
+		killKnifeStopOnTargetDeath = false
+		cloneActive = false
+		hvhSteppingBypass = false
+		waitingTargetRespawnAndKill = false
+		isEvading = false
+		savedReturnCFrame = nil
+		lockedTargetPlayer = nil
+		pendingReturnCF = nil
+		returnFramesLeft = 0
+		currentHvhTpOffset = UNDER_TARGET_OFFSET
+		activeHvhTarget = nil
+		clearClone()
+		setHvhInvisibleBypass(false)
+		if killKnifeDiedConn then
+			pcall(function() killKnifeDiedConn:Disconnect() end)
+			killKnifeDiedConn = nil
+		end
+		if cloneLockConn then
+			pcall(function() cloneLockConn:Disconnect() end)
+			cloneLockConn = nil
+		end
+		if killKnifeLoopConn then
+			pcall(function() killKnifeLoopConn:Disconnect() end)
+			killKnifeLoopConn = nil
+		end
+		killKnifeTask = nil
 
 		killKnifeSessionId = killKnifeSessionId + 1
 		local sessionId = killKnifeSessionId
@@ -20035,7 +19718,6 @@ pcall(function()
 		lockedTargetPlayer = nil
 		pendingReturnCF = nil
 		returnFramesLeft = 0
-		lastHvhTpTick = 0
 		lastVoidSpinTick = 0
 		lastPhaseSwitchTick = os.clock()
 		isAttackPhase = true
@@ -20047,26 +19729,29 @@ pcall(function()
 		resolveHvhTarget()
 
 		task.spawn(function()
-			-- 1: se for criminoso com FF, espera o FF acabar antes de ativar
 			if shouldWaitOwnShield(LocalPlayer.Character) then
 				if not waitUntilOwnShieldEnds(sessionId) then
 					if killKnifeEnabled and sessionId == killKnifeSessionId then
-						stopKillKnifeSystem(false)
+						killKnifeEnabled = false
+						cloneActive = false
 					end
 					return
 				end
 			end
 
-			-- 2: pega/equipa a faca primeiro e ativa o loop sem atrasos extras
 			local readyKnife = ensureKnifeReadyFirst(sessionId)
 			if readyKnife and killKnifeEnabled and sessionId == killKnifeSessionId then
 				beginKillKnifeActiveLoop(sessionId)
 			elseif killKnifeEnabled and sessionId == killKnifeSessionId then
-				stopKillKnifeSystem(false)
+				killKnifeEnabled = false
+				cloneActive = false
 			end
 		end)
 	end
 
+	-- ==================================================================
+	-- CHARACTER ADDED (re-liga kill knife loop se estava ON)
+	-- ==================================================================
 	if cloneCharAddedConn then
 		pcall(function() cloneCharAddedConn:Disconnect() end)
 		cloneCharAddedConn = nil
@@ -20074,12 +19759,74 @@ pcall(function()
 
 	cloneCharAddedConn = LocalPlayer.CharacterAdded:Connect(function()
 		clearClone()
+
+		-- se kill knife estava ON quando morreu, re-liga automaticamente após respawn
 		if killKnifeEnabled then
-			stopKillKnifeSystem(false)
+			local wasLoop = not killKnifeStopOnTargetDeath
+
+			if killKnifeDiedConn then
+				pcall(function() killKnifeDiedConn:Disconnect() end)
+				killKnifeDiedConn = nil
+			end
+			if cloneLockConn then
+				pcall(function() cloneLockConn:Disconnect() end)
+				cloneLockConn = nil
+			end
+			if killKnifeLoopConn then
+				pcall(function() killKnifeLoopConn:Disconnect() end)
+				killKnifeLoopConn = nil
+			end
+			killKnifeTask = nil
+
+			cloneActive = false
+			hvhTargetWasAlive = false
+			hvhSteppingBypass = false
+			waitingTargetRespawnAndKill = false
+			isEvading = false
+			savedReturnCFrame = nil
+			lockedTargetPlayer = nil
+			pendingReturnCF = nil
+			returnFramesLeft = 0
+			currentHvhTpOffset = UNDER_TARGET_OFFSET
+			activeHvhTarget = nil
+			setHvhInvisibleBypass(false)
+
+			task.wait(0.3)
+			if killKnifeEnabled then
+				if wasLoop then
+					startKillKnifeSystem(false)
+				else
+					startKillKnifeSystem(true)
+				end
+			end
+			return
+		end
+
+		if autoHvhV2Enabled and cloneActive then
+			task.wait(0.15)
+			if autoHvhV2Enabled and cloneActive then
+				startFrameLock()
+			end
 		end
 	end)
 
-	-- Button: kill knife
+	-- ==================================================================
+	-- UI
+	-- ==================================================================
+	pcall(function()
+		targetMenuTab:CreateToggle({
+			Title = "Auto HvH V2 [BEST]",
+			Default = false,
+			Callback = function(state)
+				if state then
+					startAutoHvhV2()
+				else
+					stopAutoHvhV2()
+				end
+			end,
+		})
+	end)
+
 	pcall(function()
 		targetMenuTab:CreateButton({
 			Title = "kill knife",
@@ -20089,7 +19836,6 @@ pcall(function()
 		})
 	end)
 
-	-- Toggle: kill knife loop
 	pcall(function()
 		targetMenuTab:CreateToggle({
 			Title = "kill knife loop",
@@ -20098,13 +19844,58 @@ pcall(function()
 				if state then
 					startKillKnifeSystem(false)
 				else
-					stopKillKnifeSystem(true)
+					local posToRestore = savedReturnCFrame or hvhSavedPos
+					killKnifeSessionId = killKnifeSessionId + 1
+					killKnifeEnabled = false
+					killKnifeStopOnTargetDeath = false
+					cloneActive = false
+					hvhTargetWasAlive = false
+					hvhSteppingBypass = false
+					waitingTargetRespawnAndKill = false
+					isEvading = false
+					savedReturnCFrame = nil
+					lockedTargetPlayer = nil
+					pendingReturnCF = nil
+					returnFramesLeft = 0
+					currentHvhTpOffset = UNDER_TARGET_OFFSET
+					activeHvhTarget = nil
+					clearClone()
+					setHvhInvisibleBypass(false)
+					if killKnifeDiedConn then
+						pcall(function() killKnifeDiedConn:Disconnect() end)
+						killKnifeDiedConn = nil
+					end
+					if cloneLockConn then
+						pcall(function() cloneLockConn:Disconnect() end)
+						cloneLockConn = nil
+					end
+					if killKnifeLoopConn then
+						pcall(function() killKnifeLoopConn:Disconnect() end)
+						killKnifeLoopConn = nil
+					end
+					killKnifeTask = nil
+					if posToRestore then
+						local char = LocalPlayer.Character
+						local root = getHvhRoot(char)
+						local hum = getHvhHumanoid(char)
+						if char and hum and hum.Health > 0 and root and root.Parent then
+							restoreHeightSupport(hum)
+							pcall(function() hum.CameraOffset = hvhSavedCamOffset end)
+							pendingReturnCF = posToRestore
+							returnFramesLeft = RETURN_RETRY_FRAMES
+							pcall(function()
+								root.AssemblyLinearVelocity = Vector3.zero
+								root.AssemblyAngularVelocity = Vector3.zero
+								root.CFrame = posToRestore
+							end)
+						end
+					end
+					hvhSavedPos = nil
 				end
 			end,
 		})
 	end)
 end)
-
 
 	pcall(function()
 		bringToggleObj = AdminTab:CreateToggle({
@@ -23459,7 +23250,6 @@ pcall(function()
 		})
 	end)
 end)
-
 -- ================= TAB: TEAM =================
 pcall(function()
     local Players = game:GetService("Players")
@@ -23473,7 +23263,6 @@ pcall(function()
 
     local TeamTab = Window:CreateTab("Team", "users")
 
-    -- ========== ATTACH / DETACH ==========
     local InstanceHandle = (getfenv and getfenv().InstanceHandle)
         or (getgenv and getgenv().InstanceHandle)
         or (syn and syn.InstanceHandle)
@@ -23495,22 +23284,21 @@ pcall(function()
         end
     end
 
-    -- ========== CONSTANTS ==========
-    local TARGET_POSITION = Vector3.new(-542.9, -20.0, 2121.8)
     local UNDER_TARGET_OFFSET = Vector3.new(-4, -6, -3)
     local ATTACK_RUN_PHASE_DURATION = 0.3
-    local KNIFE_URL = "https://raw.githubusercontent.com/swat07script77/Script-Prison-life-/refs/heads/main/Auto%20knife"
-    local KNIFE_CONFIG = { Names = { "knife", "faca" } }
-    local KNIFE_RETRY_INTERVAL = 1
-
+    local KNIFE_NAME = "Crude Knife"
+    local KNIFE_GRAB_POSITIONS = {
+        CFrame.new(792.9, 98.2, 2390.8),
+        CFrame.new(705.4, 98.0, 2501.4),
+    }
+    local KNIFE_CONFIG = { Names = { "knife", "faca", "crude" } }
+    local WALLBANG_RANGE = 20
     local GUN_CONFIG = {
         MP5 = { Names = { "mp5" }, Pos = Vector3.new(813.9, 100.9, 2229.1) },
         AK47 = { Names = { "ak-47", "ak47", "ak" }, Pos = Vector3.new(-931.3, 94.4, 2039.6) },
     }
-
     local SLOT_COUNT = 5
 
-    -- ========== HELPERS TEAM ==========
     local function getRootTeam(char)
         if not char then return nil end
         return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
@@ -23571,22 +23359,6 @@ pcall(function()
         return false
     end
 
-    local function shouldWaitOwnShieldTeam(char)
-        return isLocalCriminalTeam() and hasForceFieldTeam(char)
-    end
-
-    local function waitUntilOwnShieldEndsTeam(stopCheckFn)
-        while stopCheckFn and stopCheckFn() do
-            local char = LocalPlayer.Character
-            local hum = getHumanoidTeam(char)
-            if not char or not hum or hum.Health <= 0 then return false end
-            if not shouldWaitOwnShieldTeam(char) then return true end
-            task.wait(0.05)
-        end
-        return false
-    end
-
-    -- ===== LGICA DE ALVO (mesma do Arrest) =====
     local function isTargetInStateTeam(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if not targetPlayer.Parent then return false end
@@ -23618,22 +23390,16 @@ pcall(function()
         return hasHostileTool or isHostile
     end
 
-    -- ===== FILTRO DE ALVO PARA HvH V2 =====
-    -- Se for polcia: s ataca quem est em estado hostil (isTargetInStateTeam)
-    -- Se no for polcia: ataca qualquer um que no seja do mesmo time
     local function canAttackTargetTeam(targetPlayer)
         if not targetPlayer or targetPlayer == LocalPlayer then return false end
         if not targetPlayer.Parent then return false end
         if hasForceFieldTeam(targetPlayer.Character) then return false end
 
         if isPoliceTeam(LocalPlayer) then
-            -- policial: s ataca quem est em estado (prisioneiro/criminoso hostile)
+            if isPoliceTeam(targetPlayer) then return false end
             return isTargetInStateTeam(targetPlayer)
-        else
-            -- no-policial: ataca qualquer um que no seja do mesmo time
-            if isPoliceTeam(LocalPlayer) and isPoliceTeam(targetPlayer) then return false end
-            return true
         end
+        return true
     end
 
     local function buildAntiKillPointsTeam()
@@ -23659,26 +23425,6 @@ pcall(function()
         for _, d in ipairs(Workspace:GetDescendants()) do
             if d:IsA("SpawnLocation") and d.Position.Y >= 68 and d.Position.Y <= 165 then
                 table.insert(pts, Vector3.new(d.Position.X, -19.0, d.Position.Z))
-            end
-        end
-        local zones = {
-            { 750, 960, 2230, 2500 },
-            { 500, 730, 2230, 2460 },
-            { -965, -895, 2045, 2120 },
-            { -720, 440, 2120, 2420 },
-        }
-        for _, z in ipairs(zones) do
-            for _ = 1, 9 do
-                local x = math.random(z[1], z[2])
-                local zv = math.random(z[3], z[4])
-                local hit = Workspace:Raycast(Vector3.new(x, 260, zv), Vector3.new(0, -200, 0), rp)
-                if hit and hit.Instance and hit.Instance.CanCollide and hit.Normal.Y >= 0.78 then
-                    local pos = Vector3.new(hit.Position.X, -19.0, hit.Position.Z)
-                    if pos.Y >= -25 and pos.Y <= -10 then
-                        local headClear = Workspace:Raycast(pos + Vector3.new(0, 1.5, 0), Vector3.new(0, 7, 0), rp)
-                        if not headClear then table.insert(pts, pos) end
-                    end
-                end
             end
         end
         return pts
@@ -23714,8 +23460,28 @@ pcall(function()
         return nil
     end
 
+    local function getPlayerListTeam()
+        if type(_G.SwatGetFilteredPlayerList) == "function" then
+            local ok, list = pcall(_G.SwatGetFilteredPlayerList)
+            if ok and type(list) == "table" then return list end
+        end
+        local list = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                table.insert(list, plr.DisplayName .. " (@" .. plr.Name .. ")")
+            end
+        end
+        table.sort(list)
+        return list
+    end
+
     local function resolveTargetByNameTeam(name)
+        if type(_G.SwatResolveFilteredPlayer) == "function" then
+            local ok, plr = pcall(_G.SwatResolveFilteredPlayer, name)
+            if ok and plr then return plr end
+        end
         if not name or name == "" then return nil end
+        if type(name) == "table" then name = name[1] end
         local usernameMatch = string.match(tostring(name), "@([^%)%s]+)")
         if usernameMatch then
             local found = Players:FindFirstChild(usernameMatch)
@@ -23733,18 +23499,96 @@ pcall(function()
         return nil
     end
 
-    local function getPlayerListTeam()
-        local list = {}
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer then
-                table.insert(list, plr.DisplayName .. " (@" .. plr.Name .. ")")
-            end
-        end
-        table.sort(list)
-        return list
+    local GIVER_REMOTE = nil
+    do
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        if remotes then GIVER_REMOTE = remotes:FindFirstChild("GiverPressed") end
     end
 
-    -- ========== KNIFE HELPERS TEAM ==========
+    local function temItemTeam(nome)
+        local bp = LocalPlayer:FindFirstChild("Backpack")
+        if bp and bp:FindFirstChild(nome) then return true end
+        local char = LocalPlayer.Character
+        if char and char:FindFirstChild(nome) then return true end
+        return false
+    end
+
+    local function acharNoMapaTeam(nome)
+        local rs = ReplicatedStorage:FindFirstChild(nome)
+        if rs then return rs end
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj.Name == nome then return obj end
+        end
+        return nil
+    end
+
+    local giverHookInstalled = false
+    local giverHookFlag = false
+    local giverHookItem = nil
+    local function installGiverHookOnce()
+        if giverHookInstalled then return end
+        if not hookmetamethod or not getnamecallmethod then return end
+        giverHookInstalled = true
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+            if giverHookFlag and getnamecallmethod() == "FireServer" and self.Name == "GiverPressed" then
+                giverHookFlag = false
+                return oldNamecall(self, giverHookItem)
+            end
+            return oldNamecall(self, ...)
+        end)
+    end
+
+    local function grabKnifeItemTeam(itemName, positions)
+        if isPoliceTeam(LocalPlayer) then return true end
+        if temItemTeam(itemName) then return true end
+        local item = acharNoMapaTeam(itemName)
+        if not item then return false end
+
+        local char = LocalPlayer.Character
+        local root = getRootTeam(char)
+        local hum = getHumanoidTeam(char)
+        if not char or not root or not hum then return false end
+
+        if not GIVER_REMOTE then
+            local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+            GIVER_REMOTE = remotes and remotes:FindFirstChild("GiverPressed")
+        end
+        if not GIVER_REMOTE then return false end
+
+        installGiverHookOnce()
+        giverHookItem = item
+
+        local origCF = root.CFrame
+        local origWalk, origJump = hum.WalkSpeed, hum.JumpPower
+
+        for _, pos in ipairs(positions) do
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.CFrame = pos
+                hum.WalkSpeed = 0
+                hum.JumpPower = 0
+            end)
+            task.wait(0.06)
+            giverHookFlag = true
+            pcall(function() GIVER_REMOTE:FireServer(item) end)
+            task.wait(0.06)
+        end
+
+        pcall(function()
+            root.CFrame = origCF
+            hum.WalkSpeed = origWalk
+            hum.JumpPower = origJump
+        end)
+        giverHookFlag = false
+        return temItemTeam(itemName)
+    end
+
+    local function grabKnifeTeam()
+        return grabKnifeItemTeam(KNIFE_NAME, KNIFE_GRAB_POSITIONS)
+    end
+
     local function isKnifeNameTeam(nameStr)
         if not nameStr then return false end
         local lower = string.lower(tostring(nameStr))
@@ -23768,41 +23612,12 @@ pcall(function()
         return nil
     end
 
-    local function findKnifeInBackpackTeam()
-        local char = LocalPlayer.Character
-        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-        if char then
-            for _, child in ipairs(char:GetChildren()) do
-                if isKnifeToolTeam(child) then return child end
-            end
-        end
-        if backpack then
-            for _, item in ipairs(backpack:GetChildren()) do
-                if isKnifeToolTeam(item) then return item end
-            end
-        end
-        return nil
-    end
-
-    local function acquireKnifeFromUrlTeam()
-        if findKnifeInBackpackTeam() then return true end
-        pcall(function()
-            local src = game:HttpGet(KNIFE_URL)
-            local fn = loadstring(src)
-            if type(fn) == "function" then fn() end
-        end)
-        task.wait(0.1)
-        return findKnifeInBackpackTeam() ~= nil
-    end
-
     local function equipKnifeTeam()
         local char = LocalPlayer.Character
         local hum = getHumanoidTeam(char)
         if not char or not hum then return nil end
-
         local equipped = findKnifeEquippedTeam()
         if equipped then return equipped end
-
         local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
         if backpack then
             for _, item in ipairs(backpack:GetChildren()) do
@@ -23813,21 +23628,9 @@ pcall(function()
                 end
             end
         end
-
-        if acquireKnifeFromUrlTeam() and backpack then
-            for _, item in ipairs(backpack:GetChildren()) do
-                if isKnifeToolTeam(item) then
-                    pcall(function() hum:EquipTool(item) end)
-                    pcall(function() item.Parent = char end)
-                    if item.Parent == char then return item end
-                end
-            end
-        end
-
         return findKnifeEquippedTeam()
     end
 
-    -- ========== GUN HELPERS TEAM ==========
     local ammoKeysTeam = { "Ammo", "ammo", "CurrentAmmo", "currentAmmo", "Mag", "mag", "Magazine", "magazine", "Clip", "clip", "Bullets", "bullets" }
 
     local function isTargetGunNameTeam(nameStr)
@@ -23874,21 +23677,19 @@ pcall(function()
     end
 
     local function findReloadRemoteTeam()
-        pcall(function()
-            local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
-            if gunRemotes then
-                for _, child in ipairs(gunRemotes:GetChildren()) do
-                    if (child:IsA("RemoteEvent") or child:IsA("RemoteFunction")) and string.find(string.lower(child.Name), "reload") then
-                        return child
-                    end
+        local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
+        if gunRemotes then
+            for _, child in ipairs(gunRemotes:GetChildren()) do
+                if (child:IsA("RemoteEvent") or child:IsA("RemoteFunction")) and string.find(string.lower(child.Name), "reload") then
+                    return child
                 end
             end
-            for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-                if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and string.find(string.lower(desc.Name), "reload") then
-                    return desc
-                end
+        end
+        for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+            if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and string.find(string.lower(desc.Name), "reload") then
+                return desc
             end
-        end)
+        end
         return nil
     end
 
@@ -23896,63 +23697,376 @@ pcall(function()
         local now = os.clock()
         if (now - (slot.lastReloadTick or 0)) < 0.4 then return end
         slot.lastReloadTick = now
-        pcall(function()
-            local rr = findReloadRemoteTeam()
-            if rr then
-                if rr:IsA("RemoteEvent") then
-                    pcall(function() rr:FireServer(tool) end)
-                    pcall(function() rr:FireServer() end)
-                elseif rr:IsA("RemoteFunction") then
-                    pcall(function() rr:InvokeServer(tool) end)
+        local rr = findReloadRemoteTeam()
+        if rr then
+            if rr:IsA("RemoteEvent") then
+                pcall(function() rr:FireServer(tool) end)
+                pcall(function() rr:FireServer() end)
+            elseif rr:IsA("RemoteFunction") then
+                pcall(function() rr:InvokeServer(tool) end)
+            end
+        end
+        if tool then
+            for _, desc in ipairs(tool:GetDescendants()) do
+                if desc:IsA("RemoteEvent") and string.find(string.lower(desc.Name), "reload") then
+                    pcall(function() desc:FireServer() end)
                 end
             end
-            if tool then
-                for _, desc in ipairs(tool:GetDescendants()) do
-                    if desc:IsA("RemoteEvent") and string.find(string.lower(desc.Name), "reload") then
-                        pcall(function() desc:FireServer() end)
+        end
+    end
+
+    local lastGunGrabTick = 0
+    local function acquireGunTeam()
+        if findGunInBackpackOrCharTeam() then return true end
+        local now = os.clock()
+        if (now - lastGunGrabTick) < 0.35 then return false end
+        lastGunGrabTick = now
+
+        local char = LocalPlayer.Character
+        local myRoot = getRootTeam(char)
+        local hum = getHumanoidTeam(char)
+        if not char or not myRoot or not hum or hum.Health <= 0 then return false end
+
+        local candidateOrder = isLocalCriminalTeam()
+            and { GUN_CONFIG.AK47, GUN_CONFIG.MP5 }
+            or { GUN_CONFIG.MP5, GUN_CONFIG.AK47 }
+
+        local interact = ReplicatedStorage:FindFirstChild("Remotes")
+            and ReplicatedStorage.Remotes:FindFirstChild("InteractWithItem")
+        local origCF = myRoot.CFrame
+
+        for _, entry in ipairs(candidateOrder) do
+            if findGunInBackpackOrCharTeam() then break end
+            if entry and entry.Pos then
+                pcall(function()
+                    myRoot.AssemblyLinearVelocity = Vector3.zero
+                    myRoot.AssemblyAngularVelocity = Vector3.zero
+                    myRoot.CFrame = CFrame.new(entry.Pos + Vector3.new(0, 1.5, 0))
+                end)
+                task.wait(0.03)
+
+                for _, desc in ipairs(Workspace:GetDescendants()) do
+                    local match = false
+                    for _, alias in ipairs(entry.Names) do
+                        if string.find(string.lower(desc.Name), alias, 1, true) ~= nil then
+                            match = true
+                            break
+                        end
+                    end
+                    if match then
+                        local prompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if prompt and fireproximityprompt then
+                            pcall(function() fireproximityprompt(prompt) end)
+                        end
+                        local click = desc:FindFirstChildWhichIsA("ClickDetector", true)
+                        if click and fireclickdetector then
+                            pcall(function() fireclickdetector(click) end)
+                        end
+                        if interact and interact:IsA("RemoteFunction") then
+                            pcall(function() interact:InvokeServer(desc) end)
+                        elseif interact and interact:IsA("RemoteEvent") then
+                            pcall(function() interact:FireServer(desc) end)
+                        end
                     end
                 end
+                task.wait(0.03)
             end
-        end)
-    end
-
-    -- ===== PEGA ARMA VIA TELEPORTE (usa SwatTeleportAndReturn do script principal) =====
-    local function grabGunViaTeleportTeam(weaponKey)
-        local cfg = GUN_CONFIG[weaponKey]
-        if not cfg then return false end
-
-        local tpFn = rawget(_G, "SwatTeleportAndReturn")
-        if type(tpFn) ~= "function" then return false end
-
-        local ok = pcall(function()
-            return tpFn(cfg.Pos, weaponKey)
-        end)
-        return ok == true
-    end
-
-    local function ensureGunReadyTeam(slot, weaponKey)
-        if findGunInBackpackOrCharTeam() then return true end
-
-        -- tenta pegar via teleporte
-        if grabGunViaTeleportTeam(weaponKey) then
-            task.wait(0.3)
-            if findGunInBackpackOrCharTeam() then return true end
         end
 
-        -- tenta a outra arma
-        local otherKey = (weaponKey == "MP5") and "AK47" or "MP5"
-        if grabGunViaTeleportTeam(otherKey) then
-            task.wait(0.3)
-            if findGunInBackpackOrCharTeam() then return true end
-        end
+        pcall(function()
+            if myRoot and myRoot.Parent then myRoot.CFrame = origCF end
+        end)
 
         return findGunInBackpackOrCharTeam() ~= nil
     end
 
-    -- =========================================================
-    -- HVH V2 TEAM  S ATIVA DEPOIS DE PEGAR ARMA
-    -- =========================================================
-    local hvhSlotsStateTeam = {}
+    local OriginScanner = { Cache = {}, Fail = {}, Offset = 0, Memory = setmetatable({}, {__mode = "k"}) }
+    local wbRayParams = RaycastParams.new()
+    local wbOverlapParams = OverlapParams.new()
+    pcall(function() wbRayParams.CollisionGroup = "ClientBullet" end)
+    wbRayParams.FilterType = Enum.RaycastFilterType.Exclude
+    pcall(function() wbOverlapParams.CollisionGroup = "ClientBullet" end)
+    wbOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
+
+    local function wbCheckPoint(pos)
+        for _, part in ipairs(Workspace:GetPartBoundsInRadius(pos, 0, wbOverlapParams)) do
+            if part.CanCollide and (part:GetClosestPointOnSurface(pos) - pos).Magnitude <= 0.0001 then
+                return false
+            end
+        end
+        return true
+    end
+
+    local wbScanOffsets = {
+        Vector3.new(0,1,0), Vector3.new(1,0,0), Vector3.new(0.7,-0.5,-0.5),
+        Vector3.new(-0.1,-0.8,-0.8), Vector3.new(-0.8,-0.5,-0.5), Vector3.new(-1,0,0),
+        Vector3.new(-0.8,0.4,0.4), Vector3.new(0,0.7,0.7), Vector3.new(0.7,0.5,0.5),
+        Vector3.new(1,0,0), Vector3.new(0.7,0,-0.8), Vector3.new(-0.1,0,-1),
+        Vector3.new(-0.8,0,-0.8), Vector3.new(-1,0,0), Vector3.new(-0.8,0,0.7),
+        Vector3.new(0,0,1), Vector3.new(0.7,0,0.7), Vector3.new(1,0,0),
+        Vector3.new(0.7,0.4,-0.5), Vector3.new(-0.1,0.7,-0.8), Vector3.new(-0.8,0.4,-0.5),
+        Vector3.new(-1,-0.1,0), Vector3.new(-0.8,-0.5,0.4), Vector3.new(0,-0.8,0.7),
+        Vector3.new(0.7,-0.6,0.5), Vector3.new(0,-1,0),
+    }
+
+    function OriginScanner:Scan(origin, target, extra, part, entityRoot)
+        if self.Cache[part] then return table.unpack(self.Cache[part]) end
+        if not entityRoot then return nil end
+
+        local hitboxPositions = {}
+        if wbCheckPoint(target) then
+            if extra and (origin - extra).Magnitude < 7.5 then
+                self.Cache[part] = {extra}
+                return extra
+            end
+            table.insert(hitboxPositions, target)
+        end
+
+        local scanPositions = {origin}
+        local diff = CFrame.lookAt(origin * Vector3.new(1, 0, 1), target * Vector3.new(1, 0, 1)).LookVector
+        for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
+            local offset = Vector3.fromNormalId(normal)
+            if (offset * Vector3.new(1, 0, 1)):Dot(-diff) > -0.5 then
+                local pos = entityRoot.Position + offset * 7.4
+                if wbCheckPoint(pos) then table.insert(hitboxPositions, pos) end
+            end
+        end
+        for _, offset in ipairs(wbScanOffsets) do
+            if (offset * Vector3.new(1, 0, 1)):Dot(diff) > -0.5 then
+                local pos = origin + offset * (7 - math.min(self.Offset, 1))
+                if wbCheckPoint(pos) then table.insert(scanPositions, pos) end
+            end
+        end
+
+        local function try(hitboxes, scans)
+            for _, hitbox in ipairs(hitboxes) do
+                for _, pos in ipairs(scans) do
+                    local ray = Workspace:Raycast(hitbox, (pos - hitbox), wbRayParams)
+                    if not ray then
+                        self.Cache[part] = {pos, hitbox ~= target and hitbox or nil}
+                        return pos, hitbox
+                    end
+                end
+            end
+        end
+
+        local p1, p2 = try(hitboxPositions, scanPositions)
+        if p1 then return p1, p2 end
+
+        local range = WALLBANG_RANGE
+        if range > 7.5 and not self.Fail[part] then
+            local now = os.clock()
+            local mem = self.Memory[part]
+            if mem and now - mem.t < (mem.fail and 0.2 or 0.06) then
+                if mem.fail then self.Fail[part] = true return nil end
+                local h = mem.hit or target
+                if not Workspace:Raycast(h, mem.pos - h, wbRayParams) then
+                    self.Cache[part] = {mem.pos, mem.hit}
+                    return mem.pos, mem.hit
+                end
+            end
+
+            local deadline = now + 0.009
+            local toTarget = target - origin
+            local dist = toTarget.Magnitude
+            local fwd = dist > 0.001 and toTarget.Unit or Vector3.new(0, 0, 1)
+            local up = Vector3.new(0, 1, 0)
+            local right = fwd:Cross(up)
+            right = right.Magnitude > 0.001 and right.Unit or Vector3.new(1, 0, 0)
+
+            local steps = math.clamp(math.ceil((range - 7) / 5) + 1, 2, 8)
+            local radii = {}
+            for i = 1, steps do radii[i] = 7 + (range - 7) * i / steps end
+
+            local hbMax = 7.4 + math.min((range - 7) * 0.75, 30)
+            local hbDirs = {}
+            for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
+                table.insert(hbDirs, Vector3.fromNormalId(normal))
+            end
+            for _, d in ipairs({Vector3.new(1,0,1), Vector3.new(1,0,-1), Vector3.new(-1,0,1), Vector3.new(-1,0,-1)}) do
+                table.insert(hbDirs, d.Unit)
+            end
+            local extHitboxes = {}
+            if wbCheckPoint(target) then table.insert(extHitboxes, target) end
+            for _, r in ipairs({(7.4 + hbMax) / 2, hbMax}) do
+                for _, d in ipairs(hbDirs) do
+                    local pos = entityRoot.Position + d * r
+                    if wbCheckPoint(pos) then table.insert(extHitboxes, pos) end
+                end
+            end
+
+            local rootPos = entityRoot.Position
+            local horizToMe = Vector3.new(origin.X - rootPos.X, 0, origin.Z - rootPos.Z)
+            horizToMe = horizToMe.Magnitude > 0.001 and horizToMe.Unit or Vector3.new(0, 0, 1)
+            if math.abs(target.Y - origin.Y) > 6 then
+                for _, h in ipairs({3, 6, 10, 14}) do
+                    local up1 = rootPos + up * h
+                    if wbCheckPoint(up1) then table.insert(extHitboxes, up1) end
+                    for _, k in ipairs({3, 6, 10, 16}) do
+                        local pos = rootPos + horizToMe * k + up * h
+                        if wbCheckPoint(pos) then table.insert(extHitboxes, pos) end
+                    end
+                end
+            end
+
+            local extScans = {}
+            local function addScan(pos)
+                if #extScans < 260 and wbCheckPoint(pos) then
+                    table.insert(extScans, pos)
+                end
+            end
+            for _, r in ipairs(radii) do
+                if r < dist then
+                    local base = origin + fwd * r
+                    addScan(base)
+                    addScan(base + up * 3)
+                    addScan(base - up * 3)
+                    addScan(base + right * 3)
+                    addScan(base - right * 3)
+                end
+            end
+            if math.abs(target.Y - origin.Y) > 6 then
+                local vdir = target.Y > origin.Y and 1 or -1
+                local horizToTarget = Vector3.new(-horizToMe.X, 0, -horizToMe.Z)
+                local horizDist = Vector3.new(target.X - origin.X, 0, target.Z - origin.Z).Magnitude
+                for _, h in ipairs(radii) do
+                    for _, w in ipairs({0, 3, 6, math.min(horizDist, range * 0.5)}) do
+                        addScan(origin + up * (vdir * h) + horizToTarget * math.min(w, horizDist))
+                    end
+                end
+            end
+            local N = 34
+            for _, r in ipairs(radii) do
+                for i = 0, N - 1 do
+                    if os.clock() > deadline then break end
+                    local y = 1 - 2 * (i + 0.5) / N
+                    local rr = math.sqrt(math.max(0, 1 - y * y))
+                    local th = i * 2.399963
+                    addScan(origin + Vector3.new(math.cos(th) * rr, y, math.sin(th) * rr) * r)
+                end
+            end
+            table.sort(extScans, function(a, b) return (a - target).Magnitude < (b - target).Magnitude end)
+
+            local rays = 0
+            for _, hitbox in ipairs(extHitboxes) do
+                for _, pos in ipairs(extScans) do
+                    rays += 1
+                    if rays > 1600 or os.clock() > deadline then
+                        self.Memory[part] = {t = os.clock(), fail = true}
+                        self.Fail[part] = true
+                        return nil
+                    end
+                    if not Workspace:Raycast(hitbox, (pos - hitbox), wbRayParams) then
+                        local hit = hitbox ~= target and hitbox or nil
+                        self.Cache[part] = {pos, hit}
+                        self.Memory[part] = {t = os.clock(), pos = pos, hit = hit}
+                        return pos, hitbox
+                    end
+                end
+            end
+            self.Memory[part] = {t = os.clock(), fail = true}
+            self.Fail[part] = true
+        end
+        return nil
+    end
+
+    local lastIgnoreUpdate = 0
+    function OriginScanner:UpdateIgnore()
+        lastIgnoreUpdate = os.clock()
+        local ignoreList = {}
+        if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr.Character then table.insert(ignoreList, plr.Character) end
+        end
+        wbRayParams.FilterDescendantsInstances = ignoreList
+        wbOverlapParams.FilterDescendantsInstances = ignoreList
+    end
+    function OriginScanner:EnsureIgnore()
+        if os.clock() - lastIgnoreUpdate > 0.5 then self:UpdateIgnore() end
+    end
+
+    local function wallbangResolveTeam(startPos, aimPos, targetPart)
+        if not (startPos and aimPos and targetPart) then return nil end
+        local okAll, newOrigin, hit = pcall(function()
+            OriginScanner:EnsureIgnore()
+            local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local targetRoot = targetPart.Parent and (targetPart.Parent:FindFirstChild("HumanoidRootPart") or targetPart)
+            if not myRoot or not targetRoot then return nil end
+            local ray
+            if not OriginScanner.Cache[targetPart] then
+                ray = Workspace:Raycast(aimPos, (startPos - aimPos), wbRayParams)
+            end
+            if OriginScanner.Cache[targetPart] or ray or Workspace:Raycast(startPos, (aimPos - startPos), wbRayParams) then
+                return OriginScanner:Scan(myRoot.Position, aimPos, ray and ray.Position + ray.Normal * 0.01 or nil, targetPart, targetRoot)
+            end
+            return nil
+        end)
+        if okAll and newOrigin then return newOrigin, hit end
+        return nil
+    end
+
+    local wallbangPendingTeam = nil
+
+    local function wallbangRewriteShotsTeam(shots)
+        local pending = wallbangPendingTeam
+        if not pending then return nil end
+        if os.clock() - pending.t > 0.6 then wallbangPendingTeam = nil return nil end
+        if type(shots) ~= "table" then return nil end
+        local out, changed = {}, false
+        for i, shot in pairs(shots) do
+            if type(shot) == "table" and shot[3] ~= nil and shot[3] == pending.part then
+                local copy = {}
+                for k, v in pairs(shot) do copy[k] = v end
+                copy[1] = pending.origin
+                if pending.hit then copy[2] = pending.hit end
+                out[i] = copy
+                changed = true
+            else
+                out[i] = shot
+            end
+        end
+        if changed then return out end
+        return nil
+    end
+
+    local ShootEventTeam = nil
+    do
+        local gr = ReplicatedStorage:FindFirstChild("GunRemotes")
+        ShootEventTeam = gr and gr:FindFirstChild("ShootEvent")
+    end
+
+    local function installShootEventHookTeam()
+        if not ShootEventTeam then return end
+        local function handler(old, self, ...)
+            if rawequal(self, ShootEventTeam) then
+                local okM, method = pcall(getnamecallmethod)
+                if okM and method == "FireServer" then
+                    local rewritten = wallbangRewriteShotsTeam((...))
+                    if rewritten then
+                        return old(self, rewritten, select(2, ...))
+                    end
+                end
+            end
+            return old(self, ...)
+        end
+        if hookmetamethod and getrawmetatable then
+            local previous
+            pcall(function()
+                local mt = getrawmetatable(game)
+                if mt and type(mt.__namecall) == "function" then previous = mt.__namecall end
+            end)
+            if type(previous) == "function" then
+                local old = previous
+                pcall(function()
+                    local returned = hookmetamethod(game, "__namecall", function(self, ...)
+                        return handler(old, self, ...)
+                    end)
+                    if type(returned) == "function" then old = returned end
+                end)
+            end
+        end
+    end
+    task.spawn(installShootEventHookTeam)
 
     local function performHvhShootTeam(slot, gun, targetChar, targetRoot)
         if not targetRoot or hasForceFieldTeam(targetChar) then return end
@@ -23965,6 +24079,16 @@ pcall(function()
         local originPos = fallbackPart and fallbackPart.Position
         local targetPart = getHeadTeam(targetChar) or targetRoot
         local targetPos = targetPart.Position
+
+        if originPos and targetPos and targetPart then
+            local wbOrigin, wbHit = wallbangResolveTeam(originPos, targetPos, targetPart)
+            if wbOrigin then
+                wallbangPendingTeam = { origin = wbOrigin, hit = wbHit, part = targetPart, t = os.clock() }
+                originPos = wbOrigin
+                targetPos = wbHit or targetPos
+            end
+        end
+
         local shootEvent = findShootEventTeam()
         if shootEvent and originPos and targetPos then
             pcall(function() shootEvent:FireServer({ { originPos, targetPos, targetPart } }) end)
@@ -23981,7 +24105,6 @@ pcall(function()
                 end
             end
         end
-        if gun and isWeaponEmptyTeam(gun) then triggerAutoReloadTeam(slot, gun) end
     end
 
     local function performHvhJuiceTeam(slot, targetPlr, targetRoot)
@@ -23998,6 +24121,7 @@ pcall(function()
     end
 
     local function performHvhArrestTeam(slot, targetPlr, targetRoot)
+        if not isPoliceTeam(LocalPlayer) then return end
         local char = LocalPlayer.Character
         local myRoot = getRootTeam(char)
         if not targetPlr or not myRoot or not targetRoot then return end
@@ -24020,171 +24144,9 @@ pcall(function()
         end
     end
 
-    local function stopHvhSlotTeam(slotIndex)
-        local slot = hvhSlotsStateTeam[slotIndex]
-        if not slot then return end
-        slot.running = false
-        slot.session = (slot.session or 0) + 1
-        if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
-        if slot.attachedPart then detach(slot.attachedPart) slot.attachedPart = nil end
-        slot.targetPlayer = nil
-        slot.antiKillPoints = nil
-        slot.waitingForRespawn = false
-    end
-
-    -- ===== START HVH SLOT TEAM =====
-    local function startHvhSlotTeam(slotIndex, targetPlayer, getCurrentTarget)
-        local slot = hvhSlotsStateTeam[slotIndex]
-        if not slot then return end
-        if slot.running then return end
-        if not targetPlayer or targetPlayer == LocalPlayer then return end
-
-        -- 1: pega arma ANTES de ativar
-        task.spawn(function()
-            if shouldWaitOwnShieldTeam(LocalPlayer.Character) then
-                if not waitUntilOwnShieldEndsTeam(function() return slot.running and slot.session == (slot.session or 0) end) then
-                    return
-                end
-            end
-
-            local gun = findGunInBackpackOrCharTeam()
-            if not gun then
-                ensureGunReadyTeam(slot, "MP5")
-            end
-            if not findGunInBackpackOrCharTeam() then
-                stopHvhSlotTeam(slotIndex)
-                return
-            end
-
-            -- S AGORA ativa o loop
-            slot.running = true
-            slot.session = (slot.session or 0) + 1
-            local mySession = slot.session
-            slot.targetPlayer = targetPlayer
-            slot.antiKillPoints = buildAntiKillPointsTeam()
-            slot.phase = "antikill"
-            slot.phaseSwitchTick = os.clock()
-            slot.waitingForRespawn = false
-            slot.lastShotTick = 0
-            slot.lastJuiceTick = 0
-            slot.lastArrestTick = 0
-            slot.lastReloadTick = 0
-
-            slot.loop = RunService.Heartbeat:Connect(function()
-                if not slot.running or slot.session ~= mySession then
-                    if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
-                    return
-                end
-
-                local myChar = LocalPlayer.Character
-                local myRoot = getRootTeam(myChar)
-                local myHum = getHumanoidTeam(myChar)
-                if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
-
-                local target = getCurrentTarget and getCurrentTarget() or slot.targetPlayer
-                if not target or not target.Parent then return end
-
-                -- FILTRO: se for polcia, s ataca quem est em estado hostil
-                if not canAttackTargetTeam(target) then
-                    -- no pode atacar  anti kill
-                    local pts = slot.antiKillPoints
-                    if pts and #pts > 0 and myRoot and myRoot.Parent then
-                        local pt = pts[math.random(1, #pts)]
-                        if pt then
-                            myRoot.AssemblyLinearVelocity = Vector3.zero
-                            myRoot.AssemblyAngularVelocity = Vector3.zero
-                            myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
-                        end
-                    end
-                    return
-                end
-
-                slot.targetPlayer = target
-
-                local targetChar = target.Character
-                local targetHum = targetChar and getHumanoidTeam(targetChar)
-                local targetAlive = targetChar ~= nil and targetHum ~= nil and targetHum.Health > 0
-                local targetShielded = targetChar ~= nil and hasForceFieldTeam(targetChar)
-
-                if not targetAlive or targetShielded then
-                    slot.waitingForRespawn = true
-                    if myHum and myHum.Parent and myHum.WalkSpeed < 28 then myHum.WalkSpeed = 28 end
-                    local pts = slot.antiKillPoints
-                    if pts and #pts > 0 and myRoot and myRoot.Parent then
-                        local pt = pts[math.random(1, #pts)]
-                        if pt then
-                            myRoot.AssemblyLinearVelocity = Vector3.zero
-                            myRoot.AssemblyAngularVelocity = Vector3.zero
-                            myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
-                        end
-                    end
-                    return
-                end
-
-                if slot.waitingForRespawn then slot.waitingForRespawn = false end
-
-                local now = os.clock()
-                if (now - slot.phaseSwitchTick) >= ATTACK_RUN_PHASE_DURATION then
-                    slot.phaseSwitchTick = now
-                    slot.phase = (slot.phase == "antikill") and "attack" or "antikill"
-                end
-
-                if slot.phase == "attack" then
-                    local tRoot = getRootTeam(targetChar)
-                    if not tRoot then return end
-
-                    local g = findGunInBackpackOrCharTeam()
-                    if not g then return end
-                    if g.Parent ~= myChar then
-                        pcall(function() myHum:EquipTool(g) end)
-                        if g.Parent ~= myChar then return end
-                    end
-
-                    local offset = UNDER_TARGET_OFFSET
-                    local lockedPos = tRoot.Position + offset
-                    local desiredCF = CFrame.lookAt(lockedPos, tRoot.Position)
-                    local hideCF = desiredCF * CFrame.new(0, -1.5, 0)
-                    local oldOffset = myHum.CameraOffset
-
-                    attach(myRoot, tRoot)
-                    slot.attachedPart = myRoot
-
-                    myRoot.AssemblyLinearVelocity = Vector3.zero
-                    myRoot.CFrame = hideCF
-                    myHum.CameraOffset = hideCF:ToObjectSpace(CFrame.new(desiredCF.Position)).Position
-
-                    performHvhShootTeam(slot, g, targetChar, tRoot)
-                    performHvhJuiceTeam(slot, target, tRoot)
-                    performHvhArrestTeam(slot, target, tRoot)
-
-                    RunService.RenderStepped:Wait()
-
-                    if myRoot and myRoot.Parent then
-                        myRoot.CFrame = desiredCF * CFrame.Angles(math.rad(90), 0, 0)
-                    end
-                    if myHum and myHum.Parent then
-                        myHum.CameraOffset = oldOffset
-                    end
-                else
-                    local pts = slot.antiKillPoints
-                    if pts and #pts > 0 and myRoot and myRoot.Parent then
-                        local pt = pts[math.random(1, #pts)]
-                        if pt then
-                            myRoot.AssemblyLinearVelocity = Vector3.zero
-                            myRoot.AssemblyAngularVelocity = Vector3.zero
-                            myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
-                        end
-                    end
-                    if myHum and myHum.Parent and myHum.WalkSpeed < 28 then myHum.WalkSpeed = 28 end
-                end
-            end)
-        end)
-    end
-
-    -- =========================================================
-    -- AUTO ARREST TEAM
-    -- =========================================================
     local arrestSlotsStateTeam = {}
+    local hvhSlotsStateTeam = {}
+    local knifeSlotsStateTeam = {}
 
     local function stopArrestSlotTeam(slotIndex)
         local slot = arrestSlotsStateTeam[slotIndex]
@@ -24202,7 +24164,6 @@ pcall(function()
         local slot = arrestSlotsStateTeam[slotIndex]
         if not slot then return end
         if slot.running then return end
-        if not isPoliceTeam(LocalPlayer) then return end
 
         slot.running = true
         slot.session = (slot.session or 0) + 1
@@ -24219,15 +24180,12 @@ pcall(function()
                 return
             end
 
-            if not isPoliceTeam(LocalPlayer) then
-                stopArrestSlotTeam(slotIndex)
-                return
-            end
-
             local c = LocalPlayer.Character
             local r = getRootTeam(c)
             local h = getHumanoidTeam(c)
             if not c or not r or not h or h.Health <= 0 then return end
+
+            if not isPoliceTeam(LocalPlayer) then return end
 
             local target = getCurrentTarget and getCurrentTarget() or slot.targetPlayer
             if not target or not target.Parent then return end
@@ -24239,7 +24197,7 @@ pcall(function()
             local targetAlive = targetChar ~= nil and targetHum ~= nil and targetHum.Health > 0
             local targetShielded = targetChar ~= nil and hasForceFieldTeam(targetChar)
 
-            if not targetAlive or targetShielded then
+            if not targetAlive or targetShielded or not isTargetInStateTeam(target) then
                 slot.waitingForRespawn = true
                 local pts = slot.antiKillPoints
                 if pts and #pts > 0 and r and r.Parent then
@@ -24263,19 +24221,6 @@ pcall(function()
             end
 
             if slot.phase == "attack" then
-                if not isTargetInStateTeam(target) then
-                    local pts = slot.antiKillPoints
-                    if pts and #pts > 0 and r and r.Parent then
-                        local pt = pts[math.random(1, #pts)]
-                        if pt then
-                            r.AssemblyLinearVelocity = Vector3.zero
-                            r.AssemblyAngularVelocity = Vector3.zero
-                            r.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
-                        end
-                    end
-                    return
-                end
-
                 local targetRoot = getRootTeam(targetChar)
                 if not targetRoot then return end
 
@@ -24309,10 +24254,155 @@ pcall(function()
         end)
     end
 
-    -- =========================================================
-    -- KNIFE TEAM  S ATIVA DEPOIS DE PEGAR A FACA
-    -- =========================================================
-    local knifeSlotsStateTeam = {}
+    local function stopHvhSlotTeam(slotIndex)
+        local slot = hvhSlotsStateTeam[slotIndex]
+        if not slot then return end
+        slot.running = false
+        slot.session = (slot.session or 0) + 1
+        if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
+        if slot.attachedPart then detach(slot.attachedPart) slot.attachedPart = nil end
+        slot.targetPlayer = nil
+        slot.antiKillPoints = nil
+        slot.waitingForRespawn = false
+    end
+
+    local function startHvhSlotTeam(slotIndex, targetPlayer, getCurrentTarget)
+        local slot = hvhSlotsStateTeam[slotIndex]
+        if not slot then return end
+        if slot.running then return end
+
+        slot.running = true
+        slot.session = (slot.session or 0) + 1
+        local mySession = slot.session
+        slot.targetPlayer = targetPlayer
+        slot.antiKillPoints = buildAntiKillPointsTeam()
+        slot.phase = "antikill"
+        slot.phaseSwitchTick = os.clock()
+        slot.waitingForRespawn = false
+        slot.lastShotTick = 0
+        slot.lastJuiceTick = 0
+        slot.lastArrestTick = 0
+        slot.lastReloadTick = 0
+
+        task.spawn(function()
+            while slot.running and slot.session == mySession do
+                if not findGunInBackpackOrCharTeam() then
+                    acquireGunTeam()
+                end
+                task.wait(0.2)
+            end
+        end)
+
+        slot.loop = RunService.Heartbeat:Connect(function()
+            if not slot.running or slot.session ~= mySession then
+                if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
+                return
+            end
+
+            local myChar = LocalPlayer.Character
+            local myRoot = getRootTeam(myChar)
+            local myHum = getHumanoidTeam(myChar)
+            if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
+
+            local target = getCurrentTarget and getCurrentTarget() or slot.targetPlayer
+            if not target or not target.Parent then return end
+
+            if not canAttackTargetTeam(target) then
+                local pts = slot.antiKillPoints
+                if pts and #pts > 0 and myRoot and myRoot.Parent then
+                    local pt = pts[math.random(1, #pts)]
+                    if pt then
+                        myRoot.AssemblyLinearVelocity = Vector3.zero
+                        myRoot.AssemblyAngularVelocity = Vector3.zero
+                        myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
+                    end
+                end
+                return
+            end
+
+            slot.targetPlayer = target
+
+            local targetChar = target.Character
+            local targetHum = targetChar and getHumanoidTeam(targetChar)
+            local targetAlive = targetChar ~= nil and targetHum ~= nil and targetHum.Health > 0
+            local targetShielded = targetChar ~= nil and hasForceFieldTeam(targetChar)
+
+            if not targetAlive or targetShielded then
+                slot.waitingForRespawn = true
+                if myHum and myHum.Parent and myHum.WalkSpeed < 28 then myHum.WalkSpeed = 28 end
+                local pts = slot.antiKillPoints
+                if pts and #pts > 0 and myRoot and myRoot.Parent then
+                    local pt = pts[math.random(1, #pts)]
+                    if pt then
+                        myRoot.AssemblyLinearVelocity = Vector3.zero
+                        myRoot.AssemblyAngularVelocity = Vector3.zero
+                        myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
+                    end
+                end
+                return
+            end
+
+            if slot.waitingForRespawn then slot.waitingForRespawn = false end
+
+            local now = os.clock()
+            if (now - slot.phaseSwitchTick) >= ATTACK_RUN_PHASE_DURATION then
+                slot.phaseSwitchTick = now
+                slot.phase = (slot.phase == "antikill") and "attack" or "antikill"
+            end
+
+            if slot.phase == "attack" then
+                local tRoot = getRootTeam(targetChar)
+                if not tRoot then return end
+
+                local g = findGunInBackpackOrCharTeam()
+                if not g then
+                    task.spawn(acquireGunTeam)
+                    return
+                end
+                if g.Parent ~= myChar then
+                    pcall(function() myHum:EquipTool(g) end)
+                    if g.Parent ~= myChar then return end
+                end
+
+                local offset = UNDER_TARGET_OFFSET
+                local lockedPos = tRoot.Position + offset
+                local desiredCF = CFrame.lookAt(lockedPos, tRoot.Position)
+                local hideCF = desiredCF * CFrame.new(0, -1.5, 0)
+                local oldOffset = myHum.CameraOffset
+
+                attach(myRoot, tRoot)
+                slot.attachedPart = myRoot
+
+                myRoot.AssemblyLinearVelocity = Vector3.zero
+                myRoot.CFrame = hideCF
+                myHum.CameraOffset = hideCF:ToObjectSpace(CFrame.new(desiredCF.Position)).Position
+
+                performHvhShootTeam(slot, g, targetChar, tRoot)
+                performHvhJuiceTeam(slot, target, tRoot)
+                performHvhArrestTeam(slot, target, tRoot)
+
+                RunService.RenderStepped:Wait()
+
+                if myRoot and myRoot.Parent then
+                    myRoot.CFrame = desiredCF * CFrame.Angles(math.rad(90), 0, 0)
+                end
+                if myHum and myHum.Parent then
+                    myHum.CameraOffset = oldOffset
+                end
+            else
+                local pts = slot.antiKillPoints
+                if pts and #pts > 0 and myRoot and myRoot.Parent then
+                    local pt = pts[math.random(1, #pts)]
+                    if pt then
+                        myRoot.AssemblyLinearVelocity = Vector3.zero
+                        myRoot.AssemblyAngularVelocity = Vector3.zero
+                        myRoot.CFrame = CFrame.new(pt + Vector3.new(0, 1.5, 0))
+                    end
+                end
+                if myHum and myHum.Parent and myHum.WalkSpeed < 28 then myHum.WalkSpeed = 28 end
+            end
+        end)
+    end
 
     local function stopKnifeSlotTeam(slotIndex)
         local slot = knifeSlotsStateTeam[slotIndex]
@@ -24344,40 +24434,27 @@ pcall(function()
         slot.lastKnifeEquipTick = 0
         slot.knife = nil
 
-        -- 1: pega a faca
         task.spawn(function()
-            if shouldWaitOwnShieldTeam(LocalPlayer.Character) then
-                if not waitUntilOwnShieldEndsTeam(function() return slot.running and slot.session == mySession end) then
-                    return
+            while slot.running and slot.session == mySession do
+                local knife = findKnifeEquippedTeam()
+                if not knife then
+                    knife = equipKnifeTeam()
                 end
+                if not knife then
+                    grabKnifeTeam()
+                    task.wait(0.08)
+                    knife = equipKnifeTeam()
+                end
+                if knife then
+                    slot.knife = knife
+                end
+                task.wait(0.25)
             end
-
-            local knife = findKnifeEquippedTeam()
-            if not knife then
-                knife = equipKnifeTeam()
-            end
-            if not knife then
-                acquireKnifeFromUrlTeam()
-                task.wait(0.1)
-                knife = equipKnifeTeam()
-            end
-
-            if not knife then
-                stopKnifeSlotTeam(slotIndex)
-                return
-            end
-
-            slot.knife = knife
         end)
 
-        -- 2: loop principal
         slot.loop = RunService.Heartbeat:Connect(function()
             if not slot.running or slot.session ~= mySession then
                 if slot.loop then pcall(function() slot.loop:Disconnect() end) slot.loop = nil end
-                return
-            end
-
-            if not slot.knife or not slot.knife.Parent then
                 return
             end
 
@@ -24385,6 +24462,13 @@ pcall(function()
             local myRoot = getRootTeam(myChar)
             local myHum = getHumanoidTeam(myChar)
             if not myChar or not myRoot or not myHum or myHum.Health <= 0 then return end
+
+            local knife = findKnifeEquippedTeam()
+            if not knife then
+                knife = equipKnifeTeam()
+                if not knife then return end
+            end
+            slot.knife = knife
 
             local target = getCurrentTarget and getCurrentTarget() or slot.targetPlayer
             if not target or not target.Parent then return end
@@ -24435,13 +24519,6 @@ pcall(function()
             if slot.phase == "attack" then
                 local tRoot = getRootTeam(targetChar)
                 if not tRoot then return end
-
-                local knife = findKnifeEquippedTeam()
-                if not knife then
-                    knife = equipKnifeTeam()
-                    slot.knife = knife
-                end
-                if not knife then return end
 
                 local offset = UNDER_TARGET_OFFSET
                 local lockedPos = tRoot.Position + offset
@@ -24500,399 +24577,278 @@ pcall(function()
         end)
     end
 
-    
--- ================= SLOTS TEAM COM FILTRO =================
-local arrestMenuVisibleTeam = false
-local hvhMenuVisibleTeam = false
-local knifeMenuVisibleTeam = false
+    local arrestMenuVisibleTeam = false
+    local hvhMenuVisibleTeam = false
+    local knifeMenuVisibleTeam = false
 
-local arrestWidgetsTeam = {}
-local hvhWidgetsTeam = {}
-local knifeWidgetsTeam = {}
+    local arrestWidgetsTeam = {}
+    local hvhWidgetsTeam = {}
+    local knifeWidgetsTeam = {}
 
-local function getSafeTeamPlayerList()
-    local Players = game:GetService("Players")
-    local rawList = {}
-    if type(_G.SwatGetFilteredPlayerList) == "function" then
-        local ok, res = pcall(_G.SwatGetFilteredPlayerList)
-        if ok and type(res) == "table" then
-            rawList = res
-        end
-    end
-
-    local cleanList = {}
-    for _, entry in ipairs(rawList) do
-        local resolved = nil
-        if type(_G.SwatResolveFilteredPlayer) == "function" then
-            local ok, plr = pcall(_G.SwatResolveFilteredPlayer, entry)
-            if ok then resolved = plr end
-        end
-        if resolved and resolved ~= Players.LocalPlayer then
-            table.insert(cleanList, tostring(entry))
-        end
-    end
-    return cleanList
-end
-
-local function resolveSafeTeamTarget(sel)
-    local Players = game:GetService("Players")
-    if not sel or sel == "" then return nil end
-    local resolved = nil
-    if type(_G.SwatResolveFilteredPlayer) == "function" then
-        local ok, plr = pcall(_G.SwatResolveFilteredPlayer, sel)
-        if ok then resolved = plr end
-    end
-    if not resolved or resolved == Players.LocalPlayer then return nil end
-    if type(_G.SwatCanUsePowerOn) == "function" then
-        local ok, allowed = pcall(_G.SwatCanUsePowerOn, resolved)
-        if not ok or not allowed then return nil end
-    end
-    return resolved
-end
-
-local function syncDropdownWidget(dropdownWidget, list, currentSelected)
-    if not dropdownWidget then return currentSelected end
-    local nextSelected = currentSelected
-    if #list == 0 then
-        nextSelected = ""
-    elseif not table.find(list, nextSelected) then
-        nextSelected = list[1]
-    end
-
-    pcall(function()
-        if type(dropdownWidget.Update) == "function" then
-            dropdownWidget:Update({ Options = list, Values = list, List = list, Items = list, Default = nextSelected })
-        elseif type(dropdownWidget.Set) == "function" then
-            dropdownWidget:Set({ Options = list, Values = list, List = list, Items = list, Default = nextSelected })
-        elseif type(dropdownWidget.Refresh) == "function" then
-            dropdownWidget:Refresh(list)
-        end
-        if type(dropdownWidget.SetValue) == "function" then
-            dropdownWidget:SetValue(nextSelected)
-        end
-    end)
-    return nextSelected
-end
-
-local function destroyWidgetsTeam(widgets)
-    for _, w in ipairs(widgets) do
-        pcall(function()
-            if w.toggle and w.toggle.Set then w.toggle:Set(false) end
-        end)
-        pcall(function()
-            if w.dropdown and w.dropdown.Destroy then w.dropdown:Destroy() end
-        end)
-        pcall(function()
-            if w.toggle and w.toggle.Destroy then w.toggle:Destroy() end
-        end)
-    end
-    table.clear(widgets)
-end
-
-local function buildArrestSlotTeam(slotIndex)
-    local slotState = arrestSlotsStateTeam[slotIndex]
-    if not slotState then
-        slotState = {
-            running = false, session = 0, loop = nil, attachedPart = nil,
-            antiKillPoints = nil, targetPlayer = nil, phase = "antikill",
-            phaseSwitchTick = 0, waitingForRespawn = false,
-        }
-        arrestSlotsStateTeam[slotIndex] = slotState
-    end
-
-    local playerList = getSafeTeamPlayerList()
-    local defaultTarget = playerList[1] or ""
-    local selected = defaultTarget
-    local dropdownWidget = nil
-    local toggleWidget = nil
-
-    local function getCurrentTarget()
-        return resolveSafeTeamTarget(selected)
-    end
-
-    local function handlePicked(v)
-        local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-        local candidate = picked and tostring(picked) or ""
-        if resolveSafeTeamTarget(candidate) then
-            selected = candidate
-        else
-            selected = ""
-            stopArrestSlotTeam(slotIndex)
+    local function destroyWidgetsTeam(widgets)
+        for _, w in ipairs(widgets) do
             pcall(function()
-                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
+                if w.toggle and w.toggle.Set then w.toggle:Set(false) end
             end)
-            playerList = getSafeTeamPlayerList()
-            selected = syncDropdownWidget(dropdownWidget, playerList, selected)
+            pcall(function()
+                if w.dropdown and w.dropdown.Destroy then w.dropdown:Destroy() end
+            end)
+            pcall(function()
+                if w.toggle and w.toggle.Destroy then w.toggle:Destroy() end
+            end)
         end
+        table.clear(widgets)
     end
 
-    if TeamTab.CreateDropdown then
-        pcall(function()
-            dropdownWidget = TeamTab:CreateDropdown({
-                Title = "Arrest Team - Target " .. tostring(slotIndex),
-                Options = playerList,
-                Values = playerList,
-                List = playerList,
-                Items = playerList,
-                Default = defaultTarget,
-                Callback = handlePicked,
-            })
-        end)
-    elseif TeamTab.AddDropdown then
-        pcall(function()
-            dropdownWidget = TeamTab:AddDropdown("Arrest Team - Target " .. tostring(slotIndex), playerList, defaultTarget, handlePicked)
-        end)
-    end
+    local function buildArrestSlotTeam(slotIndex)
+        local slotState = arrestSlotsStateTeam[slotIndex]
+        if not slotState then
+            slotState = {
+                running = false, session = 0, loop = nil, attachedPart = nil,
+                antiKillPoints = nil, targetPlayer = nil, phase = "antikill",
+                phaseSwitchTick = 0, waitingForRespawn = false,
+            }
+            arrestSlotsStateTeam[slotIndex] = slotState
+        end
 
-    pcall(function()
-        toggleWidget = TeamTab:CreateToggle({
-            Title = "Activate Arrest Team " .. tostring(slotIndex),
-            Default = false,
-            Callback = function(state)
-                if state then
-                    local target = getCurrentTarget()
-                    if target then
-                        startArrestSlotTeam(slotIndex, target, getCurrentTarget)
+        local playerList = getPlayerListTeam()
+        local defaultTarget = playerList[1] or ""
+        local selected = defaultTarget
+        local dropdownWidget = nil
+        local toggleWidget = nil
+
+        local function getCurrentTarget()
+            return resolveTargetByNameTeam(selected)
+        end
+
+        if TeamTab.CreateDropdown then
+            pcall(function()
+                dropdownWidget = TeamTab:CreateDropdown({
+                    Title = "Arrest Team - Target " .. tostring(slotIndex),
+                    Options = playerList,
+                    Values = playerList,
+                    List = playerList,
+                    Items = playerList,
+                    Default = defaultTarget,
+                    Callback = function(Value)
+                        local chosen = type(Value) == "table" and Value[1] or Value
+                        local resolved = nil
+                        if chosen and type(_G.SwatResolveFilteredPlayer) == "function" then
+                            local ok, plr = pcall(_G.SwatResolveFilteredPlayer, chosen)
+                            if ok then resolved = plr end
+                        end
+                        if resolved then
+                            selected = chosen
+                        else
+                            selected = nil
+                        end
+                    end,
+                })
+            end)
+        end
+
+        pcall(function()
+            toggleWidget = TeamTab:CreateToggle({
+                Title = "Activate Arrest Team " .. tostring(slotIndex),
+                Default = false,
+                Callback = function(state)
+                    if state then
+                        local target = getCurrentTarget()
+                        if target then startArrestSlotTeam(slotIndex, target, getCurrentTarget) end
                     else
-                        pcall(function()
-                            if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
-                        end)
+                        stopArrestSlotTeam(slotIndex)
                     end
-                else
-                    stopArrestSlotTeam(slotIndex)
-                end
-            end,
-        })
-    end)
-
-    local prevRefresh = _G.SwatRefreshAllLists
-    _G.SwatRefreshAllLists = function()
-        if type(prevRefresh) == "function" then
-            pcall(prevRefresh)
-        end
-        playerList = getSafeTeamPlayerList()
-        selected = syncDropdownWidget(dropdownWidget, playerList, selected)
-        if not resolveSafeTeamTarget(selected) then
-            stopArrestSlotTeam(slotIndex)
-            pcall(function()
-                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
-            end)
-        end
-    end
-
-    return { dropdown = dropdownWidget, toggle = toggleWidget }
-end
-
-local function buildHvhSlotTeam(slotIndex)
-    local slotState = hvhSlotsStateTeam[slotIndex]
-    if not slotState then
-        slotState = {
-            running = false, session = 0, loop = nil, attachedPart = nil,
-            antiKillPoints = nil, targetPlayer = nil, phase = "antikill",
-            phaseSwitchTick = 0, lastShotTick = 0, lastJuiceTick = 0,
-            lastArrestTick = 0, lastReloadTick = 0, waitingForRespawn = false,
-        }
-        hvhSlotsStateTeam[slotIndex] = slotState
-    end
-
-    local playerList = getSafeTeamPlayerList()
-    local defaultTarget = playerList[1] or ""
-    local selected = defaultTarget
-    local dropdownWidget = nil
-    local toggleWidget = nil
-
-    local function getCurrentTarget()
-        return resolveSafeTeamTarget(selected)
-    end
-
-    local function handlePicked(v)
-        local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-        local candidate = picked and tostring(picked) or ""
-        if resolveSafeTeamTarget(candidate) then
-            selected = candidate
-        else
-            selected = ""
-            stopHvhSlotTeam(slotIndex)
-            pcall(function()
-                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
-            end)
-            playerList = getSafeTeamPlayerList()
-            selected = syncDropdownWidget(dropdownWidget, playerList, selected)
-        end
-    end
-
-    if TeamTab.CreateDropdown then
-        pcall(function()
-            dropdownWidget = TeamTab:CreateDropdown({
-                Title = "HvH V2 Team - Target " .. tostring(slotIndex),
-                Options = playerList,
-                Values = playerList,
-                List = playerList,
-                Items = playerList,
-                Default = defaultTarget,
-                Callback = handlePicked,
-            })
-        end)
-    elseif TeamTab.AddDropdown then
-        pcall(function()
-            dropdownWidget = TeamTab:AddDropdown("HvH V2 Team - Target " .. tostring(slotIndex), playerList, defaultTarget, handlePicked)
-        end)
-    end
-
-    pcall(function()
-        toggleWidget = TeamTab:CreateToggle({
-            Title = "Activate HvH V2 Team " .. tostring(slotIndex),
-            Default = false,
-            Callback = function(state)
-                if state then
-                    local target = getCurrentTarget()
-                    if target then
-                        startHvhSlotTeam(slotIndex, target, getCurrentTarget)
-                    else
-                        pcall(function()
-                            if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
-                        end)
-                    end
-                else
-                    stopHvhSlotTeam(slotIndex)
-                end
-            end,
-        })
-    end)
-
-    local prevRefresh = _G.SwatRefreshAllLists
-    _G.SwatRefreshAllLists = function()
-        if type(prevRefresh) == "function" then
-            pcall(prevRefresh)
-        end
-        playerList = getSafeTeamPlayerList()
-        selected = syncDropdownWidget(dropdownWidget, playerList, selected)
-        if not resolveSafeTeamTarget(selected) then
-            stopHvhSlotTeam(slotIndex)
-            pcall(function()
-                if toggleWidget and toggleWidget.Set then toggleWidget:Set(false) end
-            end)
-        end
-    end
-
-    return { dropdown = dropdownWidget, toggle = toggleWidget }
-end
-
-local function buildKnifeSlotTeam(slotIndex)
-    local slotState = knifeSlotsStateTeam[slotIndex]
-    if not slotState then
-        slotState = {
-            running = false, session = 0, loop = nil, attachedPart = nil,
-            antiKillPoints = nil, targetPlayer = nil, phase = "antikill",
-            phaseSwitchTick = 0, waitingForRespawn = false,
-            lastKnifeHitTick = 0, lastKnifeEquipTick = 0, knife = nil,
-        }
-        knifeSlotsStateTeam[slotIndex] = slotState
-    end
-
-    local playerList = _G.SwatGetFilteredPlayerList()
-    local defaultTarget = playerList[1] or ""
-    local selected = defaultTarget
-    local dropdownWidget = nil
-    local toggleWidget = nil
-
-    local function getCurrentTarget()
-        return _G.SwatResolveFilteredPlayer(selected)
-    end
-
-    if TeamTab.CreateDropdown then
-        pcall(function()
-            dropdownWidget = TeamTab:CreateDropdown({
-                Title = "Knife Team - Target " .. tostring(slotIndex),
-                Options = playerList,
-                Values = playerList,
-                List = playerList,
-                Items = playerList,
-                Default = defaultTarget,
-                Callback = function(v)
-                    local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-                    if picked then selected = tostring(picked) end
                 end,
             })
         end)
-    elseif TeamTab.AddDropdown then
-        pcall(function()
-            dropdownWidget = TeamTab:AddDropdown("Knife Team - Target " .. tostring(slotIndex), playerList, defaultTarget, function(v)
-                local picked = (type(v) == "table" and (v[1] or v.Value or v.Name)) or v
-                if picked then selected = tostring(picked) end
+
+        return { dropdown = dropdownWidget, toggle = toggleWidget }
+    end
+
+    local function buildHvhSlotTeam(slotIndex)
+        local slotState = hvhSlotsStateTeam[slotIndex]
+        if not slotState then
+            slotState = {
+                running = false, session = 0, loop = nil, attachedPart = nil,
+                antiKillPoints = nil, targetPlayer = nil, phase = "antikill",
+                phaseSwitchTick = 0, lastShotTick = 0, lastJuiceTick = 0,
+                lastArrestTick = 0, lastReloadTick = 0, waitingForRespawn = false,
+            }
+            hvhSlotsStateTeam[slotIndex] = slotState
+        end
+
+        local playerList = getPlayerListTeam()
+        local defaultTarget = playerList[1] or ""
+        local selected = defaultTarget
+        local dropdownWidget = nil
+        local toggleWidget = nil
+
+        local function getCurrentTarget()
+            return resolveTargetByNameTeam(selected)
+        end
+
+        if TeamTab.CreateDropdown then
+            pcall(function()
+                dropdownWidget = TeamTab:CreateDropdown({
+                    Title = "HvH V2 Team - Target " .. tostring(slotIndex),
+                    Options = playerList,
+                    Values = playerList,
+                    List = playerList,
+                    Items = playerList,
+                    Default = defaultTarget,
+                    Callback = function(Value)
+                        local chosen = type(Value) == "table" and Value[1] or Value
+                        local resolved = nil
+                        if chosen and type(_G.SwatResolveFilteredPlayer) == "function" then
+                            local ok, plr = pcall(_G.SwatResolveFilteredPlayer, chosen)
+                            if ok then resolved = plr end
+                        end
+                        if resolved then
+                            selected = chosen
+                        else
+                            selected = nil
+                        end
+                    end,
+                })
             end)
+        end
+
+        pcall(function()
+            toggleWidget = TeamTab:CreateToggle({
+                Title = "Activate HvH V2 Team " .. tostring(slotIndex),
+                Default = false,
+                Callback = function(state)
+                    if state then
+                        local target = getCurrentTarget()
+                        if target then startHvhSlotTeam(slotIndex, target, getCurrentTarget) end
+                    else
+                        stopHvhSlotTeam(slotIndex)
+                    end
+                end,
+            })
         end)
+
+        return { dropdown = dropdownWidget, toggle = toggleWidget }
     end
 
-    pcall(function()
-        toggleWidget = TeamTab:CreateToggle({
-            Title = "Activate Knife Team " .. tostring(slotIndex),
-            Default = false,
-            Callback = function(state)
-                if state then
-                    local target = getCurrentTarget()
-                    if target then startKnifeSlotTeam(slotIndex, target, getCurrentTarget) end
-                else
-                    stopKnifeSlotTeam(slotIndex)
-                end
-            end,
-        })
-    end)
+    local function buildKnifeSlotTeam(slotIndex)
+        local slotState = knifeSlotsStateTeam[slotIndex]
+        if not slotState then
+            slotState = {
+                running = false, session = 0, loop = nil, attachedPart = nil,
+                antiKillPoints = nil, targetPlayer = nil, phase = "antikill",
+                phaseSwitchTick = 0, waitingForRespawn = false,
+                lastKnifeHitTick = 0, lastKnifeEquipTick = 0, knife = nil,
+            }
+            knifeSlotsStateTeam[slotIndex] = slotState
+        end
 
-    return { dropdown = dropdownWidget, toggle = toggleWidget }
-end
+        local playerList = getPlayerListTeam()
+        local defaultTarget = playerList[1] or ""
+        local selected = defaultTarget
+        local dropdownWidget = nil
+        local toggleWidget = nil
 
-local function rebuildArrestSlotsTeam()
-    destroyWidgetsTeam(arrestWidgetsTeam)
-    for i = 1, SLOT_COUNT do
-        table.insert(arrestWidgetsTeam, buildArrestSlotTeam(i))
+        local function getCurrentTarget()
+            return resolveTargetByNameTeam(selected)
+        end
+
+        if TeamTab.CreateDropdown then
+            pcall(function()
+                dropdownWidget = TeamTab:CreateDropdown({
+                    Title = "Knife Team - Target " .. tostring(slotIndex),
+                    Options = playerList,
+                    Values = playerList,
+                    List = playerList,
+                    Items = playerList,
+                    Default = defaultTarget,
+                    Callback = function(Value)
+                        local chosen = type(Value) == "table" and Value[1] or Value
+                        local resolved = nil
+                        if chosen and type(_G.SwatResolveFilteredPlayer) == "function" then
+                            local ok, plr = pcall(_G.SwatResolveFilteredPlayer, chosen)
+                            if ok then resolved = plr end
+                        end
+                        if resolved then
+                            selected = chosen
+                        else
+                            selected = nil
+                        end
+                    end,
+                })
+            end)
+        end
+
+        pcall(function()
+            toggleWidget = TeamTab:CreateToggle({
+                Title = "Activate Knife Team " .. tostring(slotIndex),
+                Default = false,
+                Callback = function(state)
+                    if state then
+                        local target = getCurrentTarget()
+                        if target then startKnifeSlotTeam(slotIndex, target, getCurrentTarget) end
+                    else
+                        stopKnifeSlotTeam(slotIndex)
+                    end
+                end,
+            })
+        end)
+
+        return { dropdown = dropdownWidget, toggle = toggleWidget }
     end
-end
 
-local function rebuildHvhSlotsTeam()
-    destroyWidgetsTeam(hvhWidgetsTeam)
-    for i = 1, SLOT_COUNT do
-        table.insert(hvhWidgetsTeam, buildHvhSlotTeam(i))
-    end
-end
-
-local function rebuildKnifeSlotsTeam()
-    destroyWidgetsTeam(knifeWidgetsTeam)
-    for i = 1, SLOT_COUNT do
-        table.insert(knifeWidgetsTeam, buildKnifeSlotTeam(i))
-    end
-end
-
-local function toggleArrestMenuTeam(state)
-    arrestMenuVisibleTeam = state == true
-    if arrestMenuVisibleTeam then
-        rebuildArrestSlotsTeam()
-    else
+    local function rebuildArrestSlotsTeam()
         destroyWidgetsTeam(arrestWidgetsTeam)
-        for i = 1, 12 do stopArrestSlotTeam(i) end
+        for i = 1, SLOT_COUNT do
+            table.insert(arrestWidgetsTeam, buildArrestSlotTeam(i))
+        end
     end
-end
 
-local function toggleHvhMenuTeam(state)
-    hvhMenuVisibleTeam = state == true
-    if hvhMenuVisibleTeam then
-        rebuildHvhSlotsTeam()
-    else
+    local function rebuildHvhSlotsTeam()
         destroyWidgetsTeam(hvhWidgetsTeam)
-        for i = 1, 12 do stopHvhSlotTeam(i) end
+        for i = 1, SLOT_COUNT do
+            table.insert(hvhWidgetsTeam, buildHvhSlotTeam(i))
+        end
     end
-end
 
-local function toggleKnifeMenuTeam(state)
-    knifeMenuVisibleTeam = state == true
-    if knifeMenuVisibleTeam then
-        rebuildKnifeSlotsTeam()
-    else
+    local function rebuildKnifeSlotsTeam()
         destroyWidgetsTeam(knifeWidgetsTeam)
-        for i = 1, 12 do stopKnifeSlotTeam(i) end
+        for i = 1, SLOT_COUNT do
+            table.insert(knifeWidgetsTeam, buildKnifeSlotTeam(i))
+        end
     end
-end
-        local slotOptions = {}
+
+    local function toggleArrestMenuTeam(state)
+        arrestMenuVisibleTeam = state == true
+        if arrestMenuVisibleTeam then
+            rebuildArrestSlotsTeam()
+        else
+            destroyWidgetsTeam(arrestWidgetsTeam)
+            for i = 1, 12 do stopArrestSlotTeam(i) end
+        end
+    end
+
+    local function toggleHvhMenuTeam(state)
+        hvhMenuVisibleTeam = state == true
+        if hvhMenuVisibleTeam then
+            rebuildHvhSlotsTeam()
+        else
+            destroyWidgetsTeam(hvhWidgetsTeam)
+            for i = 1, 12 do stopHvhSlotTeam(i) end
+        end
+    end
+
+    local function toggleKnifeMenuTeam(state)
+        knifeMenuVisibleTeam = state == true
+        if knifeMenuVisibleTeam then
+            rebuildKnifeSlotsTeam()
+        else
+            destroyWidgetsTeam(knifeWidgetsTeam)
+            for i = 1, 12 do stopKnifeSlotTeam(i) end
+        end
+    end
+
+    local slotOptions = {}
     for i = 1, 12 do table.insert(slotOptions, tostring(i)) end
 
     if TeamTab.CreateDropdown then
@@ -24965,7 +24921,12 @@ end
         })
     end)
 
-    local function refreshAllTeamWidgets(list)
+    local prevAdminRefresh = _G.SwatRefreshAllLists
+    _G.SwatRefreshAllLists = function()
+        if type(prevAdminRefresh) == "function" then
+            pcall(prevAdminRefresh)
+        end
+        local list = getPlayerListTeam()
         local function refresh(widgets)
             for _, w in ipairs(widgets) do
                 pcall(function()
@@ -24982,50 +24943,20 @@ end
         refresh(knifeWidgetsTeam)
     end
 
-    if _G.SwatTeamAutoRefreshRunning then
-        _G.SwatTeamAutoRefreshRunning = false
-    end
-    _G.SwatTeamAutoRefreshRunning = true
-    _G.SwatTeamLastSig = ""
-
-    task.spawn(function()
-        while _G.SwatTeamAutoRefreshRunning do
-            task.wait(2)
-            if not _G.SwatTeamAutoRefreshRunning then break end
-            pcall(function()
-                local list = getPlayerListTeam()
-                local sig = table.concat(list, "|")
-                if sig ~= _G.SwatTeamLastSig then
-                    _G.SwatTeamLastSig = sig
-                    refreshAllTeamWidgets(list)
-                end
-            end)
+    Players.PlayerAdded:Connect(function()
+        task.wait(0.3)
+        if type(_G.SwatRefreshAllLists) == "function" then
+            pcall(_G.SwatRefreshAllLists)
         end
     end)
 
-    Players.PlayerAdded:Connect(function()
-        task.wait(0.3)
-        local list = getPlayerListTeam()
-        _G.SwatTeamLastSig = table.concat(list, "|")
-        refreshAllTeamWidgets(list)
-    end)
-
-    Players.PlayerRemoving:Connect(function(leaving)
-        task.wait(0.3)
-        pcall(function()
-            local list = getPlayerListTeam()
-            _G.SwatTeamLastSig = table.concat(list, "|")
-            refreshAllTeamWidgets(list)
-        end)
-    end)
-
     getgenv()._SWAT_TEAM_CLEANUP = function()
-        _G.SwatTeamAutoRefreshRunning = false
         toggleArrestMenuTeam(false)
         toggleHvhMenuTeam(false)
         toggleKnifeMenuTeam(false)
     end
 end)
+
 -- ================= TAB: ABUSE =================
 pcall(function()
     local Players = game:GetService("Players")
