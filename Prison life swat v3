@@ -37,11 +37,11 @@ local SwatDestaques = (function()
 	}
 
 	local DESTAQUES = {
-		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
-		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
-		["oiiiiididkdi4"] = { tipo = "sub", cargo = "SUB DONO", icone = "⭐", level = 3, cor = RGB(20, 210, 110), cor2 = RGB(200, 255, 150) },
-		["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
-	}
+	["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
+	["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
+	["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+}
+
 
 	local env = (getgenv and getgenv()) or _G
 	if env.SwatLimpar then pcall(env.SwatLimpar) end
