@@ -1,4 +1,3 @@
-
 local SwatDestaques = (function()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -37,11 +36,10 @@ local SwatDestaques = (function()
 	}
 
 	local DESTAQUES = {
-	["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
-	["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
-	["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
-}
-
+		["swat07_script07"] = { tipo = "dono", cargo = "DONO", icone = "👑", level = 4, cor = RGB(235, 35, 50), cor2 = RGB(255, 200, 60) },
+		["abbyjune"] = { tipo = "sub", cargo = "SUB DONO", icone = "⚡", level = 3, cor = RGB(0, 120, 255), cor2 = RGB(140, 240, 255) },
+		["XLEGENDS_VINDICATOR"] = { tipo = "whitelist", cargo = "ADMIN", icone = "🛡️", level = 2, cor = RGB(165, 80, 255), cor2 = RGB(255, 140, 240) },
+	}
 
 	local env = (getgenv and getgenv()) or _G
 	if env.SwatLimpar then pcall(env.SwatLimpar) end
@@ -51,10 +49,19 @@ local SwatDestaques = (function()
 	local normalizedCache = {}
 	local conexoes = {}
 	local auras = {}
-	local preparados = setmetatable({}, { __mode = "k" })  -- [player] = hashString
-	local notificados = setmetatable({}, { __mode = "k" }) -- [player] = true (só limpa ao sair do server)
-	local charConns  = setmetatable({}, { __mode = "k" })
+	local preparados = setmetatable({}, { __mode = "k" })
+	local notificados = setmetatable({}, { __mode = "k" })
+	local charConns = setmetatable({}, { __mode = "k" })
 	local vivos = true
+
+	-- Cache de lista filtrada para dropdowns (evita rebuild/sort repetido no mesmo frame)
+	local cachedPlayerList = {}
+	local playerListDirty = true
+	local lastListBuild = 0
+	local LIST_CACHE_TTL = 0.35
+
+	local notifyScheduled = false
+	local pendingReason = nil
 
 	local function tipoPorNivel(lvl)
 		if lvl >= 4 then return "dono"
@@ -116,6 +123,7 @@ local SwatDestaques = (function()
 				}
 			end
 		end
+		playerListDirty = true
 	end
 
 	rebuildCache()
@@ -167,17 +175,28 @@ local SwatDestaques = (function()
 		return getRoleLevel(targetPlayer) == 0
 	end
 
-	local function getFilteredPlayerList()
+	local function getFilteredPlayerList(force)
 		local lp = getLocalPlayer()
 		if not lp then return {} end
+		local now = os.clock()
+		if not force and not playerListDirty and (now - lastListBuild) < LIST_CACHE_TTL then
+			return cachedPlayerList
+		end
+
 		local list = {}
-		for _, other in ipairs(Players:GetPlayers()) do
-			if other ~= lp and canSeeTarget(other) then
+		local myLvl = getMyLevel()
+		local players = Players:GetPlayers()
+		for i = 1, #players do
+			local other = players[i]
+			if other ~= lp and getRoleLevel(other) <= myLvl then
 				list[#list + 1] = other.DisplayName .. " (@" .. other.Name .. ")"
 			end
 		end
 		table.sort(list)
-		return list
+		cachedPlayerList = list
+		lastListBuild = now
+		playerListDirty = false
+		return cachedPlayerList
 	end
 
 	local function resolveFilteredPlayer(sel)
@@ -193,7 +212,9 @@ local SwatDestaques = (function()
 		end
 
 		local lower = string.lower(tostring(sel))
-		for _, other in ipairs(Players:GetPlayers()) do
+		local players = Players:GetPlayers()
+		for i = 1, #players do
+			local other = players[i]
 			if canSeeTarget(other) then
 				local label = other.DisplayName .. " (@" .. other.Name .. ")"
 				if label == sel or other.Name == sel or other.DisplayName == sel or string.lower(other.Name) == lower then
@@ -672,9 +693,6 @@ local SwatDestaques = (function()
 	end
 
 	local function vigiar(raiz)
-		for _, d in ipairs(raiz:GetDescendants()) do
-			if d:IsA("IntValue") then vistos[d] = true end
-		end
 		table.insert(conexoes, raiz.DescendantAdded:Connect(function(d)
 			if not d:IsA("IntValue") then return end
 			if not string.find(d.Name, "killed", 1, true) then
@@ -709,17 +727,14 @@ local SwatDestaques = (function()
 			return
 		end
 
-		-- 🔥 CORREÇÃO: guarda assinatura por string (não referência de tabela)
 		local sig = infoSignature(info)
 		local prevSig = preparados[player]
 		preparados[player] = sig
 
-		-- 🔥 CORREÇÃO: só notifica UMA vez por player enquanto ele estiver no servidor
 		if not notificados[player] then
 			notificados[player] = true
 			task.spawn(notificar, player, info)
 		elseif reason == "manual" and prevSig ~= sig then
-			-- se mudou o cargo e o chamador foi manual, re-notifica
 			task.spawn(notificar, player, info)
 		end
 
@@ -735,28 +750,49 @@ local SwatDestaques = (function()
 			}
 		end
 
-		if player.Character and not auras[player] then
-			task.spawn(criarAura, player, player.Character, info)
-		elseif player.Character and prevSig ~= sig then
+		if player.Character and (not auras[player] or prevSig ~= sig) then
 			task.spawn(criarAura, player, player.Character, info)
 		end
 	end
 
 	local function syncAllPlayers(reason)
-		for _, plr in ipairs(Players:GetPlayers()) do
-			preparar(plr, reason)
+		local players = Players:GetPlayers()
+		for i = 1, #players do
+			preparar(players[i], reason)
+		end
+	end
+
+	local function flushNotify(reason)
+		if not vivos then return end
+		rebuildCache()
+		syncAllPlayers(reason)
+
+		local refreshFn = _G.SwatRefreshAllLists
+		if type(refreshFn) == "function" then
+			task.defer(function()
+				if vivos then pcall(refreshFn, getFilteredPlayerList(true)) end
+			end)
+		end
+
+		for i = 1, #listeners do
+			local cb = listeners[i]
+			if type(cb) == "function" then
+				pcall(cb, DESTAQUES, reason)
+			end
 		end
 	end
 
 	local function notifyListeners(reason)
-		rebuildCache()
-		syncAllPlayers(reason)
-		if type(_G.SwatRefreshAllLists) == "function" then
-			pcall(_G.SwatRefreshAllLists)
-		end
-		for _, cb in ipairs(listeners) do
-			pcall(cb, DESTAQUES, reason)
-		end
+		playerListDirty = true
+		pendingReason = reason or pendingReason or "update"
+		if notifyScheduled then return end
+		notifyScheduled = true
+		task.defer(function()
+			local r = pendingReason
+			pendingReason = nil
+			notifyScheduled = false
+			flushNotify(r)
+		end)
 	end
 
 	local proxy = setmetatable({}, {
@@ -773,12 +809,17 @@ local SwatDestaques = (function()
 	})
 
 	local function computeSignature()
-		local parts = {}
+		local count = 0
+		for _ in pairs(DESTAQUES) do count += 1 end
+		if count == 0 then return "" end
+		local parts = table.create(count)
+		local idx = 0
 		for k, v in pairs(DESTAQUES) do
+			idx += 1
 			if type(v) == "table" then
-				parts[#parts + 1] = k .. ":" .. tostring(v.tipo) .. ":" .. tostring(v.cargo) .. ":" .. tostring(v.icone) .. ":" .. tostring(v.level)
+				parts[idx] = k .. ":" .. tostring(v.tipo) .. ":" .. tostring(v.cargo) .. ":" .. tostring(v.icone) .. ":" .. tostring(v.level)
 			else
-				parts[#parts + 1] = k .. ":" .. tostring(v)
+				parts[idx] = k .. ":" .. tostring(v)
 			end
 		end
 		table.sort(parts)
@@ -786,33 +827,49 @@ local SwatDestaques = (function()
 	end
 
 	local lastSignature = computeSignature()
+	local lastCount = 0
+	for _ in pairs(DESTAQUES) do lastCount += 1 end
+
 	task.spawn(function()
-		while vivos and task.wait(1.5) do
-			local sig = computeSignature()
-			if sig ~= lastSignature then
-				lastSignature = sig
-				notifyListeners("watch")
+		while vivos and task.wait(3.0) do
+			local curCount = 0
+			for _ in pairs(DESTAQUES) do curCount += 1 end
+			if curCount ~= lastCount then
+				lastCount = curCount
+				local sig = computeSignature()
+				if sig ~= lastSignature then
+					lastSignature = sig
+					notifyListeners("watch")
+				end
 			end
 		end
 	end)
 
 	table.insert(conexoes, Players.PlayerAdded:Connect(function(plr)
 		notificados[plr] = nil
-		task.wait(0.2)
-		preparar(plr, "player_added")
-		notifyListeners("player_added")
+		playerListDirty = true
+		task.delay(0.2, function()
+			if not vivos then return end
+			notifyListeners("player_added")
+		end)
 	end))
+
 	table.insert(conexoes, Players.PlayerRemoving:Connect(function(plr)
 		removerAura(plr)
 		limparConnsJogador(plr)
 		preparados[plr] = nil
 		notificados[plr] = nil
-		task.wait(0.2)
-		notifyListeners("player_removing")
+		playerListDirty = true
+		task.delay(0.2, function()
+			if not vivos then return end
+			notifyListeners("player_removing")
+		end)
 	end))
 
 	env.SwatLimpar = function()
 		vivos = false
+		notifyScheduled = false
+		pendingReason = nil
 		for _, c in ipairs(conexoes) do pcall(function() c:Disconnect() end) end
 		table.clear(conexoes)
 		for plr in pairs(charConns) do limparConnsJogador(plr) end
@@ -840,6 +897,8 @@ local SwatDestaques = (function()
 			cor = cor,
 			cor2 = cor2,
 		}
+		lastCount = 0
+		for _ in pairs(DESTAQUES) do lastCount += 1 end
 		lastSignature = computeSignature()
 		notifyListeners("set")
 	end
@@ -847,7 +906,7 @@ local SwatDestaques = (function()
 		if type(cb) == "function" then table.insert(listeners, cb) end
 	end
 
-	notifyListeners("init")
+	flushNotify("init")
 	aviso("🛡️ SWAT-SECURITY", "Proteção ativa: matar Dono, Sub Dono ou Admin reseta você e pode expulsar.",
 		RGB(0, 170, 255), false, 5)
 
@@ -865,6 +924,7 @@ local SwatDestaques = (function()
 		Refresh = function() notifyListeners("manual") end,
 	}
 end)()
+
 local SwatUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/swat07script77/Libraryswat/refs/heads/main/The%20code"))()
 
 local Window = SwatUI:CreateWindow("ST SCRIPT PRISON LIFE v4")
@@ -4857,7 +4917,7 @@ local State = {
 
 local conns = {}
 local function trackConn(c)
-	table.insert(conns, c)
+	conns[#conns + 1] = c
 	return c
 end
 
@@ -4896,8 +4956,8 @@ local function getPart(char, name)
 	if p then return p end
 	local alt = partMap[name]
 	if alt then
-		for _, n in ipairs(alt) do
-			local part = char:FindFirstChild(n)
+		for i = 1, #alt do
+			local part = char:FindFirstChild(alt[i])
 			if part then return part end
 		end
 	end
@@ -4915,8 +4975,9 @@ local function getTargetPart(char)
 				local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 				local theirHrp = char:FindFirstChild("HumanoidRootPart")
 				if myHrp and theirHrp then
-					local toMe = (myHrp.Position - theirHrp.Position).Unit
-					if toMe:Dot(theirHrp.CFrame.LookVector) > CFG.shieldfrontangle then
+					local delta = myHrp.Position - theirHrp.Position
+					local mag = delta.Magnitude
+					if mag > 0.001 and (delta / mag):Dot(theirHrp.CFrame.LookVector) > CFG.shieldfrontangle then
 						if CFG.shieldrandomhead and State.rng:NextInteger(1, 100) <= CFG.shieldheadchance then
 							return getPart(char, "Head")
 						end
@@ -4946,7 +5007,7 @@ local function isStanding(player)
 	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if not hrp then return false end
 	local v = hrp.AssemblyLinearVelocity
-	return Vector2.new(v.X, v.Z).Magnitude <= CFG.stillthreshold
+	return math.sqrt(v.X * v.X + v.Z * v.Z) <= CFG.stillthreshold
 end
 
 local wallParams = RaycastParams.new()
@@ -4955,22 +5016,28 @@ wallParams.IgnoreWater = true
 wallParams.RespectCanCollide = false
 pcall(function() wallParams.CollisionGroup = "ClientBullet" end)
 
+local wallFilterBuf = table.create(2)
+
 local function wallBetween(startPos, endPos, targetChar)
 	local myChar = LocalPlayer.Character
 	if not myChar then return true end
-	wallParams.FilterDescendantsInstances = {myChar, targetChar}
+	wallFilterBuf[1] = myChar
+	wallFilterBuf[2] = targetChar
+	wallParams.FilterDescendantsInstances = wallFilterBuf
 
 	local direction = endPos - startPos
-	local unit = direction.Unit
-	local currentStart = startPos
 	local remaining = direction.Magnitude
+	if remaining <= 0.001 then return false end
+	local unit = direction / remaining
+	local currentStart = startPos
 
 	for _ = 1, 10 do
 		local result = workspace:Raycast(currentStart, unit * remaining, wallParams)
 		if not result then return false end
 		local hit = result.Instance
 		if hit.Transparency < 0.8 and hit.CanCollide then return true end
-		remaining = remaining - (result.Position - currentStart).Magnitude - 0.01
+		local step = (result.Position - currentStart).Magnitude + 0.01
+		remaining -= step
 		if remaining <= 0 then return false end
 		currentStart = result.Position + unit * 0.01
 	end
@@ -4980,19 +5047,19 @@ end
 local function quickCheck(player)
 	if not canUsePowerOnRole(LocalPlayer) then return false end
 	if not player or player == LocalPlayer or not player.Character then return false end
-	if not getTargetPart(player.Character) then return false end
+	local char = player.Character
+	if not getTargetPart(char) then return false end
 	if CFG.deathcheck and isDead(player) then return false end
-	if CFG.ffcheck and player.Character:FindFirstChildOfClass("ForceField") then return false end
+	if CFG.ffcheck and char:FindFirstChildOfClass("ForceField") then return false end
 	if CFG.teamcheck and player.Team == LocalPlayer.Team then return false end
 	if CFG.vehiclecheck then
-		local hum = player.Character:FindFirstChildOfClass("Humanoid")
+		local hum = char:FindFirstChildOfClass("Humanoid")
 		if hum and hum.SeatPart then return false end
 	end
 
 	if LocalPlayer.Team == Teams_.Criminals and player.Team == Teams_.Inmates then
 		if CFG.criminalsTargetSuspectedInmates then
-			local c = player.Character
-			if not (c:GetAttribute("Hostile") or c:GetAttribute("Trespassing")) then return false end
+			if not (char:GetAttribute("Hostile") or char:GetAttribute("Trespassing")) then return false end
 		elseif CFG.criminalsnoinnmates then
 			return false
 		end
@@ -5007,18 +5074,15 @@ local function quickCheck(player)
 		local isTaser = gun and gun:GetAttribute("Projectile") == "Taser"
 		local bypassHostile  = CFG.taserbypasshostile  and isTaser
 		local bypassTrespass = CFG.taserbypasstrespass and isTaser
-		local c = player.Character
 		if LocalPlayer.Team == Teams_.Guards and player.Team == Teams_.Inmates then
-			local hostile = c:GetAttribute("Hostile")
-			local trespass = c:GetAttribute("Trespassing")
+			local hostile = char:GetAttribute("Hostile")
+			local trespass = char:GetAttribute("Trespassing")
 			if CFG.hostilecheck and CFG.trespasscheck then
-				if not bypassHostile and not bypassTrespass then
-					if not hostile and not trespass then return false end
-				end
-			elseif CFG.hostilecheck and not bypassHostile then
-				if not hostile then return false end
-			elseif CFG.trespasscheck and not bypassTrespass then
-				if not trespass then return false end
+				if not bypassHostile and not bypassTrespass and not hostile and not trespass then return false end
+			elseif CFG.hostilecheck and not bypassHostile and not hostile then
+				return false
+			elseif CFG.trespasscheck and not bypassTrespass and not trespass then
+				return false
 			end
 		end
 	end
@@ -5033,21 +5097,22 @@ end
 
 local wallbangBlocked, wallbangResolve, wallbangRewriteShots
 
-local function isValidTarget(player)
+local function isValidTarget(player, cachedPart, cachedPos)
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then return false end
 	if not quickCheck(player) then return false end
 
 	if CFG.wallcheck then
 		local myHead = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Head")
-		local part, targetPos = getAimTarget(player)
-		if myHead and targetPos then
-			if wallBetween(myHead.Position, targetPos, player.Character) then
-				if CFG.wallbang and wallbangBlocked then
-					local ok, blocked = pcall(wallbangBlocked, myHead.Position, targetPos, part, player.Character)
-					if ok and not blocked then return true end
-				end
-				return false
+		local part, targetPos = cachedPart, cachedPos
+		if not part or not targetPos then
+			part, targetPos = getAimTarget(player)
+		end
+		if myHead and targetPos and wallBetween(myHead.Position, targetPos, player.Character) then
+			if CFG.wallbang and wallbangBlocked then
+				local ok, blocked = pcall(wallbangBlocked, myHead.Position, targetPos, part, player.Character)
+				if ok and not blocked then return true end
 			end
+			return false
 		end
 	end
 	return true
@@ -5077,6 +5142,8 @@ local function getMissPos(targetPos)
 	return targetPos + Vector3.new(math.cos(angle) * d, yOffset, math.sin(angle) * d)
 end
 
+local candidatePool = {}
+
 local function getClosest(fovRadius)
 	fovRadius = fovRadius or CFG.fov
 	local camera = workspace.CurrentCamera
@@ -5087,26 +5154,45 @@ local function getClosest(fovRadius)
 	local aimPos
 	if locked then
 		local vs = camera.ViewportSize
-		aimPos = Vector2.new(vs.X / 2, vs.Y / 2)
+		aimPos = Vector2.new(vs.X * 0.5, vs.Y * 0.5)
 	else
 		aimPos = UIS:GetMouseLocation()
 	end
 
 	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 	local maxDist = tonumber(CFG.silentaimmaxdist) or 0
-	local candidates = {}
+	local maxDistSq = maxDist * maxDist
+	local fovSq = fovRadius * fovRadius
+	local count = 0
 
-	for _, player in ipairs(Players:GetPlayers()) do
-		if quickCheck(player) then
-			local _, pos = getAimTarget(player)
+	local players = Players:GetPlayers()
+	for i = 1, #players do
+		local plr = players[i]
+		if quickCheck(plr) then
+			local part, pos = getAimTarget(plr)
 			if pos then
 				local sp, onScreen = camera:WorldToViewportPoint(pos)
 				if onScreen and sp.Z > 0 then
-					local dist = (Vector2.new(sp.X, sp.Y) - aimPos).Magnitude
-					if dist < fovRadius then
-						local tooFar = maxDist > 0 and myRoot and (pos - myRoot.Position).Magnitude > maxDist
+					local dx = sp.X - aimPos.X
+					local dy = sp.Y - aimPos.Y
+					local dSq = dx * dx + dy * dy
+					if dSq < fovSq then
+						local tooFar = false
+						if maxDistSq > 0 and myRoot then
+							local pd = pos - myRoot.Position
+							if pd:Dot(pd) > maxDistSq then tooFar = true end
+						end
 						if not tooFar then
-							candidates[#candidates + 1] = {target = player, dist = dist, pos = pos}
+							count += 1
+							local entry = candidatePool[count]
+							if not entry then
+								entry = {}
+								candidatePool[count] = entry
+							end
+							entry.target = plr
+							entry.part = part
+							entry.pos = pos
+							entry.dSq = dSq
 						end
 					end
 				end
@@ -5114,24 +5200,36 @@ local function getClosest(fovRadius)
 		end
 	end
 
+	for i = #candidatePool, count + 1, -1 do
+		candidatePool[i] = nil
+	end
+
+	if count == 0 then return nil, nil end
+
 	if CFG.prioritizeclosest then
-		table.sort(candidates, function(a, b) return a.dist < b.dist end)
+		table.sort(candidatePool, function(a, b) return a.dSq < b.dSq end)
 	else
-		for i = #candidates, 2, -1 do
+		for i = count, 2, -1 do
 			local j = State.rng:NextInteger(1, i)
-			candidates[i], candidates[j] = candidates[j], candidates[i]
+			candidatePool[i], candidatePool[j] = candidatePool[j], candidatePool[i]
 		end
 	end
 
-	for _, c in ipairs(candidates) do
-		if isValidTarget(c.target) then
+	for i = 1, count do
+		local c = candidatePool[i]
+		if isValidTarget(c.target, c.part, c.pos) then
 			return c.target, c.pos
 		end
 	end
 	return nil, nil
 end
 
-local OriginScanner = {Cache = {}, Fail = {}, Offset = 0, Memory = setmetatable({}, {__mode = "k"})}
+local OriginScanner = {
+	Cache = setmetatable({}, {__mode = "k"}),
+	Fail = setmetatable({}, {__mode = "k"}),
+	Offset = 0,
+	Memory = setmetatable({}, {__mode = "k"}),
+}
 
 local rayParams = RaycastParams.new()
 local overlapParams = OverlapParams.new()
@@ -5141,7 +5239,9 @@ pcall(function() overlapParams.CollisionGroup = "ClientBullet" end)
 overlapParams.FilterType = Enum.RaycastFilterType.Exclude
 
 local function checkPoint(pos, params)
-	for _, part in ipairs(workspace:GetPartBoundsInRadius(pos, 0, params)) do
+	local parts = workspace:GetPartBoundsInRadius(pos, 0, params)
+	for i = 1, #parts do
+		local part = parts[i]
 		if part.CanCollide and (part:GetClosestPointOnSurface(pos) - pos).Magnitude <= 0.0001 then
 			return false
 		end
@@ -5161,9 +5261,12 @@ local scanOffsets = {
 	Vector3.new(0.7, -0.6, 0.5), Vector3.new(0, -1, 0),
 }
 
+local normalItems = Enum.NormalId:GetEnumItems()
+
 function OriginScanner:Scan(origin, target, extra, part, entityRoot)
-	if self.Cache[part] then
-		return table.unpack(self.Cache[part])
+	local cached = self.Cache[part]
+	if cached then
+		return table.unpack(cached)
 	end
 	if not entityRoot then return nil end
 
@@ -5173,44 +5276,43 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 			self.Cache[part] = {extra}
 			return extra
 		end
-		table.insert(hitboxPositions, target)
+		hitboxPositions[#hitboxPositions + 1] = target
 	end
 
 	local scanPositions = {origin}
 	local diff = CFrame.lookAt(origin * Vector3.new(1, 0, 1), target * Vector3.new(1, 0, 1)).LookVector
-	for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
-		local offset = Vector3.fromNormalId(normal)
+	for i = 1, #normalItems do
+		local offset = Vector3.fromNormalId(normalItems[i])
 		if (offset * Vector3.new(1, 0, 1)):Dot(-diff) > -0.5 then
 			local pos = entityRoot.Position + offset * 7.4
 			if checkPoint(pos, overlapParams) then
-				table.insert(hitboxPositions, pos)
+				hitboxPositions[#hitboxPositions + 1] = pos
 			end
 		end
 	end
 
-	for _, offset in ipairs(scanOffsets) do
+	local scanRadius = 7 - math.min(self.Offset, 1)
+	for i = 1, #scanOffsets do
+		local offset = scanOffsets[i]
 		if (offset * Vector3.new(1, 0, 1)):Dot(diff) > -0.5 then
-			local pos = origin + offset * (7 - math.min(self.Offset, 1))
+			local pos = origin + offset * scanRadius
 			if checkPoint(pos, overlapParams) then
-				table.insert(scanPositions, pos)
+				scanPositions[#scanPositions + 1] = pos
 			end
 		end
 	end
 
-	local function try(hitboxes, scans)
-		for _, hitbox in ipairs(hitboxes) do
-			for _, pos in ipairs(scans) do
-				local ray = workspace:Raycast(hitbox, (pos - hitbox), rayParams)
-				if not ray then
-					self.Cache[part] = {pos, hitbox ~= target and hitbox or nil}
-					return pos, hitbox
-				end
+	for h = 1, #hitboxPositions do
+		local hitbox = hitboxPositions[h]
+		for s = 1, #scanPositions do
+			local pos = scanPositions[s]
+			if not workspace:Raycast(hitbox, pos - hitbox, rayParams) then
+				local hit = hitbox ~= target and hitbox or nil
+				self.Cache[part] = {pos, hit}
+				return pos, hitbox
 			end
 		end
 	end
-
-	local p1, p2 = try(hitboxPositions, scanPositions)
-	if p1 then return p1, p2 end
 
 	local range = tonumber(CFG.wallbangrange) or 7
 	if range > 7.5 and not self.Fail[part] then
@@ -5231,42 +5333,49 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 		local deadline = now + 0.009
 		local toTarget = target - origin
 		local dist = toTarget.Magnitude
-		local fwd = dist > 0.001 and toTarget.Unit or Vector3.new(0, 0, 1)
+		local fwd = dist > 0.001 and (toTarget / dist) or Vector3.new(0, 0, 1)
 		local up = Vector3.new(0, 1, 0)
 		local right = fwd:Cross(up)
 		right = right.Magnitude > 0.001 and right.Unit or Vector3.new(1, 0, 0)
 
 		local steps = math.clamp(math.ceil((range - 7) / 5) + 1, 2, 8)
-		local radii = {}
+		local radii = table.create(steps)
 		for i = 1, steps do radii[i] = 7 + (range - 7) * i / steps end
 
 		local hbMax = 7.4 + math.min((range - 7) * 0.75, 30)
 		local hbDirs = {}
-		for _, normal in ipairs(Enum.NormalId:GetEnumItems()) do
-			table.insert(hbDirs, Vector3.fromNormalId(normal))
+		for i = 1, #normalItems do
+			hbDirs[#hbDirs + 1] = Vector3.fromNormalId(normalItems[i])
 		end
-		for _, d in ipairs({Vector3.new(1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(-1, 0, -1)}) do
-			table.insert(hbDirs, d.Unit)
-		end
+		hbDirs[#hbDirs + 1] = Vector3.new(1, 0, 1).Unit
+		hbDirs[#hbDirs + 1] = Vector3.new(1, 0, -1).Unit
+		hbDirs[#hbDirs + 1] = Vector3.new(-1, 0, 1).Unit
+		hbDirs[#hbDirs + 1] = Vector3.new(-1, 0, -1).Unit
+
 		local extHitboxes = {}
-		if checkPoint(target, overlapParams) then table.insert(extHitboxes, target) end
-		for _, r in ipairs({(7.4 + hbMax) / 2, hbMax}) do
-			for _, d in ipairs(hbDirs) do
-				local pos = entityRoot.Position + d * r
-				if checkPoint(pos, overlapParams) then table.insert(extHitboxes, pos) end
-			end
+		if checkPoint(target, overlapParams) then extHitboxes[1] = target end
+		local midR = (7.4 + hbMax) * 0.5
+		local rootPos = entityRoot.Position
+		for dIdx = 1, #hbDirs do
+			local d = hbDirs[dIdx]
+			local pMid = rootPos + d * midR
+			if checkPoint(pMid, overlapParams) then extHitboxes[#extHitboxes + 1] = pMid end
+			local pMax = rootPos + d * hbMax
+			if checkPoint(pMax, overlapParams) then extHitboxes[#extHitboxes + 1] = pMax end
 		end
 
-		local rootPos = entityRoot.Position
 		local horizToMe = Vector3.new(origin.X - rootPos.X, 0, origin.Z - rootPos.Z)
 		horizToMe = horizToMe.Magnitude > 0.001 and horizToMe.Unit or Vector3.new(0, 0, 1)
 		if math.abs(target.Y - origin.Y) > 6 then
-			for _, h in ipairs({3, 6, 10, 14}) do
+			local heights = {3, 6, 10, 14}
+			local ks = {3, 6, 10, 16}
+			for hi = 1, #heights do
+				local h = heights[hi]
 				local up1 = rootPos + up * h
-				if checkPoint(up1, overlapParams) then table.insert(extHitboxes, up1) end
-				for _, k in ipairs({3, 6, 10, 16}) do
-					local pos = rootPos + horizToMe * k + up * h
-					if checkPoint(pos, overlapParams) then table.insert(extHitboxes, pos) end
+				if checkPoint(up1, overlapParams) then extHitboxes[#extHitboxes + 1] = up1 end
+				for ki = 1, #ks do
+					local pos = rootPos + horizToMe * ks[ki] + up * h
+					if checkPoint(pos, overlapParams) then extHitboxes[#extHitboxes + 1] = pos end
 				end
 			end
 		end
@@ -5274,10 +5383,11 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 		local extScans = {}
 		local function addScan(pos)
 			if #extScans < 260 and checkPoint(pos, overlapParams) then
-				table.insert(extScans, pos)
+				extScans[#extScans + 1] = pos
 			end
 		end
-		for _, r in ipairs(radii) do
+		for ri = 1, #radii do
+			local r = radii[ri]
 			if r < dist then
 				local base = origin + fwd * r
 				addScan(base)
@@ -5290,15 +5400,19 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 		if math.abs(target.Y - origin.Y) > 6 then
 			local vdir = target.Y > origin.Y and 1 or -1
 			local horizToTarget = Vector3.new(-horizToMe.X, 0, -horizToMe.Z)
-			local horizDist = Vector3.new(target.X - origin.X, 0, target.Z - origin.Z).Magnitude
-			for _, h in ipairs(radii) do
-				for _, w in ipairs({0, 3, 6, math.min(horizDist, range * 0.5)}) do
-					addScan(origin + up * (vdir * h) + horizToTarget * math.min(w, horizDist))
-				end
+			local horizDist = math.sqrt((target.X - origin.X) ^ 2 + (target.Z - origin.Z) ^ 2)
+			local wHalf = math.min(horizDist, range * 0.5)
+			for ri = 1, #radii do
+				local h = radii[ri]
+				addScan(origin + up * (vdir * h))
+				addScan(origin + up * (vdir * h) + horizToTarget * math.min(3, horizDist))
+				addScan(origin + up * (vdir * h) + horizToTarget * math.min(6, horizDist))
+				addScan(origin + up * (vdir * h) + horizToTarget * wHalf)
 			end
 		end
 		local N = 34
-		for _, r in ipairs(radii) do
+		for ri = 1, #radii do
+			local r = radii[ri]
 			for i = 0, N - 1 do
 				if os.clock() > deadline then break end
 				local y = 1 - 2 * (i + 0.5) / N
@@ -5310,15 +5424,17 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 		table.sort(extScans, function(a, b) return (a - target).Magnitude < (b - target).Magnitude end)
 
 		local rays = 0
-		for _, hitbox in ipairs(extHitboxes) do
-			for _, pos in ipairs(extScans) do
+		for h = 1, #extHitboxes do
+			local hitbox = extHitboxes[h]
+			for s = 1, #extScans do
+				local pos = extScans[s]
 				rays += 1
 				if rays > 1600 or os.clock() > deadline then
 					self.Memory[part] = {t = os.clock(), fail = true}
 					self.Fail[part] = true
 					return nil
 				end
-				if not workspace:Raycast(hitbox, (pos - hitbox), rayParams) then
+				if not workspace:Raycast(hitbox, pos - hitbox, rayParams) then
 					local hit = hitbox ~= target and hitbox or nil
 					self.Cache[part] = {pos, hit}
 					self.Memory[part] = {t = os.clock(), pos = pos, hit = hit}
@@ -5333,47 +5449,49 @@ function OriginScanner:Scan(origin, target, extra, part, entityRoot)
 end
 
 local lastIgnoreUpdate = 0
+local ignoreBuf = {}
 function OriginScanner:UpdateIgnore()
 	lastIgnoreUpdate = os.clock()
-	local ignoreList = {}
-	if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character then table.insert(ignoreList, plr.Character) end
+	table.clear(ignoreBuf)
+	if LocalPlayer.Character then ignoreBuf[#ignoreBuf + 1] = LocalPlayer.Character end
+	local players = Players:GetPlayers()
+	for i = 1, #players do
+		local plr = players[i]
+		if plr.Character then ignoreBuf[#ignoreBuf + 1] = plr.Character end
 	end
-	rayParams.FilterDescendantsInstances = ignoreList
-	overlapParams.FilterDescendantsInstances = ignoreList
+	rayParams.FilterDescendantsInstances = ignoreBuf
+	overlapParams.FilterDescendantsInstances = ignoreBuf
 end
 function OriginScanner:EnsureIgnore()
 	if os.clock() - lastIgnoreUpdate > 0.5 then self:UpdateIgnore() end
 end
 
 local localPositions = {}
+local lastCacheClear = 0
 trackConn(RunService.Heartbeat:Connect(function()
-	pcall(function()
+	local now = os.clock()
+	if now - lastCacheClear >= 0.08 then
+		lastCacheClear = now
 		table.clear(OriginScanner.Cache)
 		table.clear(OriginScanner.Fail)
-		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-		if root then
-			while true do
-				local obj = localPositions[1]
-				if obj and (os.clock() - obj[2]) > 0.1 then
-					table.remove(localPositions, 1)
-				else
-					break
-				end
-			end
-			table.insert(localPositions, {root.Position, os.clock()})
-			OriginScanner.Offset = (root.Position - (localPositions[1] and localPositions[1][1] or root.Position)).Magnitude
-		else
-			table.clear(localPositions)
+	end
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if root then
+		local pos = root.Position
+		while #localPositions > 0 and (now - localPositions[1][2]) > 0.1 do
+			table.remove(localPositions, 1)
 		end
-	end)
+		localPositions[#localPositions + 1] = {pos, now}
+		OriginScanner.Offset = (pos - localPositions[1][1]).Magnitude
+	elseif #localPositions > 0 then
+		table.clear(localPositions)
+	end
 end))
 
 function wallbangBlocked(origin, position, part, character)
 	OriginScanner:EnsureIgnore()
-	local ray = workspace:Raycast(position, (origin - position), rayParams)
-	if ray or workspace:Raycast(origin, (position - origin), rayParams) then
+	local ray = workspace:Raycast(position, origin - position, rayParams)
+	if ray or workspace:Raycast(origin, position - origin, rayParams) then
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 		if not root or not myRoot then return true end
@@ -5392,9 +5510,9 @@ function wallbangResolve(startPos, aimPos, targetPart)
 		if not myRoot or not targetRoot then return nil end
 		local ray
 		if not OriginScanner.Cache[targetPart] then
-			ray = workspace:Raycast(aimPos, (startPos - aimPos), rayParams)
+			ray = workspace:Raycast(aimPos, startPos - aimPos, rayParams)
 		end
-		if OriginScanner.Cache[targetPart] or ray or workspace:Raycast(startPos, (aimPos - startPos), rayParams) then
+		if OriginScanner.Cache[targetPart] or ray or workspace:Raycast(startPos, aimPos - startPos, rayParams) then
 			return OriginScanner:Scan(myRoot.Position, aimPos, ray and ray.Position + ray.Normal * 0.01 or nil, targetPart, targetRoot)
 		end
 		return nil
@@ -5413,8 +5531,7 @@ function wallbangRewriteShots(shots)
 	local out, changed = {}, false
 	for i, shot in pairs(shots) do
 		if type(shot) == "table" and shot[3] ~= nil and shot[3] == pending.part then
-			local copy = {}
-			for k, v in pairs(shot) do copy[k] = v end
+			local copy = table.clone(shot)
 			copy[1] = pending.origin
 			if pending.hit then copy[2] = pending.hit end
 			out[i] = copy
@@ -5423,8 +5540,7 @@ function wallbangRewriteShots(shots)
 			out[i] = shot
 		end
 	end
-	if changed then return out end
-	return nil
+	return changed and out or nil
 end
 
 local origCastRay
@@ -5440,7 +5556,8 @@ local function findCastRay()
 		if ok and gc then
 			local debugInfo = debug and (debug.info or debug.getinfo)
 			if debugInfo then
-				for _, obj in ipairs(gc) do
+				for i = 1, #gc do
+					local obj = gc[i]
 					if type(obj) == "function" then
 						local s, src = pcall(debugInfo, obj, "s")
 						if s then
@@ -5509,10 +5626,8 @@ local function castRayHandler(startPos, targetPos, ...)
 			end
 			return targetPart, aimPos
 		end
-	else
-		if aimPos then
-			return origCastRay(startPos, getMissPos(aimPos), ...)
-		end
+	elseif aimPos then
+		return origCastRay(startPos, getMissPos(aimPos), ...)
 	end
 	return origCastRay(startPos, targetPos, ...)
 end
@@ -5538,7 +5653,6 @@ end)
 local ShootEvent = ReplicatedStorage:WaitForChild("GunRemotes"):WaitForChild("ShootEvent")
 
 do
-	local installed = false
 	local function handler(old, self, ...)
 		if CFG.wallbang and CFG.enabled and canUsePowerOnRole(LocalPlayer) and rawequal(self, ShootEvent) then
 			local okM, method = pcall(getnamecallmethod)
@@ -5560,13 +5674,12 @@ do
 		end)
 		if type(previous) == "function" then
 			local old = previous
-			local ok = pcall(function()
+			pcall(function()
 				local returned = hookmetamethod(game, "__namecall", safeWrap(function(self, ...)
 					return handler(old, self, ...)
 				end))
 				if type(returned) == "function" then old = returned end
 			end)
-			installed = ok
 		end
 	elseif getrawmetatable and setreadonly then
 		pcall(function()
@@ -5578,7 +5691,6 @@ do
 				return handler(old, self, ...)
 			end)
 			pcall(setreadonly, mt, true)
-			installed = true
 		end)
 	end
 end
@@ -5588,11 +5700,15 @@ local lastAutoReload = 0
 local targetAcquiredTime = 0
 local lastAutoTarget = nil
 local cachedBulletsLabel = nil
+local cachedReloadRemote = nil
+local lastReloadScan = 0
 
 local function getGun()
 	local char = LocalPlayer.Character
 	if not char then return nil end
-	for _, tool in ipairs(char:GetChildren()) do
+	local children = char:GetChildren()
+	for i = 1, #children do
+		local tool = children[i]
 		if tool:IsA("Tool") and tool:GetAttribute("ToolType") == "Gun" then
 			return tool
 		end
@@ -5601,24 +5717,39 @@ local function getGun()
 end
 
 local function findReloadRemote()
+	if cachedReloadRemote and cachedReloadRemote.Parent then
+		return cachedReloadRemote
+	end
+	local now = os.clock()
+	if now - lastReloadScan < 3 then
+		return cachedReloadRemote
+	end
+	lastReloadScan = now
+
 	local gunRemotes = ReplicatedStorage:FindFirstChild("GunRemotes")
 	if gunRemotes then
-		for _, child in ipairs(gunRemotes:GetChildren()) do
-			if (child:IsA("RemoteEvent") or child:IsA("RemoteFunction")) and string.find(string.lower(child.Name), "reload") then
+		local children = gunRemotes:GetChildren()
+		for i = 1, #children do
+			local child = children[i]
+			if (child:IsA("RemoteEvent") or child:IsA("RemoteFunction")) and string.find(string.lower(child.Name), "reload", 1, true) then
+				cachedReloadRemote = child
 				return child
 			end
 		end
 	end
-	for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-		if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and string.find(string.lower(desc.Name), "reload") then
-			return desc
+	local desc = ReplicatedStorage:GetDescendants()
+	for i = 1, #desc do
+		local d = desc[i]
+		if (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) and string.find(string.lower(d.Name), "reload", 1, true) then
+			cachedReloadRemote = d
+			return d
 		end
 	end
 	return nil
 end
 
 local function updateBulletsHud(gun, ammo)
-	if not cachedBulletsLabel then
+	if not cachedBulletsLabel or not cachedBulletsLabel.Parent then
 		local pg = LocalPlayer:FindFirstChild("PlayerGui")
 		local home = pg and pg:FindFirstChild("Home")
 		local hud = home and home:FindFirstChild("hud")
@@ -5722,10 +5853,11 @@ local function autoShootWallbang()
 	end
 
 	local projectileCount = gun:GetAttribute("ProjectileCount") or 1
-	local shots = {}
+	local shots = table.create(projectileCount)
+	local originBase = myHead.Position
 	for i = 1, projectileCount do
 		local finalPos = shouldHit and aimPos or getMissPos(aimPos)
-		local shotOrigin = myHead.Position
+		local shotOrigin = originBase
 		if shouldHit and CFG.wallbang then
 			local wbOrigin, wbHit = wallbangResolve(shotOrigin, finalPos, targetPart)
 			if wbOrigin then
@@ -5752,10 +5884,8 @@ pcall(function()
 	local WeaponTab = WeaponTab
 		or rawget(genv, "WeaponTab") or rawget(genv, "weaponTab")
 		or rawget(_G, "WeaponTab") or rawget(_G, "weaponTab")
-		or rawget(genv, "WeaponsTab") or rawget(genv, "WeaponsTab")
-		or rawget(genv, "ArmasTab") or rawget(genv, "ArmasTab")
-		or rawget(genv, "CombatTab") or rawget(genv, "CombatTab")
-		or rawget(genv, "MainTab") or rawget(genv, "MainTab")
+		or rawget(genv, "WeaponsTab") or rawget(genv, "ArmasTab")
+		or rawget(genv, "CombatTab") or rawget(genv, "MainTab")
 
 	if not WeaponTab then return end
 
@@ -5818,13 +5948,14 @@ end)
 
 local lastGun = nil
 trackConn(RunService.Heartbeat:Connect(function()
-	State.currentGun = getGun()
-	if State.currentGun ~= lastGun then
+	local gun = getGun()
+	State.currentGun = gun
+	if gun ~= lastGun then
 		lastAutoShoot = 0
 		lastAutoReload = 0
-		lastGun = State.currentGun
+		lastGun = gun
 	end
-	local gun = State.currentGun
+	if not CFG.enabled and not CFG.autoreload then return end
 	if gun then
 		local ammo = gun:GetAttribute("Local_CurrentAmmo") or gun:GetAttribute("CurrentAmmo") or 0
 		if ammo <= 0 and CFG.autoreload then
@@ -5843,15 +5974,17 @@ genv.__SilentAimWallbangCleanup = function()
 	CFG.autoreload = false
 	wallbangPending = nil
 	lastAutoTarget = nil
+	cachedReloadRemote = nil
+	cachedBulletsLabel = nil
 	State.manualFiring = false
+	table.clear(candidatePool)
+	table.clear(localPositions)
 	for i = #conns, 1, -1 do
 		pcall(function() conns[i]:Disconnect() end)
 		conns[i] = nil
 	end
 	genv.__SilentAimWallbangLoaded = false
 end
-
-
 
 -- ================= REVENGE (OTIMIZADO) =================
 local Players           = game:GetService("Players")
@@ -26259,4 +26392,4 @@ pcall(function()
 			conns[i] = nil
 		end
 	end
-end)
+end) 
